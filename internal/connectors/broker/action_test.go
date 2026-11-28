@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/authz"
 	"github.com/nebari-dev/javo/internal/connectors"
+	"github.com/nebari-dev/javo/internal/connectors/client"
 	"github.com/nebari-dev/javo/internal/connectors/connectorstest"
 	"github.com/nebari-dev/javo/internal/connectors/policy"
 	"github.com/nebari-dev/javo/internal/connectors/registry"
@@ -239,6 +241,40 @@ func TestAToolErrorFailsThePlan(t *testing.T) {
 	err = as(f, owner()).Apply(ctx, pl.Proposal)
 	if err == nil || strings.Contains(err.Error(), "channel not found") || len(f.fake.Calls()) != 1 {
 		t.Fatalf("applied: %v", err)
+	}
+}
+
+// An approved call the connector may have made but whose answer did not
+// come back whole (it took too long, or was too large) fails the plan
+// saying so, so the person checks the service before asking again; the
+// audit row keeps what happened.
+func TestAnApprovedCallWithNoAnswerMayHaveActed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, outcome, says string
+		knob                func(*connectorstest.Connector)
+	}{
+		{"timeout", "timeout", "did not answer in time", func(c *connectorstest.Connector) { c.Hang(true) }},
+		{"too large", "upstream_error", "too large", func(c *connectorstest.Connector) { c.Oversize(client.MaxResult + 1) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, options{forwarder: &client.Client{HTTP: &http.Client{}, CallTimeout: 200 * time.Millisecond}})
+			pl, err := as(f, writer()).Plan(ctx, proposal(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.knob(f.fake)
+			err = as(f, owner()).Apply(ctx, pl.Proposal)
+			want := "so the change may have been made. Check Fake before you ask for it again."
+			if err == nil || !strings.Contains(err.Error(), tc.says) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("applied: %v", err)
+			}
+			var d map[string]any
+			if rows := callRows(t, f.db); len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != tc.outcome {
+				t.Fatalf("rows %+v", rows)
+			}
+		})
 	}
 }
 

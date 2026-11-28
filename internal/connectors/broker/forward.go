@@ -48,6 +48,9 @@ func (b *Broker) forward(ctx context.Context, c *call) *sdk.CallToolResult {
 		res, err = b.c.Forwarder.CallTool(ctx, client.Target{URL: c.conn.URL}, bearer, c.tool, c.args)
 		return err
 	})
+	if err != nil && c.phase == phaseApply {
+		return b.mayHaveActed(c, err)
+	}
 	if err != nil {
 		return b.failed(c, err)
 	}
@@ -65,6 +68,21 @@ func (b *Broker) failed(c *call, err error) *sdk.CallToolResult {
 		return errorResult(c, outcomeNotConnected, b.notConnected(c.conn))
 	}
 	return errorResult(c, outcomeOf(err), upstreamText(err))
+}
+
+// mayHaveActed is the end of an approved call the connector received but
+// whose answer took too long or was too large: it may have made the
+// change, and a second approval could make it twice, so the person is told
+// to check first. Other errors are answered by failed.
+func (b *Broker) mayHaveActed(c *call, err error) *sdk.CallToolResult {
+	check := ", so the change may have been made. Check " + c.conn.Name + " before you ask for it again."
+	switch {
+	case errors.Is(err, client.ErrTimeout):
+		return errorResult(c, outcomeOf(err), "The connector did not answer in time"+check)
+	case errors.Is(err, client.ErrTooLarge):
+		return errorResult(c, outcomeOf(err), "The connector's answer was too large to read"+check)
+	}
+	return b.failed(c, err)
 }
 
 // serverError is the answer when Tapas itself failed.

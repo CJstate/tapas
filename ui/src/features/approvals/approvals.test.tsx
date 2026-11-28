@@ -238,6 +238,20 @@ describe('Approvals inbox', () => {
     expect(await within(card).findByText('Done. Chat took the call.')).toBeTruthy()
   })
 
+  it('says only what the server said when a connector call fails, which may have reached the service', async () => {
+    const error = 'The connector did not answer in time, so the change may have been made. Check Chat before you ask for it again.'
+    mockApi({
+      'GET /api/me': { body: me },
+      'GET /api/plans': [{ body: [{ ...post, planned: { ...post.planned, destructive: false } }] }, { body: [] }],
+      'POST /api/plans/p4/approve': { body: { ...post, state: 'failed', error } },
+    })
+    renderApp('/approvals')
+    const card = await screen.findByRole('article', { name: 'Let Claude Code run post_message in Chat?' })
+    await userEvent.click(within(card).getByRole('button', { name: 'Run post_message' }))
+    expect(await within(card).findByText(`Couldn't run post_message in Chat: ${error}`)).toBeTruthy()
+    expect(within(card).queryByText(/Nothing changed/)).toBeNull()
+  })
+
   it('shows invisible and direction characters in a value as escapes, so the person approving sees them', async () => {
     const hidden = {
       ...post,

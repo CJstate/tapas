@@ -37,6 +37,8 @@ export interface Request {
   toast: string
   /** "give access", for "Couldn't give access: ...". */
   verb: string
+  /** Said after the reason a request failed; "Nothing changed." when absent. Empty when the reason says it all (a connector may have acted). */
+  afterFailure?: string
   /** "You gave access.", for a request decided earlier. */
   past: string
   /** The rows under Details. */
@@ -259,6 +261,8 @@ export function describe(plan: Plan): Request {
           applied: `Done. ${service} took the call.`,
           toast: `Done. ${service} took the call.`,
           verb: `run ${tool} in ${service}`,
+          // The service may have acted before a call failed: the server's reason says whether to check it first.
+          afterFailure: '',
           past: 'You approved it.',
           values: (p.changes ?? []).map((c) => ({ label: visibleText(c.field), value: <code>{visibleText(c.to)}</code> })),
           details: [{ label: 'Connector', value: service }, { label: 'Tool', value: <code>{tool}</code> }],
@@ -338,7 +342,8 @@ export function outcomeText(plan: Plan, r: Request, earlier = false): string {
 
 /** "Couldn't give access: {reason}. Nothing changed." */
 export function failed(r: Request, reason: string): string {
-  return `Couldn't ${r.verb}: ${reason.replace(/\.$/, '')}. Nothing changed.`
+  const after = r.afterFailure ?? 'Nothing changed.'
+  return `Couldn't ${r.verb}: ${reason.replace(/\.$/, '')}.${after ? ` ${after}` : ''}`
 }
 
 // visibleText writes each control, invisible or text-direction character in s

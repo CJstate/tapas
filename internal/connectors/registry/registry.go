@@ -173,9 +173,11 @@ func (r *Registry) Update(ctx context.Context, actor model.Actor, id string, in 
 	// vault sends a token only to the exact address it was issued for, and
 	// another path may name another authorization server. So is saving a
 	// connector whose MCP server now names another authorization server
-	// than the pinned one: the save is the admin trusting it.
+	// than the pinned one, when it leaves the connector on: the save is the
+	// admin trusting it. Saving it off keeps the mark for when it is turned
+	// on again.
 	moved := prev.URL != in.URL || prev.OAuthAuthorizeURL != in.AuthorizeURL ||
-		prev.OAuthTokenURL != in.TokenURL || prev.OAuthRevokeURL != in.RevokeURL || prev.OAuthServerMoved
+		prev.OAuthTokenURL != in.TokenURL || prev.OAuthRevokeURL != in.RevokeURL || prev.OAuthServerMoved && in.Enabled
 	if moved && prev.OAuthRegistration == connectors.RegistrationDynamic && in.ClientID == prev.OAuthClientID && in.ClientSecret == "" {
 		// A client Tapas registered belongs to the old server: drop it, so
 		// one is registered where sign-ins go now.

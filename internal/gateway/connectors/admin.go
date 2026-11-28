@@ -236,7 +236,7 @@ func (a *API) Register(api huma.API) {
 	authn.RegisterAdmin(api, a.Roles, huma.Operation{
 		OperationID: "adminUpdateConnector", Method: http.MethodPut, Path: base + "/{id}",
 		Summary:     "Change a connector (platform admins, browser session only)",
-		Description: "rev must be the connector's current rev (409 otherwise). A new address (any change), new OAuth endpoints, a new client id, or saving a connector whose authorization server moved (oauth.serverMoved) need the client secret again when one is stored, and disconnect everyone who connected; the next sign-in pins the authorization server again.",
+		Description: "rev must be the connector's current rev (409 otherwise). A new address (any change), new OAuth endpoints, a new client id, or saving a connector whose authorization server moved (oauth.serverMoved) with enabled true need the client secret again when one is stored, and disconnect everyone who connected; the next sign-in pins the authorization server again.",
 		Errors:      []int{http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity},
 		Security:    authn.SessionOnly,
 	}, func(ctx context.Context, in *updateInput) (*connectorOutput, error) {

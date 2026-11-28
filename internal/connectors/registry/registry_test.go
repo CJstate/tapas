@@ -404,3 +404,43 @@ func TestSetToolsReplacesTheSnapshot(t *testing.T) {
 		t.Fatalf("SetTools = %+v, %v", got, err)
 	}
 }
+
+// Turning off a connector whose authorization server moved is not a move:
+// the mark stays, nobody is disconnected and the stored secret is not asked
+// for again. Turning it back on is the move.
+func TestTurningOffAMovedConnectorIsNotAMove(t *testing.T) {
+	t.Parallel()
+	f := &forgetter{}
+	r := newRegistryWith(t, f)
+	in := fakeInput()
+	c, err := r.Create(ctx, alice, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err = r.Pin(ctx, alice, c, connectors.AuthServer{Issuer: "https://as.example.org", AuthorizeURL: "https://as.example.org/a", TokenURL: "https://as.example.org/t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ServerMoved(ctx, alice, c); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = r.Get(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	in.Rev, in.Enabled, in.ClientSecret = c.Rev, false, ""
+	off, err := r.Update(ctx, alice, c.ID, in)
+	if err != nil {
+		t.Fatalf("turn off: %v", err)
+	}
+	if len(f.forgot) != 0 || off.Enabled || off.OAuth.Server == nil || !off.OAuth.Server.Moved || !off.OAuth.SecretStored {
+		t.Fatalf("turned off: forgot %v, %+v", f.forgot, off.OAuth)
+	}
+	in.Rev, in.Enabled = off.Rev, true
+	if _, err := r.Update(ctx, alice, c.ID, in); fieldOf(t, err).Field != "oauth.clientSecret" {
+		t.Fatalf("turn on without the secret: %v", err)
+	}
+	in.ClientSecret = "again"
+	on, err := r.Update(ctx, alice, c.ID, in)
+	if err != nil || len(f.forgot) != 1 || on.OAuth.Server != nil {
+		t.Fatalf("turn on: %v, forgot %v, %+v", err, f.forgot, on.OAuth)
+	}
+}

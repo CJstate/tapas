@@ -383,7 +383,7 @@ function ConnectorForm({
           {cur?.oauth.issuer && <span className="hint">Sign-ins go to {cur.oauth.issuer}, found at the first sign-in.</span>}
           {cur?.oauth.serverMoved && (
             <span className="hint con-status warn">
-              The server now names another sign-in server. Saving it trusts the new sign-in server, disconnects everyone and needs the client
+              The server now names another sign-in server. Saving it turned on trusts the new sign-in server, disconnects everyone and needs the client
               secret again.
             </span>
           )}

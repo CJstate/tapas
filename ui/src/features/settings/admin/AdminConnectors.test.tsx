@@ -314,7 +314,7 @@ describe('Connectors (admin)', () => {
     expect(rows[0].textContent).toContain('Its server now sends sign-ins to another server')
     await userEvent.click(within(rows[0]).getByRole('button', { name: 'Edit Team chat' }))
     expect(await screen.findByText(/Sign-ins go to https:\/\/login\.example\.org/)).toBeTruthy()
-    expect(screen.getByText(/Saving it trusts the new sign-in server/)).toBeTruthy()
+    expect(screen.getByText(/Saving it turned on trusts the new sign-in server/)).toBeTruthy()
   })
 
   it('refreshes the tool list from the server, keeping what was typed, and saves at the new rev', async () => {

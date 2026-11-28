@@ -7,7 +7,7 @@ import { Card } from '../../components/Card'
 import { Confirm } from '../../components/Confirm'
 import { EmptyState } from '../../components/EmptyState'
 import { ConnectorLogo } from '../../components/KindLogo'
-import { problemText } from '../../lib/http'
+import { ApiError, problemText } from '../../lib/http'
 import { useConnectAccount, useDisconnectAccount, useMyConnectors } from '../../lib/queries'
 
 /** "2 Nov 2026". */
@@ -92,6 +92,9 @@ function ConnectionRow({ c, onError }: { c: MyConnector; onError: (msg: string) 
   )
 }
 
+/** The list answers 409 only when connectors are off on the platform. */
+const isOff = (err: unknown) => err instanceof ApiError && err.status === 409
+
 /** Settings, Connected accounts: every connector the person may use, and their own sign-in to each. */
 export function Connections() {
   const q = useMyConnectors()
@@ -111,7 +114,9 @@ export function Connections() {
         </div>
       )}
       <div className="section-sm">
-        {q.isError ? (
+        {isOff(q.error) ? (
+          <EmptyState title="Connectors are not turned on" body="An admin turns them on for this platform. Then the services you may use show here to connect." />
+        ) : q.isError ? (
           <Banner tone="err" title={problemText(q.error)} />
         ) : q.isPending ? (
           <div className="muted">Loading</div>

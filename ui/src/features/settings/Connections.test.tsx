@@ -64,6 +64,14 @@ describe('Connected accounts', () => {
     expect(await screen.findByText('No connectors yet')).toBeTruthy()
   })
 
+  it('says calmly that connectors are not turned on when the platform has them off', async () => {
+    api({ 'GET /api/connectors': { status: 409, body: { status: 409, title: 'Connectors are off on this platform (connectors.enabled in the platform config).' } } })
+    renderApp('/settings/connections')
+    expect(await screen.findByText('Connectors are not turned on')).toBeTruthy()
+    expect(screen.queryByText(/Connectors are off on this platform/)).toBeNull()
+    expect(document.querySelector('.banner')).toBeNull()
+  })
+
   it('sends the browser to the vendor to connect', async () => {
     const assign = vi.fn()
     vi.stubGlobal('location', { ...window.location, origin: window.location.origin, assign })

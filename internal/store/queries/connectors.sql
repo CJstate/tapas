@@ -2,8 +2,8 @@
 -- name: InsertConnector :execrows
 INSERT INTO connectors (id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id,
     oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups,
-    tool_modes, tools, rev, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+    tool_modes, tools, rev, created_at, updated_at, oauth_authorize_params)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (slug) DO NOTHING;
 
 -- name: GetConnector :one

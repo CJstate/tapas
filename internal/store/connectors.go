@@ -18,7 +18,9 @@ import (
 // last snapshot of the upstream tool list. OAuthIssuer and OAuthServer are
 // the authorization server pinned at the first discovery ("" and zero
 // before), OAuthServerMoved whether a later discovery named another
-// issuer. Rev is new on every write.
+// issuer. OAuthAuthorizeParams are extra parameters its sign-ins send to
+// the authorize endpoint, set when it is made and never changed. Rev is new
+// on every write.
 type Connector struct {
 	ID, Slug, Name, CatalogID, URL   string
 	Enabled                          bool
@@ -29,6 +31,7 @@ type Connector struct {
 	OAuthIssuer                      string
 	OAuthServer                      ConnectorAuthServer
 	OAuthServerMoved                 bool
+	OAuthAuthorizeParams             map[string]string
 	Scopes, AllowedGroups            []string
 	ToolModes                        map[string]string
 	Tools                            []ConnectorTool
@@ -97,7 +100,7 @@ func (x *Connectors) Create(ctx context.Context, actor model.Actor, c Connector,
 			OauthRegistration: c.OAuthRegistration, OauthClientID: c.OAuthClientID, OauthClientSecretSealed: c.OAuthClientSecretSealed,
 			OauthAuthorizeUrl: c.OAuthAuthorizeURL, OauthTokenUrl: c.OAuthTokenURL, OauthRevokeUrl: c.OAuthRevokeURL,
 			Scopes: cols.scopes, AllowedGroups: cols.groups, ToolModes: cols.modes, Tools: cols.tools,
-			Rev: c.Rev, CreatedAt: dbtime.From(t), UpdatedAt: dbtime.From(t),
+			Rev: c.Rev, CreatedAt: dbtime.From(t), UpdatedAt: dbtime.From(t), OauthAuthorizeParams: cols.params,
 		})
 		if err != nil {
 			return effect{}, err
@@ -267,7 +270,7 @@ func (x *Connectors) Delete(ctx context.Context, actor model.Actor, id string) e
 }
 
 // connectorCols is the JSON text of a connector's list and map columns.
-type connectorCols struct{ scopes, groups, modes, tools, server string }
+type connectorCols struct{ scopes, groups, modes, tools, server, params string }
 
 func connectorJSON(c Connector) (connectorCols, error) {
 	var out connectorCols
@@ -286,6 +289,13 @@ func connectorJSON(c Connector) (connectorCols, error) {
 		return out, err
 	}
 	if out.tools, err = marshal(nonNil(c.Tools), "[]"); err != nil {
+		return out, err
+	}
+	params := c.OAuthAuthorizeParams
+	if params == nil {
+		params = map[string]string{}
+	}
+	if out.params, err = marshal(params, "{}"); err != nil {
 		return out, err
 	}
 	out.server, err = marshal(c.OAuthServer, "{}")
@@ -314,11 +324,12 @@ func readConnector(r sqlcgen.Connector, err error) (Connector, error) {
 		OAuthIssuer: r.OauthIssuer, OAuthServerMoved: r.OauthServerMoved,
 		Rev: r.Rev, CreatedAt: r.CreatedAt.Time(), UpdatedAt: r.UpdatedAt.Time(),
 		Scopes: []string{}, AllowedGroups: []string{}, ToolModes: map[string]string{}, Tools: []ConnectorTool{},
+		OAuthAuthorizeParams: map[string]string{},
 	}
 	for _, col := range []struct {
 		text string
 		into any
-	}{{r.Scopes, &c.Scopes}, {r.AllowedGroups, &c.AllowedGroups}, {r.ToolModes, &c.ToolModes}, {r.Tools, &c.Tools}, {r.OauthServer, &c.OAuthServer}} {
+	}{{r.Scopes, &c.Scopes}, {r.AllowedGroups, &c.AllowedGroups}, {r.ToolModes, &c.ToolModes}, {r.Tools, &c.Tools}, {r.OauthServer, &c.OAuthServer}, {r.OauthAuthorizeParams, &c.OAuthAuthorizeParams}} {
 		if err := unmarshal(col.text, col.into); err != nil {
 			return Connector{}, err
 		}

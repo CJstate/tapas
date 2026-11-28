@@ -66,6 +66,10 @@ type OAuth struct {
 	SecretStored                      bool
 	AuthorizeURL, TokenURL, RevokeURL string
 	Server                            *AuthServer
+	// AuthorizeParams are extra parameters each sign-in sends to the
+	// authorize endpoint, from the catalogue entry the connector was made
+	// from (Google's access_type=offline).
+	AuthorizeParams map[string]string
 }
 
 // AuthServer is the authorization server a connector was pinned to when its

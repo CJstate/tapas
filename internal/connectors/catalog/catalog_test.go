@@ -74,6 +74,10 @@ func TestLoadRefusesABadEntry(t *testing.T) {
 		"discovered with urls":  entry(`oauth={"authorizeUrl":"https://idp.example.org/a","tokenUrl":"https://idp.example.org/t"}`),
 		"unknown endpoint kind": entry(`oauthEndpoints="guessed"`),
 		"unknown field":         entry(`colour="red"`),
+		"reserved param":        entry(`authorizeParams={"redirect_uri":"https://evil.example.org/"}`),
+		"reserved param case":   entry(`authorizeParams={"Client_ID":"x"}`),
+		"empty param name":      entry(`authorizeParams={"":"x"}`),
+		"long param value":      entry(`authorizeParams={"prompt":"` + strings.Repeat("x", 300) + `"}`),
 	} {
 		if _, err := catalog.Load([]byte(`{"entries":[` + doc + `]}`)); err == nil {
 			t.Errorf("%s: Load accepted it", name)
@@ -82,6 +86,20 @@ func TestLoadRefusesABadEntry(t *testing.T) {
 	// An empty address is allowed: the admin fills it in.
 	if _, err := catalog.Load([]byte(`{"entries":[` + entry(`url=""`) + `]}`)); err != nil {
 		t.Errorf("empty url: %v", err)
+	}
+}
+
+// Google issues a refresh token only to a sign-in that asks for offline
+// access, and on a later sign-in only with prompt=consent.
+func TestGoogleEntriesAskForOfflineAccess(t *testing.T) {
+	for _, id := range []string{"google-gmail", "google-calendar", "google-drive"} {
+		e, ok := catalog.Get(id)
+		if !ok {
+			t.Fatalf("no entry %s", id)
+		}
+		if p := e.AuthorizeParams; p["access_type"] != "offline" || p["prompt"] != "consent" {
+			t.Errorf("%s: authorize params %v", id, p)
+		}
 	}
 }
 

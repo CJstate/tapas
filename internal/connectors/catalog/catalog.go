@@ -46,6 +46,10 @@ type Entry struct {
 	ToolModes      map[string]connectors.ToolMode `json:"toolModes"`
 	OAuthEndpoints string                         `json:"oauthEndpoints"`
 	OAuth          Endpoints                      `json:"oauth"`
+	// AuthorizeParams are extra parameters each sign-in sends to the
+	// authorize endpoint, for a vendor that needs them (Google issues a
+	// refresh token only with access_type=offline).
+	AuthorizeParams map[string]string `json:"authorizeParams,omitempty"`
 	// Setup tells the admin what to do at the vendor; Docs links the
 	// vendor's page for its MCP server.
 	Setup string `json:"setup"`
@@ -64,17 +68,53 @@ type Endpoints struct {
 func (e Entry) Connector() connectors.Connector {
 	return connectors.Connector{
 		Slug: e.Slug, Name: e.Name, CatalogID: e.ID, URL: e.URL,
-		OAuth:  connectors.OAuth{AuthorizeURL: e.OAuth.AuthorizeURL, TokenURL: e.OAuth.TokenURL, RevokeURL: e.OAuth.RevokeURL},
+		OAuth: connectors.OAuth{
+			AuthorizeURL: e.OAuth.AuthorizeURL, TokenURL: e.OAuth.TokenURL, RevokeURL: e.OAuth.RevokeURL,
+			AuthorizeParams: maps.Clone(e.AuthorizeParams),
+		},
 		Scopes: slices.Clone(e.Scopes), AllowedGroups: []string{}, ToolModes: maps.Clone(e.ToolModes),
 	}
 }
 
 func (e Entry) clone() Entry {
-	e.Scopes, e.ToolModes = slices.Clone(e.Scopes), maps.Clone(e.ToolModes)
+	e.Scopes, e.ToolModes, e.AuthorizeParams = slices.Clone(e.Scopes), maps.Clone(e.ToolModes), maps.Clone(e.AuthorizeParams)
 	return e
 }
 
 var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,40}$`)
+
+// paramName is an extra authorize parameter's name.
+var paramName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// Bounds of an entry's extra authorize parameters.
+const (
+	maxParams     = 8
+	maxParamValue = 256
+)
+
+// reservedParams are the authorize parameters Tapas sets itself, or that
+// would change what the sign-in is; an entry may not set them.
+var reservedParams = []string{
+	"response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method",
+	"resource", "request", "request_uri", "response_mode", "nonce",
+}
+
+// checkParams refuses extra authorize parameters that are too many, too
+// long, oddly named, or ones Tapas sets itself.
+func checkParams(p map[string]string) error {
+	if len(p) > maxParams {
+		return fmt.Errorf("at most %d authorizeParams", maxParams)
+	}
+	for k, v := range p {
+		if !paramName.MatchString(k) || slices.Contains(reservedParams, k) {
+			return fmt.Errorf("authorizeParams name %q is not lowercase letters, digits and underscores, or is one Tapas sets", k)
+		}
+		if v == "" || len(v) > maxParamValue {
+			return fmt.Errorf("authorizeParams %s needs a value of 1 to %d bytes", k, maxParamValue)
+		}
+	}
+	return nil
+}
 
 // Load reads a catalogue and refuses it when an entry does not validate or
 // an id or slug repeats.
@@ -110,6 +150,9 @@ func check(e Entry) error {
 	}
 	if e.Setup == "" || connectors.CheckURL(e.Docs, nil) != nil {
 		return errors.New("setup text and an https docs link are required")
+	}
+	if err := checkParams(e.AuthorizeParams); err != nil {
+		return err
 	}
 	static := e.OAuth != Endpoints{}
 	switch e.OAuthEndpoints {

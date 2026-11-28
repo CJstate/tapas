@@ -74,6 +74,7 @@
         "list_labels": "read"
       },
       "oauthEndpoints": "static",
+      "authorizeParams": {"access_type": "offline", "prompt": "consent"},
       "oauth": {
         "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
         "tokenUrl": "https://oauth2.googleapis.com/token",
@@ -100,6 +101,7 @@
         "suggest_time": "read"
       },
       "oauthEndpoints": "static",
+      "authorizeParams": {"access_type": "offline", "prompt": "consent"},
       "oauth": {
         "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
         "tokenUrl": "https://oauth2.googleapis.com/token",
@@ -123,6 +125,7 @@
         "list_recent_files": "read"
       },
       "oauthEndpoints": "static",
+      "authorizeParams": {"access_type": "offline", "prompt": "consent"},
       "oauth": {
         "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
         "tokenUrl": "https://oauth2.googleapis.com/token",

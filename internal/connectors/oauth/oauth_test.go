@@ -222,6 +222,42 @@ func TestStaticEndpoints(t *testing.T) {
 	}
 }
 
+// A catalogue entry's extra authorize parameters go with each sign-in:
+// Google's ask for offline access, without which it issues no refresh
+// token. They stay on the connector when the admin changes it.
+func TestACatalogueEntrysAuthorizeParamsAreSent(t *testing.T) {
+	t.Parallel()
+	f := setup(t, connectorstest.AuthServerOptions{}, func(in *registry.Input) { in.CatalogID = "google-gmail" })
+	conn, err := f.reg.Update(ctx, alice, f.conn.ID, registry.Input{
+		Name: "Fake", URL: f.mcp.URL, Enabled: true, ClientID: connectorstest.ClientID, ClientSecret: connectorstest.ClientSecret,
+		AllowedGroups: []string{"*"}, AuthorizeURL: f.as.URL + "/authorize", TokenURL: f.as.URL + "/token", Rev: f.conn.Rev,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.conn = conn
+	q, back := f.signIn(t, "alice")
+	if q.Get("access_type") != "offline" || q.Get("prompt") != "consent" {
+		t.Fatalf("authorize query %v lacks offline access", q)
+	}
+	if q.Get("client_id") != connectorstest.ClientID || q.Get("redirect_uri") != redirectURI {
+		t.Fatalf("authorize query %v", q)
+	}
+	if _, err := f.complete("alice", completionOf(back)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A connector made without a catalogue entry sends no extra parameter.
+func TestACustomConnectorSendsNoExtraAuthorizeParams(t *testing.T) {
+	t.Parallel()
+	f := setup(t, connectorstest.AuthServerOptions{}, nil)
+	q, _ := f.signIn(t, "alice")
+	if q.Has("access_type") || q.Has("prompt") {
+		t.Fatalf("authorize query %v", q)
+	}
+}
+
 func TestStaticEndpointsWithoutAClientNeedAClient(t *testing.T) {
 	t.Parallel()
 	f := setup(t, connectorstest.AuthServerOptions{}, nil)

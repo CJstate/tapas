@@ -141,7 +141,13 @@ func (s *Service) Start(ctx context.Context, actor model.Actor, c connectors.Con
 	}); err != nil {
 		return "", err
 	}
-	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
+	// The connector's own parameters go first, so none replaces one set
+	// after them (the catalogue refuses those names anyway).
+	var opts []oauth2.AuthCodeOption
+	for k, v := range c.OAuth.AuthorizeParams {
+		opts = append(opts, oauth2.SetAuthURLParam(k, v))
+	}
+	opts = append(opts, oauth2.S256ChallengeOption(verifier))
 	if e.resource != "" {
 		opts = append(opts, oauth2.SetAuthURLParam("resource", e.resource))
 	}

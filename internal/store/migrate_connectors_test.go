@@ -110,3 +110,34 @@ func TestConnectorConnectionsHaveAPerson(t *testing.T) {
 		t.Fatalf("ForSubject(\"\") = %+v, %v; want nothing", all, err)
 	}
 }
+
+// The upgrade that adds a connector's extra authorize parameters gives the
+// connectors made from a Google catalogue entry offline access, which
+// Google needs to issue a refresh token, and leaves the others with none.
+func TestUpgradeGivesGoogleConnectorsOfflineAccess(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := storetest.Open(t, storetest.Config(t))
+	if err := s.MigrateTo(ctx, 31); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][2]string{{"c-1", "google-gmail"}, {"c-2", "google-drive"}, {"c-3", "slack"}, {"c-4", ""}} {
+		storetest.Exec(t, s, `INSERT INTO connectors (id, slug, name, catalog_id, url, enabled, oauth_registration,
+			oauth_client_id, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups, tool_modes, tools,
+			rev, created_at, updated_at) VALUES (?, ?, ?, ?, ?, TRUE, 'static', 'client-1', '', '', '', '[]', '["*"]', '{}', '[]', 'r-1', 0, 0)`,
+			c[0], "s"+c[0][2:], "x", c[1], "https://mcp.example.org/"+c[0])
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, offline := range map[string]bool{"c-1": true, "c-2": true, "c-3": false, "c-4": false} {
+		c, err := s.Connectors().Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := c.OAuthAuthorizeParams
+		if got := p["access_type"] == "offline" && p["prompt"] == "consent"; got != offline || !offline && len(p) != 0 {
+			t.Errorf("%s: authorize params %v", id, p)
+		}
+	}
+}

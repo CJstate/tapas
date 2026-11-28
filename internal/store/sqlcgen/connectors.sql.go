@@ -24,7 +24,7 @@ func (q *Queries) DeleteConnector(ctx context.Context, id string) (int64, error)
 }
 
 const getConnector = `-- name: GetConnector :one
-SELECT id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id, oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups, tool_modes, tools, rev, created_at, updated_at, oauth_issuer, oauth_server, oauth_server_moved FROM connectors WHERE id = $1
+SELECT id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id, oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups, tool_modes, tools, rev, created_at, updated_at, oauth_issuer, oauth_server, oauth_server_moved, oauth_authorize_params FROM connectors WHERE id = $1
 `
 
 func (q *Queries) GetConnector(ctx context.Context, id string) (Connector, error) {
@@ -53,12 +53,13 @@ func (q *Queries) GetConnector(ctx context.Context, id string) (Connector, error
 		&i.OauthIssuer,
 		&i.OauthServer,
 		&i.OauthServerMoved,
+		&i.OauthAuthorizeParams,
 	)
 	return i, err
 }
 
 const getConnectorBySlug = `-- name: GetConnectorBySlug :one
-SELECT id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id, oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups, tool_modes, tools, rev, created_at, updated_at, oauth_issuer, oauth_server, oauth_server_moved FROM connectors WHERE slug = $1
+SELECT id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id, oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups, tool_modes, tools, rev, created_at, updated_at, oauth_issuer, oauth_server, oauth_server_moved, oauth_authorize_params FROM connectors WHERE slug = $1
 `
 
 func (q *Queries) GetConnectorBySlug(ctx context.Context, slug string) (Connector, error) {
@@ -87,6 +88,7 @@ func (q *Queries) GetConnectorBySlug(ctx context.Context, slug string) (Connecto
 		&i.OauthIssuer,
 		&i.OauthServer,
 		&i.OauthServerMoved,
+		&i.OauthAuthorizeParams,
 	)
 	return i, err
 }
@@ -94,8 +96,8 @@ func (q *Queries) GetConnectorBySlug(ctx context.Context, slug string) (Connecto
 const insertConnector = `-- name: InsertConnector :execrows
 INSERT INTO connectors (id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id,
     oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups,
-    tool_modes, tools, rev, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+    tool_modes, tools, rev, created_at, updated_at, oauth_authorize_params)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (slug) DO NOTHING
 `
 
@@ -119,6 +121,7 @@ type InsertConnectorParams struct {
 	Rev                     string
 	CreatedAt               dbtime.Time
 	UpdatedAt               dbtime.Time
+	OauthAuthorizeParams    string
 }
 
 // A taken slug inserts nothing.
@@ -143,6 +146,7 @@ func (q *Queries) InsertConnector(ctx context.Context, arg InsertConnectorParams
 		arg.Rev,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.OauthAuthorizeParams,
 	)
 	if err != nil {
 		return 0, err
@@ -151,7 +155,7 @@ func (q *Queries) InsertConnector(ctx context.Context, arg InsertConnectorParams
 }
 
 const listConnectors = `-- name: ListConnectors :many
-SELECT id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id, oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups, tool_modes, tools, rev, created_at, updated_at, oauth_issuer, oauth_server, oauth_server_moved FROM connectors ORDER BY slug
+SELECT id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id, oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups, tool_modes, tools, rev, created_at, updated_at, oauth_issuer, oauth_server, oauth_server_moved, oauth_authorize_params FROM connectors ORDER BY slug
 `
 
 func (q *Queries) ListConnectors(ctx context.Context) ([]Connector, error) {
@@ -186,6 +190,7 @@ func (q *Queries) ListConnectors(ctx context.Context) ([]Connector, error) {
 			&i.OauthIssuer,
 			&i.OauthServer,
 			&i.OauthServerMoved,
+			&i.OauthAuthorizeParams,
 		); err != nil {
 			return nil, err
 		}
@@ -201,7 +206,7 @@ func (q *Queries) ListConnectors(ctx context.Context) ([]Connector, error) {
 }
 
 const listEnabledConnectors = `-- name: ListEnabledConnectors :many
-SELECT id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id, oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups, tool_modes, tools, rev, created_at, updated_at, oauth_issuer, oauth_server, oauth_server_moved FROM connectors WHERE enabled ORDER BY slug
+SELECT id, slug, name, catalog_id, url, enabled, oauth_registration, oauth_client_id, oauth_client_secret_sealed, oauth_authorize_url, oauth_token_url, oauth_revoke_url, scopes, allowed_groups, tool_modes, tools, rev, created_at, updated_at, oauth_issuer, oauth_server, oauth_server_moved, oauth_authorize_params FROM connectors WHERE enabled ORDER BY slug
 `
 
 func (q *Queries) ListEnabledConnectors(ctx context.Context) ([]Connector, error) {
@@ -236,6 +241,7 @@ func (q *Queries) ListEnabledConnectors(ctx context.Context) ([]Connector, error
 			&i.OauthIssuer,
 			&i.OauthServer,
 			&i.OauthServerMoved,
+			&i.OauthAuthorizeParams,
 		); err != nil {
 			return nil, err
 		}

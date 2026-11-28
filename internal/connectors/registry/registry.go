@@ -87,12 +87,13 @@ func secretAD(id string) []byte { return connectors.SealContext(table, id, secre
 // what in leaves empty is taken from that catalogue entry. A refused field
 // is a *connectors.FieldError, a taken slug store.ErrExists.
 func (r *Registry) Create(ctx context.Context, actor model.Actor, in Input) (connectors.Connector, error) {
+	var params map[string]string
 	if in.CatalogID != "" {
 		e, ok := catalog.Get(in.CatalogID)
 		if !ok {
 			return connectors.Connector{}, &connectors.FieldError{Field: "catalogId", Code: reasons.MsgConnectorCatalogUnknown}
 		}
-		in = fill(in, e)
+		in, params = fill(in, e), e.AuthorizeParams
 	}
 	next := connectorOf(in)
 	if err := next.Validate(r.c.InternalHosts); err != nil {
@@ -102,6 +103,7 @@ func (r *Registry) Create(ctx context.Context, actor model.Actor, in Input) (con
 		return connectors.Connector{}, needsClient()
 	}
 	row := rowOf(next, store.Connector{})
+	row.OAuthAuthorizeParams = params
 	if in.ClientID != "" {
 		row.OAuthRegistration = connectors.RegistrationStatic
 	}
@@ -398,6 +400,7 @@ func viewOf(row store.Connector) connectors.Connector {
 		OAuth: connectors.OAuth{
 			Registration: row.OAuthRegistration, ClientID: row.OAuthClientID, SecretStored: row.OAuthClientSecretSealed != nil,
 			AuthorizeURL: row.OAuthAuthorizeURL, TokenURL: row.OAuthTokenURL, RevokeURL: row.OAuthRevokeURL,
+			AuthorizeParams: row.OAuthAuthorizeParams,
 		},
 		Scopes: row.Scopes, AllowedGroups: row.AllowedGroups, ToolModes: make(map[string]connectors.ToolMode, len(row.ToolModes)),
 		Tools: make([]connectors.Tool, 0, len(row.Tools)), Rev: row.Rev, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,

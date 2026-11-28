@@ -180,6 +180,7 @@ type Connector struct {
 	OauthIssuer             string
 	OauthServer             string
 	OauthServerMoved        bool
+	OauthAuthorizeParams    string
 }
 
 type ConnectorConnection struct {

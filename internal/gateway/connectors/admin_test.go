@@ -174,3 +174,39 @@ func TestDuplicateSlugIs409AndBadURLIs422(t *testing.T) {
 		t.Fatalf("bad url: %d %s", w.Code, w.Body)
 	}
 }
+
+// No API token, an admin's included, adds, changes, removes or refreshes a
+// connector: a tool's mode decides what an agent may run without asking.
+// A token may still read them.
+func TestConnectorChangesAreForBrowserSessionsOnly(t *testing.T) {
+	t.Parallel()
+	f := fixture(t, true)
+	admin := f.LoginAlice() // a platform admin
+	w := f.Do("POST", "/api/admin/connectors", fakeBody, admin)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	c := apitest.Decode[adminConnector](t, w)
+	tok := f.NewToken(admin, `{"name":"agent","scope":"admin","expiresInDays":7}`).Token
+	only := reasons.Msg(reasons.MsgConnectorChangeSessionOnly)
+	put := strings.Replace(fakeBody, `"toolModes":{"echo":"read","post":"write"}`, `"toolModes":{"echo":"read","post":"read"},"rev":"`+c.Rev+`"`, 1)
+	for _, r := range []struct{ method, path, body string }{
+		{"POST", "/api/admin/connectors", strings.Replace(fakeBody, `"slug":"fake"`, `"slug":"other"`, 1)},
+		{"PUT", "/api/admin/connectors/" + c.ID, put},
+		{"DELETE", "/api/admin/connectors/" + c.ID, ""},
+		{"POST", "/api/admin/connectors/" + c.ID + "/tools/refresh", ""},
+	} {
+		if w := f.Bearer(r.method, r.path, r.body, tok, nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), only) {
+			t.Errorf("%s %s with an admin token: %d %s", r.method, r.path, w.Code, w.Body)
+		}
+	}
+	for _, p := range []string{"/api/admin/connectors", "/api/admin/connectors/" + c.ID, "/api/admin/connectors/catalog"} {
+		if w := f.Bearer("GET", p, "", tok, nil); w.Code != http.StatusOK {
+			t.Errorf("GET %s with an admin token: %d %s", p, w.Code, w.Body)
+		}
+	}
+	got, err := f.Db.Connectors().Get(context.Background(), c.ID)
+	if err != nil || got.Rev != c.Rev || got.ToolModes["post"] != "write" {
+		t.Fatalf("a token's change was stored: %+v, %v", got, err)
+	}
+}

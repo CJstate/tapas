@@ -329,6 +329,25 @@ func TestIsConnectorSignInCleansThePath(t *testing.T) {
 	}
 }
 
+func TestIsConnectorChangeIsEveryWriteUnderTheAdminConnectors(t *testing.T) {
+	for _, r := range [][2]string{
+		{"POST", "/api/admin/connectors"}, {"PUT", "/api/admin/connectors/c-1"}, {"DELETE", "/api/admin/connectors/{id}"},
+		{"POST", "/api/admin/connectors/c-1/tools/refresh"}, {"PUT", "/api/admin//connectors/x/../c-1/"},
+	} {
+		if !authn.IsConnectorChange(r[0], r[1]) {
+			t.Errorf("%s %s is not a connector change", r[0], r[1])
+		}
+	}
+	for _, r := range [][2]string{
+		{"GET", "/api/admin/connectors"}, {"GET", "/api/admin/connectors/c-1"}, {"HEAD", "/api/admin/connectors/catalog"},
+		{"POST", "/api/admin/connectorsx"}, {"POST", "/api/connectors/c-1/connect"}, {"PUT", "/api/admin/ai"},
+	} {
+		if authn.IsConnectorChange(r[0], r[1]) {
+			t.Errorf("%s %s is a connector change", r[0], r[1])
+		}
+	}
+}
+
 func TestIsTrustChangeCleansThePath(t *testing.T) {
 	for _, p := range []string{"/api/workspaces/pi/trust", "/api/workspaces//pi/trust", "/api/workspaces/x/../pi/trust", "api/workspaces/pi/trust/"} {
 		if !authn.IsTrustChange(p) {

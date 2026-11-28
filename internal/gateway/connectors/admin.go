@@ -193,12 +193,16 @@ func (a *API) Register(api huma.API) {
 
 	authn.RegisterAdmin(api, a.Roles, huma.Operation{
 		OperationID: "adminCreateConnector", Method: http.MethodPost, Path: base,
-		Summary:       "Add a connector (platform admins)",
+		Summary:       "Add a connector (platform admins, browser session only)",
 		Description:   "With catalogId, what the body leaves out is taken from that catalogue entry. The client secret is stored encrypted and never returned. Each change is on the audit log with the names of the fields, never their values.",
 		DefaultStatus: http.StatusCreated, Errors: []int{http.StatusConflict, http.StatusUnprocessableEntity},
+		Security: authn.SessionOnly,
 	}, func(ctx context.Context, in *createInput) (*createOutput, error) {
 		if a.Registry == nil {
 			return nil, off()
+		}
+		if err := authn.NoTokens(ctx); err != nil {
+			return nil, err
 		}
 		c, err := a.Registry.Create(ctx, authn.Actor(ctx), registryInput(in.Body))
 		if err != nil {
@@ -231,12 +235,16 @@ func (a *API) Register(api huma.API) {
 
 	authn.RegisterAdmin(api, a.Roles, huma.Operation{
 		OperationID: "adminUpdateConnector", Method: http.MethodPut, Path: base + "/{id}",
-		Summary:     "Change a connector (platform admins)",
+		Summary:     "Change a connector (platform admins, browser session only)",
 		Description: "rev must be the connector's current rev (409 otherwise). A new address (any change), new OAuth endpoints, a new client id, or saving a connector whose authorization server moved (oauth.serverMoved) need the client secret again when one is stored, and disconnect everyone who connected; the next sign-in pins the authorization server again.",
 		Errors:      []int{http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity},
+		Security:    authn.SessionOnly,
 	}, func(ctx context.Context, in *updateInput) (*connectorOutput, error) {
 		if a.Registry == nil {
 			return nil, off()
+		}
+		if err := authn.NoTokens(ctx); err != nil {
+			return nil, err
 		}
 		c, err := a.Registry.Update(ctx, authn.Actor(ctx), in.ID, registryInput(in.Body))
 		if err != nil {
@@ -251,11 +259,15 @@ func (a *API) Register(api huma.API) {
 
 	authn.RegisterAdmin(api, a.Roles, huma.Operation{
 		OperationID: "adminDeleteConnector", Method: http.MethodDelete, Path: base + "/{id}",
-		Summary:       "Remove a connector and everyone's connection to it (platform admins)",
+		Summary:       "Remove a connector and everyone's connection to it (platform admins, browser session only)",
 		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusNotFound, http.StatusConflict},
+		Security: authn.SessionOnly,
 	}, func(ctx context.Context, in *idInput) (*struct{}, error) {
 		if a.Registry == nil {
 			return nil, off()
+		}
+		if err := authn.NoTokens(ctx); err != nil {
+			return nil, err
 		}
 		if err := a.Registry.Delete(ctx, authn.Actor(ctx), in.ID); err != nil {
 			return nil, failed("remove the connector", err, "")

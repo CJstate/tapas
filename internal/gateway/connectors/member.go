@@ -216,12 +216,16 @@ func (a *API) registerMember(api huma.API) {
 func (a *API) registerRefresh(api huma.API, base string) {
 	authn.RegisterAdmin(api, a.Roles, huma.Operation{
 		OperationID: "adminRefreshConnectorTools", Method: http.MethodPost, Path: base + "/{id}/tools/refresh",
-		Summary:     "Take a new snapshot of a connector's tools (platform admins)",
+		Summary:     "Take a new snapshot of a connector's tools (platform admins, browser session only)",
 		Description: "Lists the tools at the connector's MCP server with your own connection to it.",
 		Errors:      []int{http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
+		Security:    authn.SessionOnly,
 	}, func(ctx context.Context, in *idInput) (*connectorOutput, error) {
 		if !a.on() || a.Tools == nil {
 			return nil, off()
+		}
+		if err := authn.NoTokens(ctx); err != nil {
+			return nil, err
 		}
 		c, err := a.Registry.Get(ctx, in.ID)
 		if err != nil {

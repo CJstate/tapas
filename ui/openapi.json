@@ -7858,7 +7858,12 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Add a connector (platform admins)",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add a connector (platform admins, browser session only)",
         "tags": [
           "admin"
         ]
@@ -8004,7 +8009,12 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Remove a connector and everyone's connection to it (platform admins)",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Remove a connector and everyone's connection to it (platform admins, browser session only)",
         "tags": [
           "admin"
         ]
@@ -8195,7 +8205,12 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Change a connector (platform admins)",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Change a connector (platform admins, browser session only)",
         "tags": [
           "admin"
         ]
@@ -8298,7 +8313,12 @@
             "description": "Bad Gateway"
           }
         },
-        "summary": "Take a new snapshot of a connector's tools (platform admins)",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Take a new snapshot of a connector's tools (platform admins, browser session only)",
         "tags": [
           "admin"
         ]

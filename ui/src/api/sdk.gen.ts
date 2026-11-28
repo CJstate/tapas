@@ -306,7 +306,7 @@ export const adminListConnectors = <ThrowOnError extends boolean = false>(option
 });
 
 /**
- * Add a connector (platform admins)
+ * Add a connector (platform admins, browser session only)
  *
  * With catalogId, what the body leaves out is taken from that catalogue entry. The client secret is stored encrypted and never returned. Each change is on the audit log with the names of the fields, never their values.
  */
@@ -315,7 +315,7 @@ export const adminCreateConnector = <ThrowOnError extends boolean = false>(optio
             in: 'cookie',
             name: '__Host-javo_session',
             type: 'apiKey'
-        }, { scheme: 'bearer', type: 'http' }],
+        }],
     url: '/api/admin/connectors',
     ...options,
     headers: {
@@ -338,14 +338,14 @@ export const adminConnectorCatalog = <ThrowOnError extends boolean = false>(opti
 });
 
 /**
- * Remove a connector and everyone's connection to it (platform admins)
+ * Remove a connector and everyone's connection to it (platform admins, browser session only)
  */
 export const adminDeleteConnector = <ThrowOnError extends boolean = false>(options: Options<AdminDeleteConnectorData, ThrowOnError>): RequestResult<AdminDeleteConnectorResponses, AdminDeleteConnectorErrors, ThrowOnError> => (options.client ?? client).delete<AdminDeleteConnectorResponses, AdminDeleteConnectorErrors, ThrowOnError>({
     security: [{
             in: 'cookie',
             name: '__Host-javo_session',
             type: 'apiKey'
-        }, { scheme: 'bearer', type: 'http' }],
+        }],
     url: '/api/admin/connectors/{id}',
     ...options
 });
@@ -364,7 +364,7 @@ export const adminGetConnector = <ThrowOnError extends boolean = false>(options:
 });
 
 /**
- * Change a connector (platform admins)
+ * Change a connector (platform admins, browser session only)
  *
  * rev must be the connector's current rev (409 otherwise). A new address (any change), new OAuth endpoints, a new client id, or saving a connector whose authorization server moved (oauth.serverMoved) need the client secret again when one is stored, and disconnect everyone who connected; the next sign-in pins the authorization server again.
  */
@@ -373,7 +373,7 @@ export const adminUpdateConnector = <ThrowOnError extends boolean = false>(optio
             in: 'cookie',
             name: '__Host-javo_session',
             type: 'apiKey'
-        }, { scheme: 'bearer', type: 'http' }],
+        }],
     url: '/api/admin/connectors/{id}',
     ...options,
     headers: {
@@ -383,7 +383,7 @@ export const adminUpdateConnector = <ThrowOnError extends boolean = false>(optio
 });
 
 /**
- * Take a new snapshot of a connector's tools (platform admins)
+ * Take a new snapshot of a connector's tools (platform admins, browser session only)
  *
  * Lists the tools at the connector's MCP server with your own connection to it.
  */
@@ -392,7 +392,7 @@ export const adminRefreshConnectorTools = <ThrowOnError extends boolean = false>
             in: 'cookie',
             name: '__Host-javo_session',
             type: 'apiKey'
-        }, { scheme: 'bearer', type: 'http' }],
+        }],
     url: '/api/admin/connectors/{id}/tools/refresh',
     ...options
 });

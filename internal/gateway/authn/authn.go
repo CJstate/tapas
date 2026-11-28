@@ -845,9 +845,6 @@ func IsConnectorSignIn(p string) bool {
 	}
 	rest, ok := strings.CutPrefix(p, "/api/connectors/")
 	if !ok {
-		rest, ok = strings.CutPrefix(p, "/api/admin/connectors/")
-	}
-	if !ok {
 		return false
 	}
 	id, verb, ok := strings.Cut(rest, "/")

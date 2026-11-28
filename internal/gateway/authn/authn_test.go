@@ -312,7 +312,7 @@ func TestIsFoldersChangeCleansThePath(t *testing.T) {
 func TestIsConnectorSignInCleansThePath(t *testing.T) {
 	for _, p := range []string{
 		"/api/connectors/c-1/connect", "/api/connectors/c-1/connection", "/api/connectors/oauth/complete", "/api//connectors/oauth/complete/",
-		"/api/admin/connectors/c-1/connect", "/api/admin/connectors/c-1/connection", "/api/connectors/x/../c-1/connect", "/api/connectors/{id}/connect",
+		"/api/connectors/x/../c-1/connect", "/api/connectors/{id}/connect",
 	} {
 		if !authn.IsConnectorSignIn(p) {
 			t.Errorf("%q is not a connector sign-in", p)
@@ -320,6 +320,7 @@ func TestIsConnectorSignInCleansThePath(t *testing.T) {
 	}
 	for _, p := range []string{
 		"/api/connectors", "/api/connectors/c-1", "/api/connectors/c-1/connect/x", "/api/admin/connectors/c-1",
+		"/api/admin/connectors/c-1/connect", "/api/admin/connectors/c-1/connection",
 		"/api/admin/connectors/c-1/tools/refresh", "/api/connectors//connect", "/api/workspaces/c-1/connect",
 	} {
 		if authn.IsConnectorSignIn(p) {

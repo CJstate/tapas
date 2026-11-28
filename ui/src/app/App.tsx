@@ -17,10 +17,12 @@ import { Backups } from '../features/settings/admin/Backups'
 import { Storage } from '../features/settings/admin/Storage'
 import { Usage } from '../features/settings/admin/Usage'
 import { Templates } from '../features/templates/Templates'
+import { ChatSpike } from '../features/spike/ChatSpike'
 
 export function AppRoutes() {
   return useRoutes([
     { path: 'login', element: <Login /> },
+    { path: 'spike-chat', element: <ChatSpike /> },
     {
       element: (
         <>

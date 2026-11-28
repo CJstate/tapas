@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { loadEnv } from 'vite'
 import { defineConfig } from 'vitest/config'
@@ -12,7 +13,8 @@ export default defineConfig(({ mode }) => {
   const gateway = loadEnv(mode, '.', 'JAVO_DEV_').JAVO_DEV_PROXY
   const proxy = gateway ? Object.fromEntries(gatewayRoutes.map((r) => [r, { target: gateway, ws: true }])) : undefined
   return {
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
+    resolve: { alias: { '@': new URL('./src', import.meta.url).pathname } },
     // The CSP allows images from 'self' only, so assets ship as files, never data: URIs.
     build: { assetsInlineLimit: 0 },
     // KindLogo.test.tsx reads the kind enum from the Go model.

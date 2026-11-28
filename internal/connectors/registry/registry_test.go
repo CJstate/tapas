@@ -368,7 +368,7 @@ func TestAMoveThatConflictsDisconnectsNobody(t *testing.T) {
 	}
 	if _, err := db.ConnectorConnections().Put(ctx, alice, store.ConnectorConnection{
 		ConnectorID: c.ID, Subject: "bob", ConnectedBy: "bob", Resource: c.URL,
-	}, c.Rev, func(string) ([]byte, []byte, error) { return []byte("sealed"), nil, nil }); err != nil {
+	}, c.SignInBinding, func(string) ([]byte, []byte, error) { return []byte("sealed"), nil, nil }); err != nil {
 		t.Fatal(err)
 	}
 	// A tools refresh lands while the move is under way.

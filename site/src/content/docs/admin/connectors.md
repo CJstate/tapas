@@ -32,7 +32,7 @@ Connectors need the gateway's sessions key to survive restarts (`--sessions-key-
 
 Every person connects their own account in **Settings, Connected accounts**, and their agents act as them at the vendor. There is no account an admin connects for everyone.
 
-Changing a connector's address or OAuth client disconnects everyone (their tokens are revoked at the vendor), and a new address or client needs the secret again. If the server's sign-in service changes, Tapas stops new sign-ins until you save the connector again.
+Changing a connector's address or OAuth client disconnects everyone (their tokens are revoked at the vendor), and a new address or client needs the secret again. If the server's sign-in service changes, Tapas stops new sign-ins until you save the connector again with it turned on, which disconnects everyone; turning it off leaves everyone connected.
 
 ## MCP servers inside the cluster
 

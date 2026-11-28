@@ -403,7 +403,8 @@ func viewOf(row store.Connector) connectors.Connector {
 			AuthorizeParams: row.OAuthAuthorizeParams,
 		},
 		Scopes: row.Scopes, AllowedGroups: row.AllowedGroups, ToolModes: make(map[string]connectors.ToolMode, len(row.ToolModes)),
-		Tools: make([]connectors.Tool, 0, len(row.Tools)), Rev: row.Rev, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Tools: make([]connectors.Tool, 0, len(row.Tools)), Rev: row.Rev, SignInBinding: row.SignInBinding(),
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	if row.OAuthIssuer != "" {
 		p := row.OAuthServer

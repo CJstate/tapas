@@ -136,7 +136,7 @@ func (s *Service) Start(ctx context.Context, actor model.Actor, c connectors.Con
 	}
 	now := s.c.Now()
 	if err := s.c.DB.ConnectorConnections().StartOAuth(ctx, store.ConnectorOAuthState{
-		StateHash: hash, ConnectorID: c.ID, ConnectorRev: c.Rev, Person: person, VerifierSealed: sealed,
+		StateHash: hash, ConnectorID: c.ID, ConnectorBinding: c.SignInBinding, Person: person, VerifierSealed: sealed,
 		RedirectURI: s.redirectURI(c.Slug), Issuer: e.issuer, CreatedAt: now, ExpiresAt: now.Add(StateTTL),
 	}); err != nil {
 		return "", err
@@ -189,8 +189,9 @@ func (s *Service) client(ctx context.Context, actor model.Actor, c connectors.Co
 
 // Complete finishes, for person, the sign-in the vendor sent them back
 // from with state, code and iss, to the callback page of the connector
-// slug: the state must be one person started on this connector revision,
-// unused and not expired (else connectors.ErrSignInExpired; the state is
+// slug: the state must be one person started while the connector had the
+// address, endpoints and client it has now (its SignInBinding; a rename or
+// a tools snapshot does not matter), unused and not expired (else connectors.ErrSignInExpired; the state is
 // spent either way), and for slug's redirect address (else CodeRedirect).
 // For discovered endpoints an iss must be the pinned issuer, and is
 // required when the server said it sends it (else CodeIssuer; RFC 9207). The code is exchanged with the PKCE verifier and
@@ -207,7 +208,7 @@ func (s *Service) Complete(ctx context.Context, person, slug, state, code, iss s
 		return vault.Grant{}, connectors.ErrSignInExpired
 	}
 	c, err := s.c.Clients.Get(ctx, st.ConnectorID)
-	if errors.Is(err, store.ErrNotFound) || err == nil && c.Rev != st.ConnectorRev {
+	if errors.Is(err, store.ErrNotFound) || err == nil && c.SignInBinding != st.ConnectorBinding {
 		return vault.Grant{}, connectors.ErrSignInExpired
 	}
 	if err != nil {

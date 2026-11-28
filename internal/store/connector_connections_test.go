@@ -43,7 +43,7 @@ func TestConnectorConnectionsPutGetListDelete(t *testing.T) {
 		ConnectorID: c.ID, Subject: "alice", ConnectedBy: "alice", Resource: c.URL,
 		Scopes: []string{"read"}, ExpiresAt: expires,
 	}
-	got, err := s.ConnectorConnections().Put(ctx, alice, in, c.Rev, sealedTokens("a1", "r1"))
+	got, err := s.ConnectorConnections().Put(ctx, alice, in, c.SignInBinding(), sealedTokens("a1", "r1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestConnectorConnectionsPutGetListDelete(t *testing.T) {
 	// Connecting again replaces the row, under a new id the ciphertexts are
 	// bound to. No expiry is stored as none.
 	in.ExpiresAt = time.Time{}
-	again, err := s.ConnectorConnections().Put(ctx, alice, in, c.Rev, sealedTokens("a2", ""))
+	again, err := s.ConnectorConnections().Put(ctx, alice, in, c.SignInBinding(), sealedTokens("a2", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestConnectorConnectionsPutGetListDelete(t *testing.T) {
 	other := createConnector(t, s, "other")
 	if _, err := s.ConnectorConnections().Put(ctx, alice, store.ConnectorConnection{
 		ConnectorID: other.ID, Subject: "bob", ConnectedBy: "bob", Resource: other.URL,
-	}, other.Rev, sealedTokens("b1", "")); err != nil {
+	}, other.SignInBinding(), sealedTokens("b1", "")); err != nil {
 		t.Fatal(err)
 	}
 	mine, err := s.ConnectorConnections().ForSubject(ctx, "alice")
@@ -99,13 +99,26 @@ func TestConnectorConnectionsPutGetListDelete(t *testing.T) {
 	}
 }
 
-// A connection is stored only for the connector revision its sign-in ran
-// on: tokens from a code exchange that raced an admin's change are not
-// kept under the new configuration.
-func TestConnectorConnectionPutNeedsTheConnectorRevision(t *testing.T) {
+// A connection is stored only while the connector still has the address,
+// endpoints and client its sign-in ran with: tokens from a code exchange
+// that raced an admin's move are not kept under the new configuration.
+func TestConnectorConnectionPutNeedsTheSignInsConfiguration(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t)
 	c := createConnector(t, s, "fake")
+	for name, change := range map[string]func(*store.Connector){
+		"address":         func(c *store.Connector) { c.URL = "https://mcp.example.org/moved" },
+		"client id":       func(c *store.Connector) { c.OAuthClientID = "client-2" },
+		"token endpoint":  func(c *store.Connector) { c.OAuthTokenURL = "https://idp.example.org/token" },
+		"pinned issuer":   func(c *store.Connector) { c.OAuthIssuer = "https://idp.example.org" },
+		"pinned endpoint": func(c *store.Connector) { c.OAuthServer.AuthorizeURL = "https://idp.example.org/a" },
+	} {
+		changed := c
+		change(&changed)
+		if changed.SignInBinding() == c.SignInBinding() {
+			t.Errorf("a new %s leaves the sign-in binding as it was", name)
+		}
+	}
 	changed := c
 	changed.URL = "https://mcp.example.org/moved"
 	changed, err := s.Connectors().Update(ctx, alice, changed, []string{"url"})
@@ -113,15 +126,26 @@ func TestConnectorConnectionPutNeedsTheConnectorRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := store.ConnectorConnection{ConnectorID: c.ID, Subject: "alice", ConnectedBy: "alice", Resource: c.URL}
-	if _, err := s.ConnectorConnections().Put(ctx, alice, in, c.Rev, sealedTokens("a1", "")); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("Put on the old revision = %v, want ErrConflict", err)
+	if _, err := s.ConnectorConnections().Put(ctx, alice, in, c.SignInBinding(), sealedTokens("a1", "")); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("Put for the old address = %v, want ErrConflict", err)
 	}
 	if _, err := s.ConnectorConnections().Get(ctx, c.ID, "alice"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a connection was stored: %v", err)
 	}
 	in.Resource = changed.URL
-	if _, err := s.ConnectorConnections().Put(ctx, alice, in, changed.Rev, sealedTokens("a1", "")); err != nil {
+	binding := changed.SignInBinding()
+	// A change that leaves the tokens good does not refuse them.
+	renamed := changed
+	renamed.Name = "Renamed"
+	renamed.ToolModes = map[string]string{"echo": "read"}
+	if _, err := s.Connectors().Update(ctx, alice, renamed, []string{"name", "toolModes"}); err != nil {
 		t.Fatal(err)
+	}
+	if renamed.SignInBinding() != binding {
+		t.Fatal("a rename changed the sign-in binding")
+	}
+	if _, err := s.ConnectorConnections().Put(ctx, alice, in, binding, sealedTokens("a1", "")); err != nil {
+		t.Fatalf("Put after a rename = %v", err)
 	}
 }
 
@@ -132,7 +156,7 @@ func TestConnectorConnectionRefreshClaimAndTokens(t *testing.T) {
 	s := storetest.New(t)
 	c := createConnector(t, s, "fake")
 	conns := s.ConnectorConnections()
-	row, err := conns.Put(ctx, alice, store.ConnectorConnection{ConnectorID: c.ID, Subject: "alice", ConnectedBy: "alice", Resource: c.URL}, c.Rev, sealedTokens("a1", "r1"))
+	row, err := conns.Put(ctx, alice, store.ConnectorConnection{ConnectorID: c.ID, Subject: "alice", ConnectedBy: "alice", Resource: c.URL}, c.SignInBinding(), sealedTokens("a1", "r1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +207,7 @@ func TestConnectorConnectionsDeleteForSubject(t *testing.T) {
 		{ConnectorID: c.ID, Subject: "bob", ConnectedBy: "bob", Resource: c.URL},
 		{ConnectorID: other.ID, Subject: "alice", ConnectedBy: "alice", Resource: other.URL},
 	} {
-		rev := map[string]string{c.ID: c.Rev, other.ID: other.Rev}[in.ConnectorID]
+		rev := map[string]string{c.ID: c.SignInBinding(), other.ID: other.SignInBinding()}[in.ConnectorID]
 		if _, err := conns.Put(ctx, alice, in, rev, sealedTokens("a", "")); err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +230,7 @@ func TestConnectorConnectionWritesAreAuditedWithoutTokens(t *testing.T) {
 	s := storetest.New(t)
 	c := createConnector(t, s, "fake")
 	conns := s.ConnectorConnections()
-	row, err := conns.Put(ctx, alice, store.ConnectorConnection{ConnectorID: c.ID, Subject: "alice", ConnectedBy: "alice", Resource: c.URL}, c.Rev, sealedTokens("SENTINEL-ACCESS", "SENTINEL-REFRESH"))
+	row, err := conns.Put(ctx, alice, store.ConnectorConnection{ConnectorID: c.ID, Subject: "alice", ConnectedBy: "alice", Resource: c.URL}, c.SignInBinding(), sealedTokens("SENTINEL-ACCESS", "SENTINEL-REFRESH"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +277,7 @@ func TestConnectorOAuthStatesAreSingleUse(t *testing.T) {
 	conns := s.ConnectorConnections()
 	now := time.Now().Truncate(time.Millisecond)
 	st := store.ConnectorOAuthState{
-		StateHash: []byte("hash-1"), ConnectorID: c.ID, ConnectorRev: c.Rev, Person: "alice",
+		StateHash: []byte("hash-1"), ConnectorID: c.ID, ConnectorBinding: c.SignInBinding(), Person: "alice",
 		VerifierSealed: []byte("sealed"), RedirectURI: "https://tapas.example.org/settings/connections/callback",
 		Issuer: "https://as.example.org", CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute),
 	}
@@ -266,7 +290,7 @@ func TestConnectorOAuthStatesAreSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := conns.TakeOAuthState(ctx, []byte("hash-1"))
-	if err != nil || !bytes.Equal(got.StateHash, st.StateHash) || got.Person != "alice" || got.ConnectorRev != c.Rev ||
+	if err != nil || !bytes.Equal(got.StateHash, st.StateHash) || got.Person != "alice" || got.ConnectorBinding != c.SignInBinding() ||
 		got.RedirectURI != st.RedirectURI || got.Issuer != st.Issuer || !got.ExpiresAt.Equal(st.ExpiresAt) {
 		t.Fatalf("TakeOAuthState = %+v, %v", got, err)
 	}

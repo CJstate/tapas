@@ -43,8 +43,34 @@ func TestUpgradeEndsSharedConnectors(t *testing.T) {
 	connection("k-3", "c-2", "")
 	signIn("shared-sign-in", "c-1", "")
 	signIn("own-sign-in", "c-2", "alice")
+	if err := s.MigrateTo(ctx, 31); err != nil {
+		t.Fatal(err)
+	}
+	var signIns []string
+	states, err := s.DB().QueryContext(ctx, `SELECT person FROM connector_oauth_states`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer states.Close()
+	for states.Next() {
+		var person string
+		if err := states.Scan(&person); err != nil {
+			t.Fatal(err)
+		}
+		signIns = append(signIns, person)
+	}
+	if err := states.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(signIns) != 1 || signIns[0] != "alice" {
+		t.Fatalf("sign-ins left = %v, want only alice's own", signIns)
+	}
+	// Later upgrades end every sign-in bound to a rev (00033).
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.ConnectorConnections().TakeOAuthState(ctx, []byte("own-sign-in")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a sign-in bound to a rev after the upgrade = %v, want gone", err)
 	}
 
 	wiki, err := s.Connectors().Get(ctx, "c-1")
@@ -74,12 +100,6 @@ func TestUpgradeEndsSharedConnectors(t *testing.T) {
 	if len(left) != 1 || left[0] != "k-2" {
 		t.Fatalf("connections left = %v, want only alice's own (k-2)", left)
 	}
-	if _, err := s.ConnectorConnections().TakeOAuthState(ctx, []byte("shared-sign-in")); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("a sign-in for the shared connection = %v, want gone", err)
-	}
-	if st, err := s.ConnectorConnections().TakeOAuthState(ctx, []byte("own-sign-in")); err != nil || st.Person != "alice" {
-		t.Fatalf("alice's own sign-in = %+v, %v; want kept", st, err)
-	}
 	// A connector is written without the mode the schema no longer has.
 	if _, err := s.Connectors().Create(ctx, alice, newConnector("after"), sealedAs("secret")); err != nil {
 		t.Fatal(err)
@@ -94,7 +114,7 @@ func TestConnectorConnectionsHaveAPerson(t *testing.T) {
 	c := createConnector(t, s, "fake")
 	conns := s.ConnectorConnections()
 	if _, err := conns.Put(ctx, alice, store.ConnectorConnection{ConnectorID: c.ID, Subject: "", ConnectedBy: "alice", Resource: c.URL},
-		c.Rev, sealedTokens("a", "")); err == nil {
+		c.SignInBinding(), sealedTokens("a", "")); err == nil {
 		t.Fatal("Put with no person stored a connection")
 	}
 	storetest.Exec(t, s, `INSERT INTO connector_connections (id, connector_id, subject, connected_by, resource, access_sealed,

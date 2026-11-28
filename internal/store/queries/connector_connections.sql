@@ -7,11 +7,10 @@ ON CONFLICT (connector_id, subject) DO UPDATE SET id = excluded.id, connected_by
     scopes = excluded.scopes, status = excluded.status, expires_at = excluded.expires_at, refreshing_until = 0,
     rev = excluded.rev, created_at = excluded.created_at, updated_at = excluded.updated_at;
 
--- Takes the connector's row lock when it is still at rev, so a connection
--- is stored only for the revision it was obtained under, and an admin's
--- change waits for it (and then removes it) or makes it fail.
--- name: LockConnectorRev :execrows
-UPDATE connectors SET rev = rev WHERE id = $1 AND rev = $2;
+-- Takes the connector's row lock, so an admin's change waits for a
+-- connection being stored (and then removes it) or makes it fail.
+-- name: LockConnector :execrows
+UPDATE connectors SET rev = rev WHERE id = $1;
 
 -- Every connection is one person's own: a stray row with no person (subject
 -- '') is never read.
@@ -50,7 +49,7 @@ DELETE FROM connector_connections WHERE connector_id = $1;
 DELETE FROM connector_connections WHERE subject = $1 AND subject <> '';
 
 -- name: InsertConnectorOAuthState :exec
-INSERT INTO connector_oauth_states (state_hash, connector_id, connector_rev, person, verifier_sealed,
+INSERT INTO connector_oauth_states (state_hash, connector_id, connector_binding, person, verifier_sealed,
     redirect_uri, issuer, created_at, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 

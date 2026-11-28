@@ -55,7 +55,11 @@ type Connector struct {
 	ToolModes                      map[string]ToolMode
 	Tools                          []Tool
 	Rev                            string
-	CreatedAt, UpdatedAt           time.Time
+	// SignInBinding names what a sign-in's tokens belong to (address,
+	// endpoints, pinned server, client id; store.Connector.SignInBinding):
+	// a sign-in finishes only while it is the one it started with.
+	SignInBinding        string
+	CreatedAt, UpdatedAt time.Time
 }
 
 // OAuth is how people sign in to a connector's vendor. Empty endpoints are

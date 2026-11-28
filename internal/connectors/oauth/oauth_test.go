@@ -315,16 +315,64 @@ func TestExpiredStateFails(t *testing.T) {
 	}
 }
 
-// A connector changed since the sign-in started is refused.
-func TestConnectorChangedSinceStartFails(t *testing.T) {
+// save saves the fixture connector as setup made it, changed by change.
+func (f *fixture) save(t *testing.T, change func(*registry.Input)) {
+	t.Helper()
+	cur, err := f.reg.Get(ctx, f.conn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := registry.Input{
+		Name: cur.Name, URL: cur.URL, Enabled: cur.Enabled, ClientID: cur.OAuth.ClientID,
+		Scopes: cur.Scopes, AllowedGroups: cur.AllowedGroups, ToolModes: cur.ToolModes, Rev: cur.Rev,
+	}
+	change(&in)
+	if _, err := f.reg.Update(ctx, alice, f.conn.ID, in); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A change to a connector that leaves its tokens good (a new name, tool
+// modes, a tools refresh) does not spoil a sign-in in progress.
+func TestASignInSurvivesAChangeThatKeepsTheTokensGood(t *testing.T) {
 	t.Parallel()
 	f := setup(t, connectorstest.AuthServerOptions{}, nil)
 	_, back := f.signIn(t, "alice")
+	f.save(t, func(in *registry.Input) {
+		in.Name, in.ToolModes = "Renamed", map[string]connectors.ToolMode{"echo": connectors.ToolRead}
+	})
 	if _, err := f.reg.SetTools(ctx, alice, f.conn.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.complete("alice", completionOf(back)); !errors.Is(err, connectors.ErrSignInExpired) {
-		t.Fatalf("Complete after a change = %v, want ErrSignInExpired", err)
+	g, err := f.complete("alice", completionOf(back))
+	if err != nil {
+		t.Fatalf("Complete after a rename = %v", err)
+	}
+	if g.Connector.Name != "Renamed" {
+		t.Fatalf("Complete = %+v, want the connector as it is now", g.Connector)
+	}
+}
+
+// A sign-in is refused once the connector's address or client changed
+// since it started: its tokens would belong to the old ones.
+func TestConnectorMovedSinceStartFails(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*registry.Input){
+		"address":   func(in *registry.Input) { in.URL += "/" },
+		"client id": func(in *registry.Input) { in.ClientID = "client-2" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t, connectorstest.AuthServerOptions{}, nil)
+			_, back := f.signIn(t, "alice")
+			f.save(t, func(in *registry.Input) {
+				change(in)
+				in.ClientSecret = connectorstest.ClientSecret
+			})
+			if _, err := f.complete("alice", completionOf(back)); !errors.Is(err, connectors.ErrSignInExpired) {
+				t.Fatalf("Complete after a new %s = %v, want ErrSignInExpired", name, err)
+			}
+		})
 	}
 }
 

@@ -201,15 +201,15 @@ type ConnectorConnection struct {
 }
 
 type ConnectorOauthState struct {
-	StateHash      []byte
-	ConnectorID    string
-	ConnectorRev   string
-	Person         string
-	VerifierSealed []byte
-	RedirectUri    string
-	Issuer         string
-	CreatedAt      dbtime.Time
-	ExpiresAt      dbtime.Time
+	StateHash        []byte
+	ConnectorID      string
+	ConnectorBinding string
+	Person           string
+	VerifierSealed   []byte
+	RedirectUri      string
+	Issuer           string
+	CreatedAt        dbtime.Time
+	ExpiresAt        dbtime.Time
 }
 
 type DeviceLogin struct {

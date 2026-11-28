@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -37,6 +40,19 @@ type Connector struct {
 	Tools                            []ConnectorTool
 	Rev                              string
 	CreatedAt, UpdatedAt             time.Time
+}
+
+// SignInBinding names what tokens from a sign-in to c belong to: its
+// address, its static OAuth endpoints, the authorization server pinned on
+// it and its client id. A sign-in is finished, and its tokens stored, only
+// while the connector's binding is still the one it started with; any
+// other change (a name, tool modes, a tools snapshot) leaves it.
+func (c Connector) SignInBinding() string {
+	b, _ := json.Marshal([]any{
+		c.URL, c.OAuthAuthorizeURL, c.OAuthTokenURL, c.OAuthRevokeURL, c.OAuthIssuer, c.OAuthServer, c.OAuthClientID,
+	})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // ConnectorTool is one upstream tool as last listed.

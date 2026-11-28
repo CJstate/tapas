@@ -95,7 +95,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{db: db, oauth: &fakeOAuth{}}
-	f.conn = connectors.Connector{ID: row.ID, Slug: row.Slug, Name: row.Name, URL: row.URL, Rev: row.Rev}
+	f.conn = connectors.Connector{ID: row.ID, Slug: row.Slug, Name: row.Name, URL: row.URL, Rev: row.Rev, SignInBinding: row.SignInBinding()}
 	f.cfg = vault.Config{DB: db, Seal: key, OAuth: f.oauth}
 	f.v = vault.New(f.cfg)
 	return f
@@ -148,7 +148,7 @@ func TestSwappedCiphertextDoesNotOpen(t *testing.T) {
 	// bob's row gets alice's sealed access token.
 	if _, err := f.db.ConnectorConnections().Put(ctx, alice, store.ConnectorConnection{
 		ConnectorID: f.conn.ID, Subject: "bob", ConnectedBy: "bob", Resource: f.conn.URL, ExpiresAt: time.Now().Add(time.Hour),
-	}, f.conn.Rev, func(string) ([]byte, []byte, error) { return aliceRow.AccessSealed, nil, nil }); err != nil {
+	}, f.conn.SignInBinding, func(string) ([]byte, []byte, error) { return aliceRow.AccessSealed, nil, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := f.v.Token(ctx, f.conn, "bob"); err == nil || got != "" {

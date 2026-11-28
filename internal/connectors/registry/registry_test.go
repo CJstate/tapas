@@ -336,7 +336,7 @@ func TestAMoveRemovesAConnectionStoredWhileItWasSaved(t *testing.T) {
 	f.then = func(c connectors.Connector) {
 		if _, err := db.ConnectorConnections().Put(ctx, alice, store.ConnectorConnection{
 			ConnectorID: c.ID, Subject: "bob", ConnectedBy: "bob", Resource: c.URL,
-		}, c.Rev, func(string) ([]byte, []byte, error) { return []byte("sealed"), nil, nil }); err != nil {
+		}, c.SignInBinding, func(string) ([]byte, []byte, error) { return []byte("sealed"), nil, nil }); err != nil {
 			t.Error(err)
 		}
 	}

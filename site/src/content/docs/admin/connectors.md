@@ -12,6 +12,8 @@ A connector is an MCP server of another service, such as Slack or GitHub. Agents
 In the platform config (the chart's `config:` values):
 
 ```yaml
+mcp:
+  enabled: true
 connectors:
   enabled: true
 ```

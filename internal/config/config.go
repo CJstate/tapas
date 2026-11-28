@@ -957,6 +957,9 @@ func (p Platform) Validate() error {
 	if p.Connectors.Enabled && p.MCP.PublicURL == "" {
 		bad("connectors", "enabled needs mcp.publicURL (or urls.uiHost): the OAuth redirect address is built from it")
 	}
+	if p.Connectors.Enabled && !p.MCP.Enabled {
+		bad("connectors", "enabled needs mcp.enabled: agents reach connectors only through the MCP endpoint")
+	}
 	for i, h := range p.Connectors.InternalHosts {
 		if h == "" || strings.ContainsAny(h, ":/@?# \t") {
 			bad(fmt.Sprintf("connectors.internalHosts[%d]", i), "%q is not a host name such as mcp-slack.tapas.svc (no scheme, port or path)", h)

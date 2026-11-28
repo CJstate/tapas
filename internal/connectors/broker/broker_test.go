@@ -472,6 +472,47 @@ func TestA401RefreshesTheTokenAndRetriesOnce(t *testing.T) {
 	}
 }
 
+// A token the connector refuses while the tool list is not cached yet is
+// replaced as on a call: the list is tried once more with the new token,
+// which the call then uses.
+func TestARefusedTokenOnAColdListIsReplaced(t *testing.T) {
+	t.Parallel()
+	src := &rotating{current: "tok-revoked"}
+	f := newFixture(t, options{tokens: src})
+	res := call(t, f, alice(), "fake__echo", `{"n":1}`)
+	if res.IsError || text(t, res) != `{"n":1}` {
+		t.Fatalf("echo %+v", res)
+	}
+	if len(src.invalidated) != 1 || src.invalidated[0] != "tok-revoked" {
+		t.Fatalf("invalidated %v", src.invalidated)
+	}
+	if calls := f.fake.Calls(); len(calls) != 1 || calls[0].Bearer != bearer {
+		t.Fatalf("calls %+v", calls)
+	}
+
+	src = &rotating{current: "tok-revoked"}
+	f = newFixture(t, options{tokens: src})
+	if tools := names(f.b.Tools(ctx, alice())); len(tools) != 2 || len(src.invalidated) != 1 {
+		t.Fatalf("tools %v, invalidated %v", tools, src.invalidated)
+	}
+}
+
+// Still refused after the retry, the list answers not connected with
+// where to connect again, not that the connector could not be reached.
+func TestARefusedTokenOnAColdListSaysToConnect(t *testing.T) {
+	t.Parallel()
+	src := &rotating{current: bearer}
+	f := newFixture(t, options{tokens: src})
+	f.fake.Unauthorized(true)
+	res := call(t, f, alice(), "fake__echo", `{}`)
+	if want := reasons.Msg(reasons.MsgConnectorNotConnected, "Fake", "https://tapas.example.org/settings/connections"); !res.IsError || text(t, res) != want {
+		t.Fatalf("got %+v", res)
+	}
+	if len(src.invalidated) != 1 {
+		t.Fatalf("invalidated %v", src.invalidated)
+	}
+}
+
 // perPerson is a token source with a token for some subjects only; it
 // records whose token was asked for.
 type perPerson struct {

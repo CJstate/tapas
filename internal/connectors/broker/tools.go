@@ -39,7 +39,7 @@ func (b *Broker) Tools(ctx context.Context, caller connectors.Caller) []*sdk.Too
 		if err != nil {
 			continue
 		}
-		tools, err := b.upstream(ctx, caller, conn, bearer)
+		tools, _, err := b.upstream(ctx, caller, conn, bearer)
 		if err != nil {
 			slog.Warn("a connector's tools could not be listed", "connector", conn.Slug, "err", err)
 			continue
@@ -79,18 +79,24 @@ func offered(conn connectors.Connector, t *sdk.Tool) *sdk.Tool {
 	}
 }
 
-// upstream is conn's own tool list, from the cache when fresh.
-func (b *Broker) upstream(ctx context.Context, caller connectors.Caller, conn connectors.Connector, bearer string) ([]*sdk.Tool, error) {
+// upstream is conn's own tool list, from the cache when fresh, and the
+// bearer to use from now on: a refused one is replaced once (withToken).
+func (b *Broker) upstream(ctx context.Context, caller connectors.Caller, conn connectors.Connector, bearer string) ([]*sdk.Tool, string, error) {
 	key := cacheKey{id: conn.ID, rev: conn.Rev, subject: caller.Principal.ID}
 	if tools, ok := b.cache.get(key); ok {
-		return tools, nil
+		return tools, bearer, nil
 	}
-	tools, err := b.c.Forwarder.ListTools(ctx, client.Target{URL: conn.URL}, bearer)
+	var tools []*sdk.Tool
+	bearer, err := b.withToken(ctx, caller, conn, bearer, func(bearer string) error {
+		var err error
+		tools, err = b.c.Forwarder.ListTools(ctx, client.Target{URL: conn.URL}, bearer)
+		return err
+	})
 	if err != nil {
-		return nil, err
+		return nil, bearer, err
 	}
 	b.cache.put(key, tools)
-	return tools, nil
+	return tools, bearer, nil
 }
 
 // Bounds of the upstream list cache (D11): an age, a count, and a total

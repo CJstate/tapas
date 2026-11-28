@@ -58,11 +58,13 @@ func (f *fakeOAuth) Refresh(_ context.Context, _ connectors.Connector, refresh s
 	return t, nil
 }
 
-func (f *fakeOAuth) Revoke(_ context.Context, _ connectors.Connector, token, hint string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.revoked = append(f.revoked, hint+":"+token)
-	return f.failRev
+func (f *fakeOAuth) RevokerFor(context.Context, connectors.Connector) (vault.RevokeToken, error) {
+	return func(_ context.Context, token, hint string) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.revoked = append(f.revoked, hint+":"+token)
+		return f.failRev
+	}, nil
 }
 
 func (f *fakeOAuth) refreshCount() int {
@@ -345,18 +347,43 @@ func TestDeleteRevokesThenDeletes(t *testing.T) {
 	}
 }
 
-// Every connection to a connector goes.
-func TestDeleteForConnector(t *testing.T) {
+// A Revoker reads every connection to a connector before the change that
+// deletes them; its Revoke, run after the rows are gone, revokes each
+// token it read and puts each person's disconnect, with how revocation
+// went, on the audit log.
+func TestRevokerRevokesWhatItReadOnceTheRowsAreGone(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.put(t, "alice", vault.Tokens{Access: "a1", Expiry: time.Now().Add(time.Hour)})
+	f.put(t, "alice", vault.Tokens{Access: "a1", Refresh: "r1", Expiry: time.Now().Add(time.Hour)})
 	f.put(t, "bob", vault.Tokens{Access: "a2", Expiry: time.Now().Add(time.Hour)})
-	if err := f.v.DeleteForConnector(ctx, alice, f.conn); err != nil {
+	revoke, err := f.v.Revoker(ctx, f.conn)
+	if err != nil {
 		t.Fatal(err)
 	}
-	left, err := f.v.ForConnector(ctx, f.conn.ID)
-	if err != nil || len(left) != 0 || len(f.oauth.revoked) != 2 {
-		t.Fatalf("left %+v, %v; revoked %v", left, err, f.oauth.revoked)
+	if len(f.oauth.revoked) != 0 {
+		t.Fatalf("revoked %v before the change was saved", f.oauth.revoked)
+	}
+	storetest.Exec(t, f.db, `DELETE FROM connector_connections`)
+	revoke(ctx, alice)
+	got := strings.Join(f.oauth.revoked, ",")
+	for _, want := range []string{"refresh_token:r1", "access_token:a1", "access_token:a2"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("revoked %s, want %s among them", got, want)
+		}
+	}
+	events, err := f.db.Audit().List(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := map[string]bool{}
+	for _, e := range events {
+		if e.Action != "connector.disconnect" || e.ObjectID != f.conn.ID || !strings.Contains(string(e.Detail), `"revoke":"ok"`) {
+			t.Fatalf("audit row = %+v %s", e, e.Detail)
+		}
+		owners[e.ObjectOwner] = true
+	}
+	if !owners["alice"] || !owners["bob"] {
+		t.Fatalf("audited %v, want alice and bob", owners)
 	}
 }
 

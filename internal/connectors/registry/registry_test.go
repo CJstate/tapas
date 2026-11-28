@@ -253,20 +253,26 @@ func TestDeleteRemovesTheConnector(t *testing.T) {
 	}
 }
 
-// forgetter records which connectors' connections were dropped, and with
+// forgetter records which connectors' connections were revoked, and with
 // which address: the one the tokens were issued for. then, when set, runs
-// after each.
+// when the connections are read, before the change is saved; revoking,
+// when set, runs as they are revoked.
 type forgetter struct {
-	forgot []string
-	then   func(c connectors.Connector)
+	forgot   []string
+	then     func(c connectors.Connector)
+	revoking func(c connectors.Connector)
 }
 
-func (f *forgetter) DeleteForConnector(_ context.Context, _ model.Actor, c connectors.Connector) error {
-	f.forgot = append(f.forgot, c.Slug+"@"+c.URL)
+func (f *forgetter) Revoker(_ context.Context, c connectors.Connector) (registry.Revoke, error) {
 	if f.then != nil {
 		f.then(c)
 	}
-	return nil
+	return func(context.Context, model.Actor) {
+		f.forgot = append(f.forgot, c.Slug+"@"+c.URL)
+		if f.revoking != nil {
+			f.revoking(c)
+		}
+	}, nil
 }
 
 func newRegistryWith(t *testing.T, f *forgetter) *registry.Registry {
@@ -340,6 +346,75 @@ func TestAMoveRemovesAConnectionStoredWhileItWasSaved(t *testing.T) {
 	}
 	if left, err := db.ConnectorConnections().ForConnector(ctx, c.ID); err != nil || len(left) != 0 {
 		t.Fatalf("connections after the move: %+v, %v", left, err)
+	}
+}
+
+// A move that another write beats (its rev no longer the connector's)
+// changes nothing and disconnects nobody: tokens are revoked only once the
+// change is saved.
+func TestAMoveThatConflictsDisconnectsNobody(t *testing.T) {
+	t.Parallel()
+	db := storetest.New(t)
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &forgetter{}
+	r := registry.New(registry.Config{DB: db, Seal: key, Connections: f})
+	in := fakeInput()
+	c, err := r.Create(ctx, alice, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ConnectorConnections().Put(ctx, alice, store.ConnectorConnection{
+		ConnectorID: c.ID, Subject: "bob", ConnectedBy: "bob", Resource: c.URL,
+	}, c.Rev, func(string) ([]byte, []byte, error) { return []byte("sealed"), nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	// A tools refresh lands while the move is under way.
+	f.then = func(c connectors.Connector) {
+		if _, err := r.SetTools(ctx, alice, c.ID, []connectors.Tool{{Name: "echo"}}); err != nil {
+			t.Error(err)
+		}
+	}
+	in.Rev, in.URL, in.ClientSecret = c.Rev, "https://other.example.org/mcp", "again"
+	if _, err := r.Update(ctx, alice, c.ID, in); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("Update = %v, want ErrConflict", err)
+	}
+	if len(f.forgot) != 0 {
+		t.Fatalf("revoked %v on a save that failed", f.forgot)
+	}
+	if left, err := db.ConnectorConnections().ForConnector(ctx, c.ID); err != nil || len(left) != 1 {
+		t.Fatalf("connections after the failed move: %+v, %v", left, err)
+	}
+}
+
+// Tokens are revoked after the change is saved: a move once the connector
+// is at its new address, a delete once it is gone.
+func TestTokensAreRevokedAfterTheChangeIsSaved(t *testing.T) {
+	t.Parallel()
+	f := &forgetter{}
+	r := newRegistryWith(t, f)
+	in := fakeInput()
+	c, err := r.Create(ctx, alice, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	f.revoking = func(old connectors.Connector) {
+		now, err := r.Get(ctx, old.ID)
+		seen = append(seen, fmt.Sprintf("%s %v", now.URL, err))
+	}
+	in.Rev, in.URL, in.ClientSecret = c.Rev, "https://other.example.org/mcp", "again"
+	if _, err := r.Update(ctx, alice, c.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Delete(ctx, alice, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("https://other.example.org/mcp <nil>| %v", store.ErrNotFound)
+	if got := strings.Join(seen, "|"); got != want {
+		t.Fatalf("at revocation the connector was %q, want %q", got, want)
 	}
 }
 

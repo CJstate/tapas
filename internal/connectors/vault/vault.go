@@ -53,10 +53,16 @@ type OAuth interface {
 	// Refresh trades refresh for new tokens. A refusal for good is a
 	// *connectors.OAuthError with code invalid_grant.
 	Refresh(ctx context.Context, c connectors.Connector, refresh string) (Tokens, error)
-	// Revoke revokes token (RFC 7009); hint is refresh_token or
-	// access_token. ErrNoRevocation when the server has no endpoint.
-	Revoke(ctx context.Context, c connectors.Connector, token, hint string) error
+	// RevokerFor reads now what revoking c's tokens needs (its revocation
+	// endpoint and OAuth client), so they can be revoked with the client
+	// they were issued to after c changed or is gone. ErrNoRevocation when
+	// the server has no endpoint.
+	RevokerFor(ctx context.Context, c connectors.Connector) (RevokeToken, error)
 }
+
+// RevokeToken revokes token (RFC 7009); hint is refresh_token or
+// access_token.
+type RevokeToken func(ctx context.Context, token, hint string) error
 
 // ErrNoRevocation is an authorization server without a revocation endpoint.
 var ErrNoRevocation = errors.New("vault: the authorization server has no revocation endpoint")
@@ -332,7 +338,8 @@ func (v *Vault) Delete(ctx context.Context, actor model.Actor, c connectors.Conn
 	if err != nil {
 		return err
 	}
-	outcome := v.revoke(ctx, c, row)
+	rt, rtErr := v.revokerFor(ctx, c)
+	outcome := v.revoke(ctx, c, row, rt, rtErr)
 	err = v.c.DB.ConnectorConnections().Delete(ctx, actor, c.ID, subject, map[string]string{"revoke": outcome})
 	if errors.Is(err, store.ErrNotFound) {
 		return connectors.ErrNotConnected
@@ -340,26 +347,51 @@ func (v *Vault) Delete(ctx context.Context, actor model.Actor, c connectors.Conn
 	return err
 }
 
-// DeleteForConnector disconnects everyone from c, as Delete does each: when
-// c is removed, or its address, endpoints or client change.
-func (v *Vault) DeleteForConnector(ctx context.Context, actor model.Actor, c connectors.Connector) error {
+// Revoker reads every connection to c, as c is before a change that deletes
+// them all (c removed, or its address, endpoints or client changed). The
+// func it returns is run once that change is saved: it revokes each token
+// read, as Delete does (best effort), and puts each person's disconnect on
+// the audit log with how revocation went. The rows are the change's to
+// delete, in its own transaction.
+func (v *Vault) Revoker(ctx context.Context, c connectors.Connector) (func(context.Context, model.Actor), error) {
 	rows, err := v.c.DB.ConnectorConnections().ForConnector(ctx, c.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, row := range rows {
-		if err := v.Delete(ctx, actor, c, row.Subject); err != nil && !errors.Is(err, connectors.ErrNotConnected) {
-			return err
+	var rt RevokeToken
+	var rtErr error
+	if len(rows) > 0 {
+		rt, rtErr = v.revokerFor(ctx, c)
+	}
+	return func(ctx context.Context, actor model.Actor) {
+		who, via := store.ActorStrings(actor)
+		for _, row := range rows {
+			detail, _ := json.Marshal(map[string]string{"revoke": v.revoke(ctx, c, row, rt, rtErr)})
+			if err := v.c.DB.Audit().Append(ctx, store.AuditEvent{
+				Actor: who, Via: via, Action: "connector.disconnect", ObjectKind: "connector", ObjectName: c.Slug,
+				ObjectID: c.ID, ObjectOwner: row.Subject, Allowed: true, Detail: detail,
+			}); err != nil {
+				slog.Error("audit a connector disconnect", "connector", c.Slug, "err", err)
+			}
 		}
-	}
-	return nil
+	}, nil
 }
 
-// revoke revokes row's tokens and says how it went: ok, failed, none (the
-// server has no revocation endpoint) or skipped (no OAuth, a token for
-// another address, or one that does not open).
-func (v *Vault) revoke(ctx context.Context, c connectors.Connector, row store.ConnectorConnection) string {
-	if v.c.OAuth == nil || row.Resource != c.URL {
+// revokerFor is what revokes c's tokens with c's OAuth client as it is now;
+// nil without OAuth.
+func (v *Vault) revokerFor(ctx context.Context, c connectors.Connector) (RevokeToken, error) {
+	if v.c.OAuth == nil {
+		return nil, nil
+	}
+	return v.c.OAuth.RevokerFor(ctx, c)
+}
+
+// revoke revokes row's tokens with rt (from revokerFor, which failed with
+// rtErr) and says how it went: ok, failed, none (the server has no
+// revocation endpoint) or skipped (no OAuth, a token for another address,
+// or one that does not open).
+func (v *Vault) revoke(ctx context.Context, c connectors.Connector, row store.ConnectorConnection, rt RevokeToken, rtErr error) string {
+	if rt == nil && rtErr == nil || row.Resource != c.URL {
 		return "skipped"
 	}
 	access, err := v.open(row.ID, "access_sealed", row.AccessSealed)
@@ -370,6 +402,13 @@ func (v *Vault) revoke(ctx context.Context, c connectors.Connector, row store.Co
 	if err != nil {
 		return "skipped"
 	}
+	switch {
+	case errors.Is(rtErr, ErrNoRevocation):
+		return "none"
+	case rtErr != nil:
+		slog.Warn("revoke a connector token", "connector", c.Slug, "err", rtErr)
+		return "failed"
+	}
 	ctx, cancel := context.WithTimeout(ctx, RevokeTimeout)
 	defer cancel()
 	outcome := "ok"
@@ -377,7 +416,7 @@ func (v *Vault) revoke(ctx context.Context, c connectors.Connector, row store.Co
 		if t.token == "" {
 			continue
 		}
-		err := v.c.OAuth.Revoke(ctx, c, t.token, t.hint)
+		err := rt(ctx, t.token, t.hint)
 		switch {
 		case errors.Is(err, ErrNoRevocation):
 			return "none"

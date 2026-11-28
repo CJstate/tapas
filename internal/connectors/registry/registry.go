@@ -32,16 +32,23 @@ type Config struct {
 	// InternalHosts are the hosts a connector may be reached at over plain
 	// http (connectors.internalHosts in the platform config).
 	InternalHosts []string
-	// Connections disconnects everyone from a connector (the token vault);
+	// Connections revokes everyone's tokens to a connector (the token vault);
 	// nil when nobody can connect.
 	Connections Connections
 }
 
-// Connections disconnects everyone from a connector: it revokes and deletes
-// their tokens.
+// Connections revokes everyone's tokens to a connector at the vendor, for a
+// change that deletes their connections (the store deletes the rows with
+// the change itself).
 type Connections interface {
-	DeleteForConnector(ctx context.Context, actor model.Actor, c connectors.Connector) error
+	// Revoker reads every connection to c as it is before the change; the
+	// Revoke it returns revokes their tokens, once the change is saved.
+	Revoker(ctx context.Context, c connectors.Connector) (Revoke, error)
 }
+
+// Revoke revokes the tokens a Revoker read, best effort, with actor on the
+// audit log.
+type Revoke = func(ctx context.Context, actor model.Actor)
 
 // Registry is the connectors an admin added.
 type Registry struct{ c Config }
@@ -213,47 +220,57 @@ func (r *Registry) Update(ctx context.Context, actor model.Actor, id string, in 
 	}
 	// A stored token must never be sent to a host other than the one it
 	// was issued for, nor used under another client. They are revoked where
-	// they were issued, with the client they were issued to.
-	forget := moved || newClient
-	if forget {
-		if err := r.forgetConnections(ctx, actor, viewOf(prev)); err != nil {
+	// they were issued, with the client they were issued to: after the
+	// change is saved, so a save that fails disconnects nobody.
+	if !moved && !newClient {
+		saved, err := r.c.DB.Connectors().Update(ctx, actor, row, changedFields(prev, row, secretChanged))
+		if err != nil {
 			return connectors.Connector{}, err
 		}
+		return viewOf(saved), nil
 	}
-	save := r.c.DB.Connectors().Update
-	if forget {
-		// Move also drops a connection stored since the ones above were
-		// revoked (a sign-in that finished meanwhile).
-		save = r.c.DB.Connectors().Move
-	}
-	saved, err := save(ctx, actor, row, changedFields(prev, row, secretChanged))
+	revoke, err := r.revoker(ctx, viewOf(prev))
 	if err != nil {
 		return connectors.Connector{}, err
 	}
+	// Move deletes every connection in the same transaction, one stored
+	// since they were read (a sign-in that finished meanwhile) too.
+	saved, err := r.c.DB.Connectors().Move(ctx, actor, row, changedFields(prev, row, secretChanged))
+	if err != nil {
+		return connectors.Connector{}, err
+	}
+	revoke(ctx, actor)
 	return viewOf(saved), nil
 }
 
-// Delete removes the connector with id, after what people connected to it
-// (store.ErrNotFound when there is none).
+// Delete removes the connector with id and what people connected to it
+// (store.ErrNotFound when there is none), then revokes their tokens.
 func (r *Registry) Delete(ctx context.Context, actor model.Actor, id string) error {
 	prev, err := r.c.DB.Connectors().Get(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := r.forgetConnections(ctx, actor, viewOf(prev)); err != nil {
+	revoke, err := r.revoker(ctx, viewOf(prev))
+	if err != nil {
 		return err
 	}
-	return r.c.DB.Connectors().Delete(ctx, actor, id)
+	// The connections go with the row (ON DELETE CASCADE).
+	if err := r.c.DB.Connectors().Delete(ctx, actor, id); err != nil {
+		return err
+	}
+	revoke(ctx, actor)
+	return nil
 }
 
-// forgetConnections revokes and deletes every account connected to c (as
-// it is before the change): on delete, and when its address, OAuth
-// endpoints or client change (people then connect again).
-func (r *Registry) forgetConnections(ctx context.Context, actor model.Actor, c connectors.Connector) error {
+// revoker reads every account connected to c (as it is before the change)
+// and returns what revokes their tokens once the change that deletes them
+// is saved: on delete, and when its address, OAuth endpoints or client
+// change (people then connect again).
+func (r *Registry) revoker(ctx context.Context, c connectors.Connector) (Revoke, error) {
 	if r.c.Connections == nil {
-		return nil
+		return func(context.Context, model.Actor) {}, nil
 	}
-	return r.c.Connections.DeleteForConnector(ctx, actor, c)
+	return r.c.Connections.Revoker(ctx, c)
 }
 
 // Registered stores the OAuth client Tapas registered itself (RFC 7591) on

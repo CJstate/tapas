@@ -15,17 +15,34 @@ import (
 // Revoke revokes token at c's revocation endpoint (RFC 7009); hint is
 // refresh_token or access_token. vault.ErrNoRevocation when there is none.
 func (s *Service) Revoke(ctx context.Context, c connectors.Connector, token, hint string) error {
-	e, err := pinnedEndpoints(c)
+	revoke, err := s.RevokerFor(ctx, c)
 	if err != nil {
 		return err
 	}
+	return revoke(ctx, token, hint)
+}
+
+// RevokerFor reads c's revocation endpoint and client secret now and
+// returns what revokes a token with them, also once c changed or is gone.
+// vault.ErrNoRevocation when there is no endpoint.
+func (s *Service) RevokerFor(ctx context.Context, c connectors.Connector) (vault.RevokeToken, error) {
+	e, err := pinnedEndpoints(c)
+	if err != nil {
+		return nil, err
+	}
 	if e.revoke == "" {
-		return vault.ErrNoRevocation
+		return nil, vault.ErrNoRevocation
 	}
 	secret, err := s.c.Clients.ClientSecret(ctx, c.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return func(ctx context.Context, token, hint string) error {
+		return s.revoke(ctx, c, e, secret, token, hint)
+	}, nil
+}
+
+func (s *Service) revoke(ctx context.Context, c connectors.Connector, e endpoints, secret, token, hint string) error {
 	form := url.Values{"token": {token}, "token_type_hint": {hint}}
 	if secret == "" {
 		form.Set("client_id", c.OAuth.ClientID)

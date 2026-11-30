@@ -39,6 +39,10 @@ jobs:
             "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
             tar -xz --strip-components=1
 
+      # Pulled while the Go cache restores; setup-buildx then finds it.
+      - name: Start pulling the BuildKit image
+        run: scripts/build/background.sh start buildkit-pull docker pull "$BUILDKIT_IMAGE"
+
       - name: Install Go
         run: |
           curl -fsSLo "$RUNNER_TEMP/go.tgz" "https://dl.google.com/go/$GO_VERSION.linux-amd64.tar.gz"
@@ -85,13 +89,10 @@ jobs:
           JAVO_VERSION: connectors-preview
           JAVO_COMMIT: ${{ github.sha }}
           JAVO_ARCHES: amd64
-        run: |
-          (
-            status=0
-            scripts/build/cross-build-javo.sh "$RUNNER_TEMP/javo-bin" || status=$?
-            echo "$status" > "$RUNNER_TEMP/javo-build.status"
-          ) > "$RUNNER_TEMP/javo-build.log" 2>&1 &
-          echo "JAVO_BUILD_PID=$!" >> "$GITHUB_ENV"
+        run: scripts/build/background.sh start javo scripts/build/cross-build-javo.sh "$RUNNER_TEMP/javo-bin"
+
+      - name: Wait for the BuildKit image
+        run: scripts/build/background.sh wait buildkit-pull
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
@@ -107,11 +108,7 @@ jobs:
           password: ${{ github.token }}
 
       - name: Wait for javo
-        run: |
-          tail -n +1 --pid="$JAVO_BUILD_PID" -f "$RUNNER_TEMP/javo-build.log"
-          status=$(cat "$RUNNER_TEMP/javo-build.status")
-          echo "javo build exited with $status"
-          exit "$status"
+        run: scripts/build/background.sh wait javo
 
       - name: Trim the cache to what this run used
         if: steps.go-cache.outputs.cache-hit != 'true'

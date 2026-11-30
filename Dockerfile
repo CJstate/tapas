@@ -149,6 +149,8 @@ COPY --chmod=755 pod/bin/ /opt/javo-files/bin/
 COPY --from=javo-bin /linux_${TARGETARCH}/javo-sandbox /opt/javo-files/bin/javo-sandbox
 # Last, as it changes with every commit: the layers above stay cached, and
 # a build from a layer cache need not fetch the stages they copy from.
-COPY --from=javo-bin /linux_${TARGETARCH}/javo /javo
+# --link: the layer does not depend on the ones below, which a build from
+# a layer cache then need not fetch either.
+COPY --link --from=javo-bin /linux_${TARGETARCH}/javo /javo
 USER 65532:65532
 ENTRYPOINT ["/javo"]

@@ -151,7 +151,8 @@ fi
 # the folder it is locked to, which is in the clone when the app names one
 # there), and one with Nebi access the Nebi CLI and its token. The folders
 # of the person's groups (/shared) are other people's files too, and are
-# not granted.
+# not granted. An image that ships pi apart from the system (Harf's, at
+# /opt/pi) has it read and run there.
 #
 # A run of a job that a coding agent made starts here too, so that its
 # command opens no more than that agent: the platform says where the run has
@@ -159,7 +160,7 @@ fi
 ssh=$HOME/.ssh
 [ -z "${JAVO_FILES_DIR:-}${JAVO_SSH_OWN:-}" ] || ssh=
 for p in /usr /bin /sbin /lib /lib32 /lib64 /libx32 /etc "${JAVO_FILES_DIR:-/opt/javo}" "${JAVO_ENV_DIR:-/opt/javo-env}" /proc /sys /home/AGENTS.md \
-  "${JAVO_RUNNER_DIR:-}" /srv/src /opt/javo-nebi /var/run/javo/nebi \
+  "${JAVO_RUNNER_DIR:-}" /srv/src /opt/javo-nebi /var/run/javo/nebi /opt/pi \
   "$HOME/.javo/envs" "$ssh" "$HOME/.gitconfig" "$HOME/.config/git"; do
   [ ! -e "$p" ] || set -- --ro "$p" "$@"
 done

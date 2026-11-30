@@ -6,7 +6,7 @@ import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Confirm } from '../../components/Confirm'
 import { EmptyState } from '../../components/EmptyState'
-import { problemText } from '../../lib/http'
+import { ApiError, problemText } from '../../lib/http'
 import { useDeleteMemory, useMemories } from '../../lib/queries'
 
 const HINT = 'Tell an agent "remember that ..." to add one.'
@@ -69,7 +69,7 @@ export function Memories() {
       </div>
       <div className="section-sm">
         {memories.isError ? (
-          <Banner tone="err" title={problemText(memories.error)} />
+          <Banner tone={memories.error instanceof ApiError && memories.error.status === 404 ? 'info' : 'err'} title={problemText(memories.error)} />
         ) : memories.isPending ? (
           <div className="muted">Loading</div>
         ) : list.length === 0 ? (

@@ -44,6 +44,21 @@ describe('Settings, Memories', () => {
     expect(screen.queryByRole('list', { name: 'Memories' })).toBeNull()
   })
 
+  it('shows the off state as information, not as an error', async () => {
+    setup({ 'GET /api/memories': { status: 404, body: { title: 'Memory is off on this platform.', status: 404 } } })
+    renderApp('/settings/memories')
+    const banner = (await screen.findByText('Memory is off on this platform.')).closest('.banner')
+    expect(banner?.classList.contains('info')).toBe(true)
+    expect(banner?.classList.contains('err')).toBe(false)
+  })
+
+  it('still shows other failures as errors', async () => {
+    setup({ 'GET /api/memories': { status: 502, body: { title: 'Memory could not be reached; try again later.', status: 502 } } })
+    renderApp('/settings/memories')
+    const banner = (await screen.findByText('Memory could not be reached; try again later.')).closest('.banner')
+    expect(banner?.classList.contains('err')).toBe(true)
+  })
+
   it('deletes a memory after confirming and drops its row', async () => {
     const api = setup({
       'DELETE /api/memories/m1': { status: 204 },

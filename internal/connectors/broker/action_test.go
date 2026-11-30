@@ -252,14 +252,17 @@ func TestAnApprovedCallWithNoAnswerMayHaveActed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, outcome, says string
-		knob                func(*connectorstest.Connector)
+		// timeout is short only where the case waits it out; the size case
+		// gets seconds so a busy machine never times out before the check.
+		timeout time.Duration
+		knob    func(*connectorstest.Connector)
 	}{
-		{"timeout", "timeout", "did not answer in time", func(c *connectorstest.Connector) { c.Hang(true) }},
-		{"too large", "upstream_error", "too large", func(c *connectorstest.Connector) { c.Oversize(client.MaxResult + 1) }},
+		{"timeout", "timeout", "did not answer in time", 200 * time.Millisecond, func(c *connectorstest.Connector) { c.Hang(true) }},
+		{"too large", "upstream_error", "too large", 10 * time.Second, func(c *connectorstest.Connector) { c.Oversize(client.MaxResult + 1) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t, options{forwarder: &client.Client{HTTP: &http.Client{}, CallTimeout: 200 * time.Millisecond}})
+			f := newFixture(t, options{forwarder: &client.Client{HTTP: &http.Client{}, CallTimeout: tc.timeout}})
 			pl, err := as(f, writer()).Plan(ctx, proposal(`{}`))
 			if err != nil {
 				t.Fatal(err)

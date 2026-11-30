@@ -247,6 +247,11 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 	// One keeper for the API (create, start) and the app proxy, so they
 	// share its throttle.
 	nebi := wiring.NebiTokens(platform, db)
+	// Use of each app is kept in memory and written every
+	// activity.FlushEvery, never per request; the controller reads the
+	// latest any replica wrote. The app proxy and the chat routes record it.
+	used := activity.NewTracker(nil)
+	go used.Run(ctx, db.Apps(), activity.FlushEvery)
 	srv := gateway.NewServer(gateway.Config{
 		Cluster:           on.cluster,
 		Store:             db,
@@ -309,12 +314,8 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		DeviceLoginOff:  !platform.Auth.DeviceLogin.IsEnabled(),
 		Environments:    wiring.EnvironmentSource(platform),
 		NebiTokens:      nebi,
+		Activity:        used,
 	})
-	// Use of each app is kept in memory and written every
-	// activity.FlushEvery, never per request; the controller reads the
-	// latest any replica wrote.
-	used := activity.NewTracker(nil)
-	go used.Run(ctx, db.Apps(), activity.FlushEvery)
 	srv.Apps(proxy.New(proxy.Config{
 		Store: db, Sessions: sessions, Activity: used,
 		Exposure: exp, Roles: platform.Roles, URLs: platform.URLs, Sharing: platform.Sharing, Revalidator: revalidator,

@@ -1,5 +1,7 @@
 # Connectors: registry, connect-your-account, broker
 
+> **History.** This is the plan the connectors were built from, kept as written. Parts of it no longer describe the code: there is no shared account and no `auth_mode` (D1, D4 and sections 3 to 5 still mention them; every connection is one person's own), discovery no longer goes through the MCP SDK's helpers in `gateway/connectors` (Tapas fetches the metadata itself in `internal/connectors/oauth`, so in-cluster hosts on plain http work), and the migrations it numbers are one, `00028_connectors.sql`. The Status section at the end lists the other changes. For how connectors work now, read `site/src/content/docs/admin/connectors.md` and the code.
+
 Implementation plan for issues #2 (broker), #4 (writes through propose and approve), #5 (connectors) and the hook for #3 (policy), under epic #10.
 The module path and many identifiers still say `javo`; paths below are as they are in the repo today.
 
@@ -613,6 +615,8 @@ As of 2026-11-26, on branch `connectors-broker`.
 Shared-account mode removed (replaces D4): every person connects their own account, and an admin can no longer connect one account that everyone's agents act through. Connectors have no auth mode in the code, the catalogue or the API; the admin routes that connected and disconnected that one account are gone, and Refresh tools uses the admin's own connection. Migration 00031 deletes the connections with no person (subject `''`) and the sign-ins started for them, turns off every connector that was in that mode so an admin reviews it, and drops the `auth_mode` column and the OAuth state's `subject` column. The store never stores or reads a connection with no person, so a stray row is never used.
 
 Deviations from the plan above, made while building and recorded in the commits: tool names keep `__` (D9 is still open); the redirect address is one per connector, `{publicURL}/settings/connections/callback/{slug}` (D7, after the security review); a connector's authorization server is pinned at its first sign-in (migration 00030) and a change counts as a move (D20); a plan records the connector's id and address and fails if either changed.
+
+Changes after review: the six connector migrations are squashed into `00028_connectors.sql` (no release held the steps between); discovery fetches the RFC 9728 and RFC 8414 documents itself, with the connector URL rules, because the MCP SDK's helpers allow plain http only on loopback; the broker returns a typed `broker.Refusal` and the gateway picks the status; an action names its own plans in the audit log (`apps.PlanAuditor`); tokens a sign-in does not keep are revoked; revokes and their audit rows run on after the request ends.
 
 ### Not done
 

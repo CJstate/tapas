@@ -254,7 +254,7 @@ func (s *Service) Complete(ctx context.Context, person, slug, state, code, iss s
 	if err != nil {
 		return vault.Grant{}, err
 	}
-	return vault.Grant{Connector: c, Tokens: t}, nil
+	return vault.Grant{Connector: c, Tokens: t, Revoke: s.revokerWith(c, e, secret)}, nil
 }
 
 // Refresh trades refresh for new tokens at c's token endpoint. A refusal

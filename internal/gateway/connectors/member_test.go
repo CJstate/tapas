@@ -287,6 +287,55 @@ func TestDeletingAConnectorRevokesItsConnections(t *testing.T) {
 	}
 }
 
+// Tokens a sign-in got but does not keep are revoked at the vendor, so no
+// refresh token stays live there: when the person lost the right to
+// connect during the exchange, and when the connector changed meanwhile.
+func TestASignInThatIsNotKeptRevokesItsTokens(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, groups, oauth string
+		status              int
+	}{
+		{"no longer allowed", "eng", `"clientId":"` + connectorstest.ClientID + `","clientSecret":""`, http.StatusNotFound},
+		// A new client is a move: connections made under the old one go.
+		{"connector moved", "sales", `"clientId":"client-2","clientSecret":"secret-2"`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newOAuthFixture(t)
+			id := f.create(t)
+			alice := f.Session(apitest.AliceID, "sales")
+			body := f.start(t, "/api/connectors/"+id+"/connect", alice)
+			f.as.OnExchange(func() {
+				rev := apitest.Decode[adminConnector](t, f.Do("GET", "/api/admin/connectors/"+id, "", f.admin)).Rev
+				put := fmt.Sprintf(`{"slug":"fake","name":"Fake","url":%q,"enabled":true,"rev":%q,
+					"oauth":{%s},"allowedGroups":[%q],"toolModes":{"echo":"read"}}`,
+					f.mcp.URL, rev, tc.oauth, tc.groups)
+				if w := f.Do("PUT", "/api/admin/connectors/"+id, put, f.admin); w.Code != http.StatusOK {
+					t.Errorf("update during the exchange: %d %s", w.Code, w.Body)
+				}
+			})
+			if w := f.Do("POST", "/api/connectors/oauth/complete", body, alice); w.Code != tc.status {
+				t.Fatalf("complete: %d %s, want %d", w.Code, w.Body, tc.status)
+			}
+			got := map[string]bool{}
+			for _, r := range f.as.Revocations() {
+				got[r.Hint] = true
+				// Revoked for real: the vendor no longer honours it.
+				if r.Hint == "refresh_token" && f.as.HasRefresh(r.Token) {
+					t.Fatalf("refresh token %s is still live at the vendor", r.Token)
+				}
+			}
+			if !got["refresh_token"] || !got["access_token"] {
+				t.Fatalf("revocations %+v, want the refresh and the access token", f.as.Revocations())
+			}
+			if left, err := f.Vault.ForConnector(context.Background(), id); err != nil || len(left) != 0 {
+				t.Fatalf("connections: %+v, %v", left, err)
+			}
+		})
+	}
+}
+
 // No API token connects, disconnects or finishes a sign-in; a token may
 // list connectors.
 func TestSignInRoutesAreForBrowserSessionsOnly(t *testing.T) {

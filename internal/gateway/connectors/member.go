@@ -161,14 +161,19 @@ func (a *API) registerMember(api huma.API) {
 		if err != nil {
 			return nil, signInFailed(err)
 		}
-		// Who may connect is checked again: it may have changed since the
-		// sign-in started.
-		if !a.mayUse(u, g.Connector) {
-			return nil, notFound(nil)
+		// Who may connect is checked again, on the connector as it is now:
+		// it may have changed since the sign-in started, or during the
+		// exchange. Tokens that are not kept are revoked, so the refresh
+		// token does not stay live at the vendor.
+		if now, err := a.Registry.Get(ctx, g.Connector.ID); err != nil || !a.mayUse(u, now) {
+			a.Vault.Discard(ctx, g)
+			return nil, notFound(err)
 		}
 		if err := a.Vault.Put(ctx, authn.Actor(ctx), g.Connector, u.ID, g.Tokens); errors.Is(err, store.ErrConflict) {
-			// An admin changed the connector during the exchange: the tokens
-			// belong to its old configuration and are not kept.
+			// An admin changed the connector's address, endpoints or client
+			// during the exchange: the tokens belong to its old
+			// configuration and are not kept.
+			a.Vault.Discard(ctx, g)
 			return nil, signInFailed(connectors.ErrSignInExpired)
 		} else if err != nil {
 			return nil, problem.Internal("store a connection", err)

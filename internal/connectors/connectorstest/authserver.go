@@ -49,6 +49,8 @@ type AuthServer struct {
 	lifetime  time.Duration
 	refuse    bool
 	failRev   bool
+	// onExchange runs before a code is exchanged, outside the lock.
+	onExchange func()
 }
 
 // AuthServerOptions turns features of an AuthServer off.
@@ -212,6 +214,11 @@ func (a *AuthServer) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm
+	if hook := a.onExchange; hook != nil && f.Get("grant_type") == "authorization_code" {
+		a.mu.Unlock()
+		hook()
+		a.mu.Lock()
+	}
 	var g grant
 	switch f.Get("grant_type") {
 	case "authorization_code":
@@ -318,6 +325,14 @@ func (a *AuthServer) Expire() {
 		t.expires = time.Now()
 		a.access[k] = t
 	}
+}
+
+// OnExchange runs fn while a code is being exchanged, before the tokens
+// are issued: what an admin does during a person's sign-in.
+func (a *AuthServer) OnExchange(fn func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onExchange = fn
 }
 
 // RefuseRefresh makes every refresh answer invalid_grant while on.

@@ -72,12 +72,20 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod/cache/download
-          key: go-preview-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.week.outputs.week }}
+          key: go-preview-amd64-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.week.outputs.week }}
           restore-keys: |
-            go-preview-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('go.mod', 'go.sum') }}-
-            go-preview-${{ runner.os }}-${{ env.GO_VERSION }}-
+            go-preview-amd64-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-preview-amd64-${{ runner.os }}-${{ env.GO_VERSION }}-
             go-cross-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
             go-cross-${{ runner.os }}-
+
+      # A run that saves the cache first keeps only what its build reads:
+      # a cache restored from another key (main's go-cross holds arm64
+      # too) would otherwise grow with every save and take longer to
+      # restore.
+      - name: Mark the cache to keep only what this run uses
+        if: steps.go-cache.outputs.cache-hit != 'true'
+        run: scripts/build/go-cache-trim.sh start "$RUNNER_TEMP/go-cache.marker"
 
       # amd64 only: the image is linux/amd64 and uses no other architecture.
       - name: Compile javo
@@ -87,6 +95,9 @@ jobs:
           JAVO_ARCHES: amd64
         run: scripts/build/cross-build-javo.sh "$RUNNER_TEMP/javo-bin"
 
+      - name: Trim the cache to what this run used
+        if: steps.go-cache.outputs.cache-hit != 'true'
+        run: scripts/build/go-cache-trim.sh finish "$RUNNER_TEMP/go-cache.marker"
       - name: Save the Go caches
         if: steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

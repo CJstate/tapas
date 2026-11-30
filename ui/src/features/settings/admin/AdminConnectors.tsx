@@ -490,8 +490,13 @@ function connectionsOf(c: AdminConnector): { text: string; tone: 'ok' | 'warn' |
 function ConnectorRow({ c, onEdit, onError }: { c: AdminConnector; onEdit: () => void; onError: (msg: string) => void }) {
   const update = useUpdateConnector()
   const conn = connectionsOf(c)
-  const turn = (enabled: boolean) =>
+  const turn = (enabled: boolean) => {
+    // Turning on a connector whose sign-in server moved trusts the new
+    // server and disconnects everyone: the form says so and asks for the
+    // secret, so the switch opens it instead of saving at once.
+    if (enabled && c.oauth.serverMoved) return onEdit()
     update.mutate({ id: c.id, body: inputOf({ ...draftOf(c), enabled }, '', c.rev) }, { onError: (err) => onError(problemText(err)) })
+  }
   return (
     <tr>
       <th scope="row">

@@ -294,6 +294,16 @@ describe('Connectors (admin)', () => {
     })
   })
 
+  it('opens the form instead of turning on a connector whose sign-in server moved', async () => {
+    const moved = { ...chat, enabled: false, oauth: { ...chat.oauth, issuer: 'https://login.example.org', serverMoved: true } }
+    const m = api({ 'GET /api/admin/connectors': { body: { items: [moved, wiki] } } })
+    renderApp('/settings/connectors')
+    await userEvent.click(await screen.findByRole('switch', { name: 'Turn on Team chat' }))
+    const form = await screen.findByRole('form', { name: 'Team chat' })
+    expect(within(form).getByText(/Saving it turned on trusts the new sign-in server/)).toBeTruthy()
+    expect(m.count('PUT', '/api/admin/connectors/c-1')).toBe(0)
+  })
+
   it('removes a connector after asking', async () => {
     const m = api({ 'DELETE /api/admin/connectors/c-2': { status: 204 } })
     renderApp('/settings/connectors')

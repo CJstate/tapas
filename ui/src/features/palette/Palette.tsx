@@ -1,4 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog'
+import { Dialog } from '@base-ui/react/dialog'
 import { Command, useCommandState } from 'cmdk'
 import { ArrowLeft, Search, type LucideIcon } from 'lucide-react'
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -221,23 +221,29 @@ export function Palette(props: {
   }).current
 
   return (
-    <Dialog.Root open onOpenChange={(o) => !o && props.onClose()}>
+    <Dialog.Root
+      open
+      onOpenChange={(open, details) => {
+        if (open) return
+        // A panel handles its own Escape (a confirmation cancels); in the actions list Escape goes back.
+        if (details.reason === 'escape-key' && (panel || page)) {
+          details.cancel()
+          if (!panel) back()
+          return
+        }
+        props.onClose()
+      }}
+    >
       <Dialog.Portal>
-        <Dialog.Overlay className="pal-overlay" />
-        <Dialog.Content
+        <Dialog.Backdrop className="pal-overlay" />
+        <Dialog.Popup
           className="pal"
           aria-modal="true"
           aria-describedby={undefined}
-          onEscapeKeyDown={(e) => {
-            // A panel handles its own Escape (a confirmation cancels); in the actions list Escape goes back.
-            if (panel || page) e.preventDefault()
-            if (!panel && page) back()
-          }}
-          onCloseAutoFocus={(e) => {
-            e.preventDefault()
+          initialFocus={input}
+          finalFocus={() => {
             const prev = before.current
-            const target = prev instanceof HTMLElement && prev !== document.body && prev.isConnected ? prev : props.fallbackFocus()
-            target?.focus()
+            return prev instanceof HTMLElement && prev !== document.body && prev.isConnected ? prev : props.fallbackFocus()
           }}
         >
           <Dialog.Title className="sr-only">Search and commands</Dialog.Title>
@@ -256,6 +262,8 @@ export function Palette(props: {
                 ) : (
                 <Command.Input
                   ref={input}
+                  // Focused as it mounts, so typing right after Cmd+K lands here; the dialog also focuses it (initialFocus).
+                  autoFocus
                   value={search}
                   onValueChange={setSearch}
                   placeholder={page ? 'Filter actions' : props.describes ? 'Search, or describe what you want' : 'Search apps, jobs, actions'}
@@ -308,7 +316,7 @@ export function Palette(props: {
               </div>
             </Command>
           </Controls.Provider>
-        </Dialog.Content>
+        </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
   )

@@ -1,3 +1,4 @@
+import { CSPProvider } from '@base-ui/react/csp-provider'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -18,11 +19,14 @@ void loadBrand().then((b) => {
   applyBrand(b)
   createRoot(document.getElementById('root') as HTMLElement).render(
     <StrictMode>
-      <QueryClientProvider client={makeQueryClient()}>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
-      </QueryClientProvider>
+      {/* The page policy (style-src 'self') refuses inline <style>: Base UI's own rules are in pages.css instead. */}
+      <CSPProvider disableStyleElements>
+        <QueryClientProvider client={makeQueryClient()}>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </QueryClientProvider>
+      </CSPProvider>
     </StrictMode>,
   )
 })

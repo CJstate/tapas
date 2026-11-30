@@ -50,6 +50,19 @@ func TestPublicOnlyGuardRefusesInternalAddresses(t *testing.T) {
 		"6to4":        "https://[2002:a00:1::1]/",
 		"v4-compat":   "https://[::a00:1]/",
 		"site-local":  "https://[fec0::1]/",
+		"reserved":    "https://240.0.0.1/",
+		"broadcast":   "https://255.255.255.255/",
+		"benchmark":   "https://198.18.0.1/",
+		"ietf":        "https://192.0.0.1/",
+		"doc-1":       "https://192.0.2.1/",
+		"doc-2":       "https://198.51.100.1/",
+		"doc-3":       "https://203.0.113.1/",
+		"6to4-relay":  "https://192.88.99.1/",
+		"teredo":      "https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/",
+		"benchmark6":  "https://[2001:2::1]/",
+		"doc6":        "https://[2001:db8::1]/",
+		"doc6-new":    "https://[3fff::1]/",
+		"discard6":    "https://[100::1]/",
 	} {
 		_, err := c.Get(target)
 		if !errors.Is(err, httpx.ErrBlockedAddress) {

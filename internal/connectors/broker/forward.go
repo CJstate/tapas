@@ -17,31 +17,72 @@ type invalidator interface {
 	Invalidate(ctx context.Context, c connectors.Connector, subject, refused string) error
 }
 
+// withToken runs do with bearer. When the connector refuses it, a token
+// source that can replace it is asked to, and do runs once more with the
+// new one. It answers the bearer do last ran with and do's error, which is
+// still client.ErrUnauthorized when the token could not be replaced or the
+// new one was refused too.
+func (b *Broker) withToken(ctx context.Context, caller connectors.Caller, conn connectors.Connector, bearer string, do func(bearer string) error) (string, error) {
+	err := do(bearer)
+	inv, ok := b.c.Tokens.(invalidator)
+	if !ok || !errors.Is(err, client.ErrUnauthorized) {
+		return bearer, err
+	}
+	if ierr := inv.Invalidate(ctx, conn, caller.Principal.ID, bearer); ierr != nil {
+		return bearer, err
+	}
+	fresh, terr := b.bearer(ctx, caller, conn)
+	if terr != nil {
+		return bearer, err
+	}
+	return fresh, do(fresh)
+}
+
 // forward calls the connector's tool with the arguments unchanged and
-// answers its result as it came (the client caps its size). When the
-// connector refuses the token, a token source that can replace it is asked
-// to, and the call is tried once more.
+// answers its result as it came (the client caps its size). A refused
+// token is replaced once (withToken).
 func (b *Broker) forward(ctx context.Context, c *call) *sdk.CallToolResult {
-	res, err := b.c.Forwarder.CallTool(ctx, client.Target{URL: c.conn.URL}, c.bearer, c.tool, c.args)
-	if inv, ok := b.c.Tokens.(invalidator); ok && errors.Is(err, client.ErrUnauthorized) {
-		if ierr := inv.Invalidate(ctx, c.conn, subject(c.caller, c.conn), c.bearer); ierr == nil {
-			if bearer, terr := b.bearer(ctx, c.caller, c.conn); terr == nil {
-				c.bearer = bearer
-				res, err = b.c.Forwarder.CallTool(ctx, client.Target{URL: c.conn.URL}, c.bearer, c.tool, c.args)
-			}
-		}
+	var res *sdk.CallToolResult
+	var err error
+	c.bearer, err = b.withToken(ctx, c.caller, c.conn, c.bearer, func(bearer string) error {
+		res, err = b.c.Forwarder.CallTool(ctx, client.Target{URL: c.conn.URL}, bearer, c.tool, c.args)
+		return err
+	})
+	if err != nil && c.phase == phaseApply {
+		return b.mayHaveActed(c, err)
 	}
 	if err != nil {
-		if errors.Is(err, client.ErrUnauthorized) {
-			return errorResult(c, outcomeNotConnected, b.notConnected(c.conn))
-		}
-		return errorResult(c, outcomeOf(err), upstreamText(err))
+		return b.failed(c, err)
 	}
 	c.outcome = outcomeOK
 	if res.IsError {
 		c.outcome = outcomeToolError
 	}
 	return res
+}
+
+// failed ends c with what err from the connector means: not connected
+// (with where to connect) when it refused the token, else its class.
+func (b *Broker) failed(c *call, err error) *sdk.CallToolResult {
+	if errors.Is(err, client.ErrUnauthorized) {
+		return errorResult(c, outcomeNotConnected, b.notConnected(c.conn))
+	}
+	return errorResult(c, outcomeOf(err), upstreamText(err))
+}
+
+// mayHaveActed is the end of an approved call the connector received but
+// whose answer took too long or was too large: it may have made the
+// change, and a second approval could make it twice, so the person is told
+// to check first. Other errors are answered by failed.
+func (b *Broker) mayHaveActed(c *call, err error) *sdk.CallToolResult {
+	check := ", so the change may have been made. Check " + c.conn.Name + " before you ask for it again."
+	switch {
+	case errors.Is(err, client.ErrTimeout):
+		return errorResult(c, outcomeOf(err), "The connector did not answer in time"+check)
+	case errors.Is(err, client.ErrTooLarge):
+		return errorResult(c, outcomeOf(err), "The connector's answer was too large to read"+check)
+	}
+	return b.failed(c, err)
 }
 
 // serverError is the answer when Tapas itself failed.

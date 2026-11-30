@@ -155,7 +155,7 @@ const PAGES = [
   { path: '/settings/connections?admin=1' },
   { path: '/settings/connections?connections=none', name: 'nothing connected yet' },
   { path: '/settings/connections', name: 'disconnect an account', act: [`document.querySelector('button[aria-label="Disconnect Slack"]')?.click()`] },
-  { path: '/settings/connections/callback?state=s-1&error=access_denied', name: 'sign-in refused by the vendor' },
+  { path: '/settings/connections/callback/slack?state=s-1&error=access_denied', name: 'sign-in refused by the vendor' },
   { path: '/settings/connectors?admin=1' },
   { path: '/settings/connectors?admin=1', name: 'connector form with tools refreshed', act: [`document.querySelector('button[aria-label="Edit Slack"]')?.click()`, 'new Promise((r) => setTimeout(r, 300))', click('button', 'Refresh tools'), 'new Promise((r) => setTimeout(r, 300))'] },
   { path: '/settings/apps' },

@@ -312,7 +312,7 @@ func TestIsFoldersChangeCleansThePath(t *testing.T) {
 func TestIsConnectorSignInCleansThePath(t *testing.T) {
 	for _, p := range []string{
 		"/api/connectors/c-1/connect", "/api/connectors/c-1/connection", "/api/connectors/oauth/complete", "/api//connectors/oauth/complete/",
-		"/api/admin/connectors/c-1/connect", "/api/admin/connectors/c-1/connection", "/api/connectors/x/../c-1/connect", "/api/connectors/{id}/connect",
+		"/api/connectors/x/../c-1/connect", "/api/connectors/{id}/connect",
 	} {
 		if !authn.IsConnectorSignIn(p) {
 			t.Errorf("%q is not a connector sign-in", p)
@@ -320,10 +320,30 @@ func TestIsConnectorSignInCleansThePath(t *testing.T) {
 	}
 	for _, p := range []string{
 		"/api/connectors", "/api/connectors/c-1", "/api/connectors/c-1/connect/x", "/api/admin/connectors/c-1",
+		"/api/admin/connectors/c-1/connect", "/api/admin/connectors/c-1/connection",
 		"/api/admin/connectors/c-1/tools/refresh", "/api/connectors//connect", "/api/workspaces/c-1/connect",
 	} {
 		if authn.IsConnectorSignIn(p) {
 			t.Errorf("%q is a connector sign-in", p)
+		}
+	}
+}
+
+func TestIsConnectorChangeIsEveryWriteUnderTheAdminConnectors(t *testing.T) {
+	for _, r := range [][2]string{
+		{"POST", "/api/admin/connectors"}, {"PUT", "/api/admin/connectors/c-1"}, {"DELETE", "/api/admin/connectors/{id}"},
+		{"POST", "/api/admin/connectors/c-1/tools/refresh"}, {"PUT", "/api/admin//connectors/x/../c-1/"},
+	} {
+		if !authn.IsConnectorChange(r[0], r[1]) {
+			t.Errorf("%s %s is not a connector change", r[0], r[1])
+		}
+	}
+	for _, r := range [][2]string{
+		{"GET", "/api/admin/connectors"}, {"GET", "/api/admin/connectors/c-1"}, {"HEAD", "/api/admin/connectors/catalog"},
+		{"POST", "/api/admin/connectorsx"}, {"POST", "/api/connectors/c-1/connect"}, {"PUT", "/api/admin/ai"},
+	} {
+		if authn.IsConnectorChange(r[0], r[1]) {
+			t.Errorf("%s %s is a connector change", r[0], r[1])
 		}
 	}
 }

@@ -345,10 +345,10 @@ const (
 	MsgConnectorDeniedByPolicy      MessageCode = "ConnectorDeniedByPolicy" // arg: the policy's reason, a sentence without its full stop
 	MsgConnectorNotForAppTokens     MessageCode = "ConnectorNotForAppTokens"
 	MsgConnectorSessionOnly         MessageCode = "ConnectorSessionOnly"
+	MsgConnectorChangeSessionOnly   MessageCode = "ConnectorChangeSessionOnly"
 	MsgConnectorChanged             MessageCode = "ConnectorChanged"
 	MsgConnectorSlugInvalid         MessageCode = "ConnectorSlugInvalid"
 	MsgConnectorNameInvalid         MessageCode = "ConnectorNameInvalid"
-	MsgConnectorAuthModeInvalid     MessageCode = "ConnectorAuthModeInvalid"
 	MsgConnectorScopesInvalid       MessageCode = "ConnectorScopesInvalid"
 	MsgConnectorGroupsInvalid       MessageCode = "ConnectorGroupsInvalid"
 	MsgConnectorToolModesInvalid    MessageCode = "ConnectorToolModesInvalid"
@@ -693,10 +693,10 @@ var messages = map[MessageCode]string{
 	MsgConnectorDeniedByPolicy:      "Not allowed by the platform's policy: %s.",
 	MsgConnectorNotForAppTokens:     "An app's or job's own API token cannot use connectors, unless the app is your own coding agent. Use a personal token from Settings.",
 	MsgConnectorSessionOnly:         "Only a person signed in in the browser can connect or disconnect an account. No API token can.",
+	MsgConnectorChangeSessionOnly:   "Only a person signed in in the browser can add, change or remove a connector. No API token can.",
 	MsgConnectorChanged:             "Someone else saved this connector in the meantime. Reload it and make your change again.",
 	MsgConnectorSlugInvalid:         "Use 2 to 31 lowercase letters and digits, starting with a letter, such as slack.",
 	MsgConnectorNameInvalid:         "Name it in 1 to 100 characters.",
-	MsgConnectorAuthModeInvalid:     "Choose user (each person connects their own account) or shared (one account for everyone).",
 	MsgConnectorScopesInvalid:       "List up to 50 scopes, each up to 200 characters without spaces.",
 	MsgConnectorGroupsInvalid:       "List up to 100 group names, or * for everyone, without empty entries.",
 	MsgConnectorToolModesInvalid:    "Set each tool to read, write or off, for up to 500 tools with names up to 128 characters.",

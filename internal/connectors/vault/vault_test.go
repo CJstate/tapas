@@ -58,11 +58,13 @@ func (f *fakeOAuth) Refresh(_ context.Context, _ connectors.Connector, refresh s
 	return t, nil
 }
 
-func (f *fakeOAuth) Revoke(_ context.Context, _ connectors.Connector, token, hint string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.revoked = append(f.revoked, hint+":"+token)
-	return f.failRev
+func (f *fakeOAuth) RevokerFor(context.Context, connectors.Connector) (vault.RevokeToken, error) {
+	return func(_ context.Context, token, hint string) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.revoked = append(f.revoked, hint+":"+token)
+		return f.failRev
+	}, nil
 }
 
 func (f *fakeOAuth) refreshCount() int {
@@ -87,13 +89,13 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	row, err := db.Connectors().Create(ctx, alice, store.Connector{
-		Slug: "fake", Name: "Fake", URL: "https://mcp.example.org/mcp", AuthMode: "user", Enabled: true,
+		Slug: "fake", Name: "Fake", URL: "https://mcp.example.org/mcp", Enabled: true,
 	}, func(string) ([]byte, error) { return nil, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &fixture{db: db, oauth: &fakeOAuth{}}
-	f.conn = connectors.Connector{ID: row.ID, Slug: row.Slug, Name: row.Name, URL: row.URL, AuthMode: connectors.AuthUser, Rev: row.Rev}
+	f.conn = connectors.Connector{ID: row.ID, Slug: row.Slug, Name: row.Name, URL: row.URL, Rev: row.Rev, SignInBinding: row.SignInBinding()}
 	f.cfg = vault.Config{DB: db, Seal: key, OAuth: f.oauth}
 	f.v = vault.New(f.cfg)
 	return f
@@ -146,7 +148,7 @@ func TestSwappedCiphertextDoesNotOpen(t *testing.T) {
 	// bob's row gets alice's sealed access token.
 	if _, err := f.db.ConnectorConnections().Put(ctx, alice, store.ConnectorConnection{
 		ConnectorID: f.conn.ID, Subject: "bob", ConnectedBy: "bob", Resource: f.conn.URL, ExpiresAt: time.Now().Add(time.Hour),
-	}, f.conn.Rev, func(string) ([]byte, []byte, error) { return aliceRow.AccessSealed, nil, nil }); err != nil {
+	}, f.conn.SignInBinding, func(string) ([]byte, []byte, error) { return aliceRow.AccessSealed, nil, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := f.v.Token(ctx, f.conn, "bob"); err == nil || got != "" {
@@ -345,18 +347,68 @@ func TestDeleteRevokesThenDeletes(t *testing.T) {
 	}
 }
 
-// Every connection to a connector goes, the company-wide one included.
-func TestDeleteForConnector(t *testing.T) {
+// A Revoker reads every connection to a connector before the change that
+// deletes them; its Revoke, run after the rows are gone, revokes each
+// token it read and puts each person's disconnect, with how revocation
+// went, on the audit log.
+func TestRevokerRevokesWhatItReadOnceTheRowsAreGone(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.put(t, "alice", vault.Tokens{Access: "a1", Expiry: time.Now().Add(time.Hour)})
-	f.put(t, "", vault.Tokens{Access: "a2", Expiry: time.Now().Add(time.Hour)})
-	if err := f.v.DeleteForConnector(ctx, alice, f.conn); err != nil {
+	f.put(t, "alice", vault.Tokens{Access: "a1", Refresh: "r1", Expiry: time.Now().Add(time.Hour)})
+	f.put(t, "bob", vault.Tokens{Access: "a2", Expiry: time.Now().Add(time.Hour)})
+	revoke, err := f.v.Revoker(ctx, f.conn)
+	if err != nil {
 		t.Fatal(err)
 	}
-	left, err := f.v.ForConnector(ctx, f.conn.ID)
-	if err != nil || len(left) != 0 || len(f.oauth.revoked) != 2 {
-		t.Fatalf("left %+v, %v; revoked %v", left, err, f.oauth.revoked)
+	if len(f.oauth.revoked) != 0 {
+		t.Fatalf("revoked %v before the change was saved", f.oauth.revoked)
+	}
+	storetest.Exec(t, f.db, `DELETE FROM connector_connections`)
+	revoke(ctx, alice)
+	got := strings.Join(f.oauth.revoked, ",")
+	for _, want := range []string{"refresh_token:r1", "access_token:a1", "access_token:a2"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("revoked %s, want %s among them", got, want)
+		}
+	}
+	events, err := f.db.Audit().List(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := map[string]bool{}
+	for _, e := range events {
+		if e.Action != "connector.disconnect" || e.ObjectID != f.conn.ID || !strings.Contains(string(e.Detail), `"revoke":"ok"`) {
+			t.Fatalf("audit row = %+v %s", e, e.Detail)
+		}
+		owners[e.ObjectOwner] = true
+	}
+	if !owners["alice"] || !owners["bob"] {
+		t.Fatalf("audited %v, want alice and bob", owners)
+	}
+}
+
+// Every connection is one person's own: none is stored without a person,
+// and a stray row with no person (one left from before, sealed and
+// otherwise valid) is never used, listed or disconnected.
+func TestAConnectionWithNoPersonIsNeverUsed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	if err := f.v.Put(ctx, alice, f.conn, "", vault.Tokens{Access: "a1"}); err == nil {
+		t.Fatal("Put with no person stored a connection")
+	}
+	f.put(t, "alice", vault.Tokens{Access: "stray-sentinel", Expiry: time.Now().Add(time.Hour)})
+	storetest.Exec(t, f.db, `UPDATE connector_connections SET subject = '' WHERE subject = 'alice'`)
+	if got, err := f.v.Token(ctx, f.conn, ""); !errors.Is(err, connectors.ErrNotConnected) || got != "" {
+		t.Fatalf("Token with no person = %q, %v; want ErrNotConnected", got, err)
+	}
+	if err := f.v.Invalidate(ctx, f.conn, "", "stray-sentinel"); !errors.Is(err, connectors.ErrNotConnected) {
+		t.Fatalf("Invalidate with no person = %v, want ErrNotConnected", err)
+	}
+	if all, err := f.v.ForConnector(ctx, f.conn.ID); err != nil || len(all) != 0 {
+		t.Fatalf("ForConnector = %+v, %v; want the stray row left out", all, err)
+	}
+	if err := f.v.Delete(ctx, alice, f.conn, ""); !errors.Is(err, connectors.ErrNotConnected) {
+		t.Fatalf("Delete with no person = %v, want ErrNotConnected", err)
 	}
 }
 

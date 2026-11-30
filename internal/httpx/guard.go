@@ -36,11 +36,25 @@ var metadataAddrs = []netip.Addr{
 	netip.MustParseAddr("fd00:ec2::254"),   // AWS over IPv6
 }
 
-// privateRanges are private ranges netip.Addr.IsPrivate leaves out.
+// privateRanges are ranges netip.Addr.IsPrivate leaves out that are not
+// globally reachable: carrier-grade NAT, the IANA special-purpose ranges
+// (RFC 6890) and the deprecated IPv6 site-local range.
 var privateRanges = []netip.Prefix{
-	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
-	netip.MustParsePrefix("0.0.0.0/8"),     // this network
-	netip.MustParsePrefix("fec0::/10"),     // IPv6 site-local (deprecated, still routed by some networks)
+	netip.MustParsePrefix("100.64.0.0/10"),   // carrier-grade NAT
+	netip.MustParsePrefix("0.0.0.0/8"),       // this network
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // documentation (TEST-NET-1)
+	netip.MustParsePrefix("192.88.99.0/24"),  // 6to4 relay anycast (deprecated)
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // documentation (TEST-NET-2)
+	netip.MustParsePrefix("203.0.113.0/24"),  // documentation (TEST-NET-3)
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, and the limited broadcast address
+	netip.MustParsePrefix("100::/64"),        // IPv6 discard-only
+	netip.MustParsePrefix("2001::/32"),       // Teredo, which tunnels to an IPv4 address
+	netip.MustParsePrefix("2001:2::/48"),     // IPv6 benchmarking
+	netip.MustParsePrefix("2001:db8::/32"),   // IPv6 documentation
+	netip.MustParsePrefix("3fff::/20"),       // IPv6 documentation
+	netip.MustParsePrefix("fec0::/10"),       // IPv6 site-local (deprecated, still routed by some networks)
 }
 
 // embedding are IPv6 ranges whose addresses carry an IPv4 address that a
@@ -85,7 +99,8 @@ func Blocked(ip netip.Addr) bool {
 }
 
 // private is a loopback, multicast or private address (RFC 1918, ULA,
-// site-local, carrier-grade NAT), or an IPv6 address that carries one.
+// site-local, carrier-grade NAT), one in an IANA special-purpose range that
+// is not globally reachable, or an IPv6 address that carries one.
 func private(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	if v4, ok := embedded(ip); ok && private(v4) {

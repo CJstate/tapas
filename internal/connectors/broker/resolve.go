@@ -22,9 +22,10 @@ func (b *Broker) resolve(ctx context.Context, c *call) *sdk.CallToolResult {
 	if c.mode == connectors.ToolOff {
 		return noSuchTool(c, outcomeDeniedAuthz)
 	}
-	tools, err := b.upstream(ctx, c.caller, c.conn, c.bearer)
+	tools, bearer, err := b.upstream(ctx, c.caller, c.conn, c.bearer)
+	c.bearer = bearer
 	if err != nil {
-		return errorResult(c, outcomeOf(err), upstreamText(err))
+		return b.failed(c, err)
 	}
 	i := slices.IndexFunc(tools, func(t *sdk.Tool) bool { return t.Name == c.tool })
 	if i < 0 {

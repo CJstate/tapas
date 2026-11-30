@@ -59,7 +59,7 @@ func setup(t *testing.T, o connectorstest.AuthServerOptions, in func(*registry.I
 	}
 	f.reg = registry.New(registry.Config{DB: f.db, Seal: key, InternalHosts: loopback})
 	input := registry.Input{
-		Slug: "fake", Name: "Fake", URL: f.mcp.URL, AuthMode: connectors.AuthUser, Enabled: true,
+		Slug: "fake", Name: "Fake", URL: f.mcp.URL, Enabled: true,
 		ClientID: connectorstest.ClientID, ClientSecret: connectorstest.ClientSecret, Scopes: []string{"read", "write"},
 		AllowedGroups: []string{"*"},
 	}
@@ -90,7 +90,7 @@ func (f *fixture) signIn(t *testing.T, person string) (authorize url.Values, bac
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := f.svc.Start(ctx, model.Actor{Person: person}, conn, person, person)
+	u, err := f.svc.Start(ctx, model.Actor{Person: person}, conn, person)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -136,8 +136,8 @@ func TestCodeFlowWithDiscoveryAndAPastedClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.Connector.ID != f.conn.ID || g.Subject != "alice" || g.Tokens.Refresh == "" || g.Tokens.Expiry.IsZero() {
-		t.Fatalf("Complete = %+v %+v", g.Connector.ID, g.Subject)
+	if g.Connector.ID != f.conn.ID || g.Tokens.Refresh == "" || g.Tokens.Expiry.IsZero() {
+		t.Fatalf("Complete = %+v", g.Connector.ID)
 	}
 	if !f.as.Valid(g.Tokens.Access, f.mcp.URL) {
 		t.Fatal("the access token is not one the vendor issued for the connector")
@@ -187,7 +187,7 @@ func TestDynamicRegistration(t *testing.T) {
 func TestNoClientAndNoRegistrationNeedsAClient(t *testing.T) {
 	t.Parallel()
 	f := setup(t, connectorstest.AuthServerOptions{NoRegistration: true}, func(in *registry.Input) { in.ClientID, in.ClientSecret = "", "" })
-	if _, err := f.svc.Start(ctx, alice, f.conn, "alice", "alice"); !errors.Is(err, connectors.ErrNeedsClient) {
+	if _, err := f.svc.Start(ctx, alice, f.conn, "alice"); !errors.Is(err, connectors.ErrNeedsClient) {
 		t.Fatalf("Start = %v, want ErrNeedsClient", err)
 	}
 }
@@ -197,7 +197,7 @@ func TestStaticEndpoints(t *testing.T) {
 	t.Parallel()
 	f := setup(t, connectorstest.AuthServerOptions{}, nil)
 	in := registry.Input{
-		Name: "Fake", URL: f.mcp.URL, AuthMode: connectors.AuthUser, Enabled: true,
+		Name: "Fake", URL: f.mcp.URL, Enabled: true,
 		ClientID: connectorstest.ClientID, ClientSecret: connectorstest.ClientSecret, AllowedGroups: []string{"*"},
 		AuthorizeURL: f.as.URL + "/authorize", TokenURL: f.as.URL + "/token", RevokeURL: f.as.URL + "/revoke", Rev: f.conn.Rev,
 	}
@@ -222,17 +222,53 @@ func TestStaticEndpoints(t *testing.T) {
 	}
 }
 
+// A catalogue entry's extra authorize parameters go with each sign-in:
+// Google's ask for offline access, without which it issues no refresh
+// token. They stay on the connector when the admin changes it.
+func TestACatalogueEntrysAuthorizeParamsAreSent(t *testing.T) {
+	t.Parallel()
+	f := setup(t, connectorstest.AuthServerOptions{}, func(in *registry.Input) { in.CatalogID = "google-gmail" })
+	conn, err := f.reg.Update(ctx, alice, f.conn.ID, registry.Input{
+		Name: "Fake", URL: f.mcp.URL, Enabled: true, ClientID: connectorstest.ClientID, ClientSecret: connectorstest.ClientSecret,
+		AllowedGroups: []string{"*"}, AuthorizeURL: f.as.URL + "/authorize", TokenURL: f.as.URL + "/token", Rev: f.conn.Rev,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.conn = conn
+	q, back := f.signIn(t, "alice")
+	if q.Get("access_type") != "offline" || q.Get("prompt") != "consent" {
+		t.Fatalf("authorize query %v lacks offline access", q)
+	}
+	if q.Get("client_id") != connectorstest.ClientID || q.Get("redirect_uri") != redirectURI {
+		t.Fatalf("authorize query %v", q)
+	}
+	if _, err := f.complete("alice", completionOf(back)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A connector made without a catalogue entry sends no extra parameter.
+func TestACustomConnectorSendsNoExtraAuthorizeParams(t *testing.T) {
+	t.Parallel()
+	f := setup(t, connectorstest.AuthServerOptions{}, nil)
+	q, _ := f.signIn(t, "alice")
+	if q.Has("access_type") || q.Has("prompt") {
+		t.Fatalf("authorize query %v", q)
+	}
+}
+
 func TestStaticEndpointsWithoutAClientNeedAClient(t *testing.T) {
 	t.Parallel()
 	f := setup(t, connectorstest.AuthServerOptions{}, nil)
 	conn, err := f.reg.Update(ctx, alice, f.conn.ID, registry.Input{
-		Name: "Fake", URL: f.mcp.URL, AuthMode: connectors.AuthUser, Enabled: true, AllowedGroups: []string{"*"},
+		Name: "Fake", URL: f.mcp.URL, Enabled: true, AllowedGroups: []string{"*"},
 		AuthorizeURL: f.as.URL + "/authorize", TokenURL: f.as.URL + "/token", Rev: f.conn.Rev,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Start(ctx, alice, conn, "alice", "alice"); !errors.Is(err, connectors.ErrNeedsClient) {
+	if _, err := f.svc.Start(ctx, alice, conn, "alice"); !errors.Is(err, connectors.ErrNeedsClient) {
 		t.Fatalf("Start = %v, want ErrNeedsClient", err)
 	}
 }
@@ -279,16 +315,64 @@ func TestExpiredStateFails(t *testing.T) {
 	}
 }
 
-// A connector changed since the sign-in started is refused.
-func TestConnectorChangedSinceStartFails(t *testing.T) {
+// save saves the fixture connector as setup made it, changed by change.
+func (f *fixture) save(t *testing.T, change func(*registry.Input)) {
+	t.Helper()
+	cur, err := f.reg.Get(ctx, f.conn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := registry.Input{
+		Name: cur.Name, URL: cur.URL, Enabled: cur.Enabled, ClientID: cur.OAuth.ClientID,
+		Scopes: cur.Scopes, AllowedGroups: cur.AllowedGroups, ToolModes: cur.ToolModes, Rev: cur.Rev,
+	}
+	change(&in)
+	if _, err := f.reg.Update(ctx, alice, f.conn.ID, in); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A change to a connector that leaves its tokens good (a new name, tool
+// modes, a tools refresh) does not spoil a sign-in in progress.
+func TestASignInSurvivesAChangeThatKeepsTheTokensGood(t *testing.T) {
 	t.Parallel()
 	f := setup(t, connectorstest.AuthServerOptions{}, nil)
 	_, back := f.signIn(t, "alice")
+	f.save(t, func(in *registry.Input) {
+		in.Name, in.ToolModes = "Renamed", map[string]connectors.ToolMode{"echo": connectors.ToolRead}
+	})
 	if _, err := f.reg.SetTools(ctx, alice, f.conn.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.complete("alice", completionOf(back)); !errors.Is(err, connectors.ErrSignInExpired) {
-		t.Fatalf("Complete after a change = %v, want ErrSignInExpired", err)
+	g, err := f.complete("alice", completionOf(back))
+	if err != nil {
+		t.Fatalf("Complete after a rename = %v", err)
+	}
+	if g.Connector.Name != "Renamed" {
+		t.Fatalf("Complete = %+v, want the connector as it is now", g.Connector)
+	}
+}
+
+// A sign-in is refused once the connector's address or client changed
+// since it started: its tokens would belong to the old ones.
+func TestConnectorMovedSinceStartFails(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*registry.Input){
+		"address":   func(in *registry.Input) { in.URL += "/" },
+		"client id": func(in *registry.Input) { in.ClientID = "client-2" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t, connectorstest.AuthServerOptions{}, nil)
+			_, back := f.signIn(t, "alice")
+			f.save(t, func(in *registry.Input) {
+				change(in)
+				in.ClientSecret = connectorstest.ClientSecret
+			})
+			if _, err := f.complete("alice", completionOf(back)); !errors.Is(err, connectors.ErrSignInExpired) {
+				t.Fatalf("Complete after a new %s = %v, want ErrSignInExpired", name, err)
+			}
+		})
 	}
 }
 
@@ -361,7 +445,7 @@ func TestServerWithoutS256IsRefused(t *testing.T) {
 	t.Parallel()
 	f := setup(t, connectorstest.AuthServerOptions{PlainOnly: true}, nil)
 	var oe *connectors.OAuthError
-	if _, err := f.svc.Start(ctx, alice, f.conn, "alice", "alice"); !errors.As(err, &oe) || oe.Code != connectors.CodeNoPKCE {
+	if _, err := f.svc.Start(ctx, alice, f.conn, "alice"); !errors.As(err, &oe) || oe.Code != connectors.CodeNoPKCE {
 		t.Fatalf("Start = %v, want %s", err, connectors.CodeNoPKCE)
 	}
 }
@@ -478,7 +562,7 @@ func TestTheAuthorizationServerIsPinnedAtTheFirstSignIn(t *testing.T) {
 	if other.Exchanges()+other.Refreshes() != 0 || len(other.Revocations()) != 0 {
 		t.Fatal("a code or token went to the newly named server")
 	}
-	if _, err := replica.Start(ctx, alice, conn, "carol", "carol"); !errors.Is(err, connectors.ErrServerMoved) {
+	if _, err := replica.Start(ctx, alice, conn, "carol"); !errors.Is(err, connectors.ErrServerMoved) {
 		t.Fatalf("Start after the server moved = %v, want ErrServerMoved", err)
 	}
 	conn = f.get(t)
@@ -488,7 +572,7 @@ func TestTheAuthorizationServerIsPinnedAtTheFirstSignIn(t *testing.T) {
 
 	// Saving it again needs the secret, then pins the new server.
 	in := registry.Input{
-		Name: conn.Name, URL: conn.URL, AuthMode: conn.AuthMode, Enabled: true, ClientID: conn.OAuth.ClientID,
+		Name: conn.Name, URL: conn.URL, Enabled: true, ClientID: conn.OAuth.ClientID,
 		Scopes: conn.Scopes, AllowedGroups: conn.AllowedGroups, Rev: conn.Rev,
 	}
 	var fe *connectors.FieldError
@@ -499,7 +583,7 @@ func TestTheAuthorizationServerIsPinnedAtTheFirstSignIn(t *testing.T) {
 	if conn, err = f.reg.Update(ctx, alice, conn.ID, in); err != nil {
 		t.Fatal(err)
 	}
-	u, err := replica.Start(ctx, alice, conn, "carol", "carol")
+	u, err := replica.Start(ctx, alice, conn, "carol")
 	if err != nil || !strings.HasPrefix(u, other.URL+"/authorize?") {
 		t.Fatalf("Start after the save = %q, %v", u, err)
 	}

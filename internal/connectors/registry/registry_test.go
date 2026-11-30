@@ -37,7 +37,7 @@ func newRegistry(t *testing.T) (*registry.Registry, *store.Store) {
 
 func fakeInput() registry.Input {
 	return registry.Input{
-		Slug: "fake", Name: "Fake", URL: "https://mcp.example.org/mcp", AuthMode: connectors.AuthUser, Enabled: true,
+		Slug: "fake", Name: "Fake", URL: "https://mcp.example.org/mcp", Enabled: true,
 		ClientID: "client-1", ClientSecret: secret, Scopes: []string{"read"}, AllowedGroups: []string{"sales"},
 		ToolModes: map[string]connectors.ToolMode{"echo": connectors.ToolRead},
 	}
@@ -204,7 +204,7 @@ func TestCreateFromACatalogueEntryFillsWhatIsNotGiven(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Slug != "gdrive" || c.CatalogID != "google-drive" || !strings.HasPrefix(c.URL, "https://") || c.OAuth.TokenURL == "" ||
-		len(c.Scopes) == 0 || len(c.ToolModes) == 0 || c.AuthMode != connectors.AuthUser || c.Enabled {
+		len(c.Scopes) == 0 || len(c.ToolModes) == 0 || c.Enabled {
 		t.Fatalf("Create from the catalogue = %+v", c)
 	}
 	// What the admin gives wins over the entry.
@@ -253,20 +253,26 @@ func TestDeleteRemovesTheConnector(t *testing.T) {
 	}
 }
 
-// forgetter records which connectors' connections were dropped, and with
+// forgetter records which connectors' connections were revoked, and with
 // which address: the one the tokens were issued for. then, when set, runs
-// after each.
+// when the connections are read, before the change is saved; revoking,
+// when set, runs as they are revoked.
 type forgetter struct {
-	forgot []string
-	then   func(c connectors.Connector)
+	forgot   []string
+	then     func(c connectors.Connector)
+	revoking func(c connectors.Connector)
 }
 
-func (f *forgetter) DeleteForConnector(_ context.Context, _ model.Actor, c connectors.Connector) error {
-	f.forgot = append(f.forgot, c.Slug+"@"+c.URL)
+func (f *forgetter) Revoker(_ context.Context, c connectors.Connector) (registry.Revoke, error) {
 	if f.then != nil {
 		f.then(c)
 	}
-	return nil
+	return func(context.Context, model.Actor) {
+		f.forgot = append(f.forgot, c.Slug+"@"+c.URL)
+		if f.revoking != nil {
+			f.revoking(c)
+		}
+	}, nil
 }
 
 func newRegistryWith(t *testing.T, f *forgetter) *registry.Registry {
@@ -330,7 +336,7 @@ func TestAMoveRemovesAConnectionStoredWhileItWasSaved(t *testing.T) {
 	f.then = func(c connectors.Connector) {
 		if _, err := db.ConnectorConnections().Put(ctx, alice, store.ConnectorConnection{
 			ConnectorID: c.ID, Subject: "bob", ConnectedBy: "bob", Resource: c.URL,
-		}, c.Rev, func(string) ([]byte, []byte, error) { return []byte("sealed"), nil, nil }); err != nil {
+		}, c.SignInBinding, func(string) ([]byte, []byte, error) { return []byte("sealed"), nil, nil }); err != nil {
 			t.Error(err)
 		}
 	}
@@ -343,28 +349,72 @@ func TestAMoveRemovesAConnectionStoredWhileItWasSaved(t *testing.T) {
 	}
 }
 
-// Switching whose account a connector uses drops what was connected, so
-// switching back later does not revive an old company-wide (or personal)
-// connection nobody chose again. It keeps the client secret.
-func TestAnAuthModeChangeForgetsConnections(t *testing.T) {
+// A move that another write beats (its rev no longer the connector's)
+// changes nothing and disconnects nobody: tokens are revoked only once the
+// change is saved.
+func TestAMoveThatConflictsDisconnectsNobody(t *testing.T) {
 	t.Parallel()
+	db := storetest.New(t)
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &forgetter{}
-	r := newRegistryWith(t, f)
+	r := registry.New(registry.Config{DB: db, Seal: key, Connections: f})
 	in := fakeInput()
-	in.AuthMode = connectors.AuthShared
 	c, err := r.Create(ctx, alice, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	in.ClientSecret = ""
-	for _, mode := range []connectors.AuthMode{connectors.AuthUser, connectors.AuthShared} {
-		in.Rev, in.AuthMode = c.Rev, mode
-		if c, err = r.Update(ctx, alice, c.ID, in); err != nil {
-			t.Fatal(err)
+	if _, err := db.ConnectorConnections().Put(ctx, alice, store.ConnectorConnection{
+		ConnectorID: c.ID, Subject: "bob", ConnectedBy: "bob", Resource: c.URL,
+	}, c.SignInBinding, func(string) ([]byte, []byte, error) { return []byte("sealed"), nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	// A tools refresh lands while the move is under way.
+	f.then = func(c connectors.Connector) {
+		if _, err := r.SetTools(ctx, alice, c.ID, []connectors.Tool{{Name: "echo"}}); err != nil {
+			t.Error(err)
 		}
 	}
-	if len(f.forgot) != 2 || !c.OAuth.SecretStored {
-		t.Fatalf("forgot %v, secret stored %v", f.forgot, c.OAuth.SecretStored)
+	in.Rev, in.URL, in.ClientSecret = c.Rev, "https://other.example.org/mcp", "again"
+	if _, err := r.Update(ctx, alice, c.ID, in); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("Update = %v, want ErrConflict", err)
+	}
+	if len(f.forgot) != 0 {
+		t.Fatalf("revoked %v on a save that failed", f.forgot)
+	}
+	if left, err := db.ConnectorConnections().ForConnector(ctx, c.ID); err != nil || len(left) != 1 {
+		t.Fatalf("connections after the failed move: %+v, %v", left, err)
+	}
+}
+
+// Tokens are revoked after the change is saved: a move once the connector
+// is at its new address, a delete once it is gone.
+func TestTokensAreRevokedAfterTheChangeIsSaved(t *testing.T) {
+	t.Parallel()
+	f := &forgetter{}
+	r := newRegistryWith(t, f)
+	in := fakeInput()
+	c, err := r.Create(ctx, alice, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	f.revoking = func(old connectors.Connector) {
+		now, err := r.Get(ctx, old.ID)
+		seen = append(seen, fmt.Sprintf("%s %v", now.URL, err))
+	}
+	in.Rev, in.URL, in.ClientSecret = c.Rev, "https://other.example.org/mcp", "again"
+	if _, err := r.Update(ctx, alice, c.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Delete(ctx, alice, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("https://other.example.org/mcp <nil>| %v", store.ErrNotFound)
+	if got := strings.Join(seen, "|"); got != want {
+		t.Fatalf("at revocation the connector was %q, want %q", got, want)
 	}
 }
 
@@ -427,5 +477,45 @@ func TestSetToolsReplacesTheSnapshot(t *testing.T) {
 	got, err := r.SetTools(ctx, alice, c.ID, tools)
 	if err != nil || !slices.Equal(got.Tools, tools) || got.Rev == c.Rev {
 		t.Fatalf("SetTools = %+v, %v", got, err)
+	}
+}
+
+// Turning off a connector whose authorization server moved is not a move:
+// the mark stays, nobody is disconnected and the stored secret is not asked
+// for again. Turning it back on is the move.
+func TestTurningOffAMovedConnectorIsNotAMove(t *testing.T) {
+	t.Parallel()
+	f := &forgetter{}
+	r := newRegistryWith(t, f)
+	in := fakeInput()
+	c, err := r.Create(ctx, alice, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err = r.Pin(ctx, alice, c, connectors.AuthServer{Issuer: "https://as.example.org", AuthorizeURL: "https://as.example.org/a", TokenURL: "https://as.example.org/t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ServerMoved(ctx, alice, c); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = r.Get(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	in.Rev, in.Enabled, in.ClientSecret = c.Rev, false, ""
+	off, err := r.Update(ctx, alice, c.ID, in)
+	if err != nil {
+		t.Fatalf("turn off: %v", err)
+	}
+	if len(f.forgot) != 0 || off.Enabled || off.OAuth.Server == nil || !off.OAuth.Server.Moved || !off.OAuth.SecretStored {
+		t.Fatalf("turned off: forgot %v, %+v", f.forgot, off.OAuth)
+	}
+	in.Rev, in.Enabled = off.Rev, true
+	if _, err := r.Update(ctx, alice, c.ID, in); fieldOf(t, err).Field != "oauth.clientSecret" {
+		t.Fatalf("turn on without the secret: %v", err)
+	}
+	in.ClientSecret = "again"
+	on, err := r.Update(ctx, alice, c.ID, in)
+	if err != nil || len(f.forgot) != 1 || on.OAuth.Server != nil {
+		t.Fatalf("turn on: %v, forgot %v, %+v", err, f.forgot, on.OAuth)
 	}
 }

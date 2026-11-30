@@ -105,14 +105,14 @@ func hashState(state string) []byte {
 	return sum[:]
 }
 
-// Start begins person's sign-in to c, for subject's connection (person, or
-// "" for the company's), and returns the vendor's address to send them to.
+// Start begins person's sign-in to c, for their own connection, and returns
+// the vendor's address to send them to.
 // Who may do so is the caller's to check. The first sign-in pins c's
 // authorization server; a later one is connectors.ErrServerMoved when the
 // MCP server names another since. With no client on c, one is registered
 // when the server allows it (actor is on the audit log for both), else it
 // is connectors.ErrNeedsClient.
-func (s *Service) Start(ctx context.Context, actor model.Actor, c connectors.Connector, person, subject string) (string, error) {
+func (s *Service) Start(ctx context.Context, actor model.Actor, c connectors.Connector, person string) (string, error) {
 	if s.redirectURI(c.Slug) == "" {
 		return "", errors.New("oauth: no redirect address: set the platform's public URL (mcp.publicURL)")
 	}
@@ -136,12 +136,18 @@ func (s *Service) Start(ctx context.Context, actor model.Actor, c connectors.Con
 	}
 	now := s.c.Now()
 	if err := s.c.DB.ConnectorConnections().StartOAuth(ctx, store.ConnectorOAuthState{
-		StateHash: hash, ConnectorID: c.ID, ConnectorRev: c.Rev, Person: person, Subject: subject, VerifierSealed: sealed,
+		StateHash: hash, ConnectorID: c.ID, ConnectorBinding: c.SignInBinding, Person: person, VerifierSealed: sealed,
 		RedirectURI: s.redirectURI(c.Slug), Issuer: e.issuer, CreatedAt: now, ExpiresAt: now.Add(StateTTL),
 	}); err != nil {
 		return "", err
 	}
-	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
+	// The connector's own parameters go first, so none replaces one set
+	// after them (the catalogue refuses those names anyway).
+	var opts []oauth2.AuthCodeOption
+	for k, v := range c.OAuth.AuthorizeParams {
+		opts = append(opts, oauth2.SetAuthURLParam(k, v))
+	}
+	opts = append(opts, oauth2.S256ChallengeOption(verifier))
 	if e.resource != "" {
 		opts = append(opts, oauth2.SetAuthURLParam("resource", e.resource))
 	}
@@ -183,8 +189,9 @@ func (s *Service) client(ctx context.Context, actor model.Actor, c connectors.Co
 
 // Complete finishes, for person, the sign-in the vendor sent them back
 // from with state, code and iss, to the callback page of the connector
-// slug: the state must be one person started on this connector revision,
-// unused and not expired (else connectors.ErrSignInExpired; the state is
+// slug: the state must be one person started while the connector had the
+// address, endpoints and client it has now (its SignInBinding; a rename or
+// a tools snapshot does not matter), unused and not expired (else connectors.ErrSignInExpired; the state is
 // spent either way), and for slug's redirect address (else CodeRedirect).
 // For discovered endpoints an iss must be the pinned issuer, and is
 // required when the server said it sends it (else CodeIssuer; RFC 9207). The code is exchanged with the PKCE verifier and
@@ -201,7 +208,7 @@ func (s *Service) Complete(ctx context.Context, person, slug, state, code, iss s
 		return vault.Grant{}, connectors.ErrSignInExpired
 	}
 	c, err := s.c.Clients.Get(ctx, st.ConnectorID)
-	if errors.Is(err, store.ErrNotFound) || err == nil && c.Rev != st.ConnectorRev {
+	if errors.Is(err, store.ErrNotFound) || err == nil && c.SignInBinding != st.ConnectorBinding {
 		return vault.Grant{}, connectors.ErrSignInExpired
 	}
 	if err != nil {
@@ -247,7 +254,7 @@ func (s *Service) Complete(ctx context.Context, person, slug, state, code, iss s
 	if err != nil {
 		return vault.Grant{}, err
 	}
-	return vault.Grant{Connector: c, Subject: st.Subject, Tokens: t}, nil
+	return vault.Grant{Connector: c, Tokens: t}, nil
 }
 
 // Refresh trades refresh for new tokens at c's token endpoint. A refusal

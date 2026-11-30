@@ -78,7 +78,7 @@ func (q *Queries) DeleteConnectorConnectionsForSubject(ctx context.Context, subj
 }
 
 const getConnectorConnection = `-- name: GetConnectorConnection :one
-SELECT id, connector_id, subject, connected_by, resource, access_sealed, refresh_sealed, scopes, status, expires_at, refreshing_until, rev, created_at, updated_at FROM connector_connections WHERE connector_id = $1 AND subject = $2
+SELECT id, connector_id, subject, connected_by, resource, access_sealed, refresh_sealed, scopes, status, expires_at, refreshing_until, rev, created_at, updated_at FROM connector_connections WHERE connector_id = $1 AND subject = $2 AND subject <> ''
 `
 
 type GetConnectorConnectionParams struct {
@@ -86,6 +86,8 @@ type GetConnectorConnectionParams struct {
 	Subject     string
 }
 
+// Every connection is one person's own: a stray row with no person (subject
+// ”) is never read.
 func (q *Queries) GetConnectorConnection(ctx context.Context, arg GetConnectorConnectionParams) (ConnectorConnection, error) {
 	row := q.db.QueryRowContext(ctx, getConnectorConnection, arg.ConnectorID, arg.Subject)
 	var i ConnectorConnection
@@ -135,31 +137,29 @@ func (q *Queries) GetConnectorConnectionByID(ctx context.Context, id string) (Co
 }
 
 const insertConnectorOAuthState = `-- name: InsertConnectorOAuthState :exec
-INSERT INTO connector_oauth_states (state_hash, connector_id, connector_rev, person, subject, verifier_sealed,
+INSERT INTO connector_oauth_states (state_hash, connector_id, connector_binding, person, verifier_sealed,
     redirect_uri, issuer, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertConnectorOAuthStateParams struct {
-	StateHash      []byte
-	ConnectorID    string
-	ConnectorRev   string
-	Person         string
-	Subject        string
-	VerifierSealed []byte
-	RedirectUri    string
-	Issuer         string
-	CreatedAt      dbtime.Time
-	ExpiresAt      dbtime.Time
+	StateHash        []byte
+	ConnectorID      string
+	ConnectorBinding string
+	Person           string
+	VerifierSealed   []byte
+	RedirectUri      string
+	Issuer           string
+	CreatedAt        dbtime.Time
+	ExpiresAt        dbtime.Time
 }
 
 func (q *Queries) InsertConnectorOAuthState(ctx context.Context, arg InsertConnectorOAuthStateParams) error {
 	_, err := q.db.ExecContext(ctx, insertConnectorOAuthState,
 		arg.StateHash,
 		arg.ConnectorID,
-		arg.ConnectorRev,
+		arg.ConnectorBinding,
 		arg.Person,
-		arg.Subject,
 		arg.VerifierSealed,
 		arg.RedirectUri,
 		arg.Issuer,
@@ -170,7 +170,7 @@ func (q *Queries) InsertConnectorOAuthState(ctx context.Context, arg InsertConne
 }
 
 const listConnectorConnectionsForConnector = `-- name: ListConnectorConnectionsForConnector :many
-SELECT id, connector_id, subject, connected_by, resource, access_sealed, refresh_sealed, scopes, status, expires_at, refreshing_until, rev, created_at, updated_at FROM connector_connections WHERE connector_id = $1 ORDER BY subject
+SELECT id, connector_id, subject, connected_by, resource, access_sealed, refresh_sealed, scopes, status, expires_at, refreshing_until, rev, created_at, updated_at FROM connector_connections WHERE connector_id = $1 AND subject <> '' ORDER BY subject
 `
 
 func (q *Queries) ListConnectorConnectionsForConnector(ctx context.Context, connectorID string) ([]ConnectorConnection, error) {
@@ -212,7 +212,7 @@ func (q *Queries) ListConnectorConnectionsForConnector(ctx context.Context, conn
 }
 
 const listConnectorConnectionsForSubject = `-- name: ListConnectorConnectionsForSubject :many
-SELECT id, connector_id, subject, connected_by, resource, access_sealed, refresh_sealed, scopes, status, expires_at, refreshing_until, rev, created_at, updated_at FROM connector_connections WHERE subject = $1 ORDER BY connector_id
+SELECT id, connector_id, subject, connected_by, resource, access_sealed, refresh_sealed, scopes, status, expires_at, refreshing_until, rev, created_at, updated_at FROM connector_connections WHERE subject = $1 AND subject <> '' ORDER BY connector_id
 `
 
 func (q *Queries) ListConnectorConnectionsForSubject(ctx context.Context, subject string) ([]ConnectorConnection, error) {
@@ -253,20 +253,14 @@ func (q *Queries) ListConnectorConnectionsForSubject(ctx context.Context, subjec
 	return items, nil
 }
 
-const lockConnectorRev = `-- name: LockConnectorRev :execrows
-UPDATE connectors SET rev = rev WHERE id = $1 AND rev = $2
+const lockConnector = `-- name: LockConnector :execrows
+UPDATE connectors SET rev = rev WHERE id = $1
 `
 
-type LockConnectorRevParams struct {
-	ID  string
-	Rev string
-}
-
-// Takes the connector's row lock when it is still at rev, so a connection
-// is stored only for the revision it was obtained under, and an admin's
-// change waits for it (and then removes it) or makes it fail.
-func (q *Queries) LockConnectorRev(ctx context.Context, arg LockConnectorRevParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, lockConnectorRev, arg.ID, arg.Rev)
+// Takes the connector's row lock, so an admin's change waits for a
+// connection being stored (and then removes it) or makes it fail.
+func (q *Queries) LockConnector(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, lockConnector, id)
 	if err != nil {
 		return 0, err
 	}
@@ -339,7 +333,7 @@ func (q *Queries) SweepConnectorOAuthStates(ctx context.Context, expiresAt dbtim
 }
 
 const takeConnectorOAuthState = `-- name: TakeConnectorOAuthState :one
-DELETE FROM connector_oauth_states WHERE state_hash = $1 RETURNING state_hash, connector_id, connector_rev, person, subject, verifier_sealed, redirect_uri, issuer, created_at, expires_at
+DELETE FROM connector_oauth_states WHERE state_hash = $1 RETURNING state_hash, connector_id, connector_binding, person, verifier_sealed, redirect_uri, issuer, created_at, expires_at
 `
 
 // Single use: the row is gone once read. The caller checks person and expiry.
@@ -349,9 +343,8 @@ func (q *Queries) TakeConnectorOAuthState(ctx context.Context, stateHash []byte)
 	err := row.Scan(
 		&i.StateHash,
 		&i.ConnectorID,
-		&i.ConnectorRev,
+		&i.ConnectorBinding,
 		&i.Person,
-		&i.Subject,
 		&i.VerifierSealed,
 		&i.RedirectUri,
 		&i.Issuer,

@@ -32,16 +32,23 @@ type Config struct {
 	// InternalHosts are the hosts a connector may be reached at over plain
 	// http (connectors.internalHosts in the platform config).
 	InternalHosts []string
-	// Connections disconnects everyone from a connector (the token vault);
+	// Connections revokes everyone's tokens to a connector (the token vault);
 	// nil when nobody can connect.
 	Connections Connections
 }
 
-// Connections disconnects everyone from a connector: it revokes and deletes
-// their tokens.
+// Connections revokes everyone's tokens to a connector at the vendor, for a
+// change that deletes their connections (the store deletes the rows with
+// the change itself).
 type Connections interface {
-	DeleteForConnector(ctx context.Context, actor model.Actor, c connectors.Connector) error
+	// Revoker reads every connection to c as it is before the change; the
+	// Revoke it returns revokes their tokens, once the change is saved.
+	Revoker(ctx context.Context, c connectors.Connector) (Revoke, error)
 }
+
+// Revoke revokes the tokens a Revoker read, best effort, with actor on the
+// audit log.
+type Revoke = func(ctx context.Context, actor model.Actor)
 
 // Registry is the connectors an admin added.
 type Registry struct{ c Config }
@@ -61,7 +68,6 @@ func New(c Config) *Registry {
 // only).
 type Input struct {
 	CatalogID, Slug, Name, URL        string
-	AuthMode                          connectors.AuthMode
 	Enabled                           bool
 	ClientID, ClientSecret            string
 	AuthorizeURL, TokenURL, RevokeURL string
@@ -81,12 +87,13 @@ func secretAD(id string) []byte { return connectors.SealContext(table, id, secre
 // what in leaves empty is taken from that catalogue entry. A refused field
 // is a *connectors.FieldError, a taken slug store.ErrExists.
 func (r *Registry) Create(ctx context.Context, actor model.Actor, in Input) (connectors.Connector, error) {
+	var params map[string]string
 	if in.CatalogID != "" {
 		e, ok := catalog.Get(in.CatalogID)
 		if !ok {
 			return connectors.Connector{}, &connectors.FieldError{Field: "catalogId", Code: reasons.MsgConnectorCatalogUnknown}
 		}
-		in = fill(in, e)
+		in, params = fill(in, e), e.AuthorizeParams
 	}
 	next := connectorOf(in)
 	if err := next.Validate(r.c.InternalHosts); err != nil {
@@ -96,6 +103,7 @@ func (r *Registry) Create(ctx context.Context, actor model.Actor, in Input) (con
 		return connectors.Connector{}, needsClient()
 	}
 	row := rowOf(next, store.Connector{})
+	row.OAuthAuthorizeParams = params
 	if in.ClientID != "" {
 		row.OAuthRegistration = connectors.RegistrationStatic
 	}
@@ -123,9 +131,6 @@ func fill(in Input, e catalog.Entry) Input {
 		if *f.dst == "" {
 			*f.dst = f.src
 		}
-	}
-	if in.AuthMode == "" {
-		in.AuthMode = c.AuthMode
 	}
 	if in.AuthorizeURL == "" && in.TokenURL == "" && in.RevokeURL == "" {
 		in.AuthorizeURL, in.TokenURL, in.RevokeURL = c.OAuth.AuthorizeURL, c.OAuth.TokenURL, c.OAuth.RevokeURL
@@ -163,8 +168,7 @@ func (r *Registry) ListEnabled(ctx context.Context) ([]connectors.Connector, err
 // is still its revision (store.ErrConflict otherwise; store.ErrNotFound
 // when there is none). The names of the changed fields go on the audit log.
 // A new address, new OAuth endpoints or a new client id need the client
-// secret again when one is stored, and drop what people connected; a new
-// auth mode drops what was connected too.
+// secret again when one is stored, and drop what people connected.
 func (r *Registry) Update(ctx context.Context, actor model.Actor, id string, in Input) (connectors.Connector, error) {
 	prev, err := r.c.DB.Connectors().Get(ctx, id)
 	if err != nil {
@@ -178,9 +182,11 @@ func (r *Registry) Update(ctx context.Context, actor model.Actor, id string, in 
 	// vault sends a token only to the exact address it was issued for, and
 	// another path may name another authorization server. So is saving a
 	// connector whose MCP server now names another authorization server
-	// than the pinned one: the save is the admin trusting it.
+	// than the pinned one, when it leaves the connector on: the save is the
+	// admin trusting it. Saving it off keeps the mark for when it is turned
+	// on again.
 	moved := prev.URL != in.URL || prev.OAuthAuthorizeURL != in.AuthorizeURL ||
-		prev.OAuthTokenURL != in.TokenURL || prev.OAuthRevokeURL != in.RevokeURL || prev.OAuthServerMoved
+		prev.OAuthTokenURL != in.TokenURL || prev.OAuthRevokeURL != in.RevokeURL || prev.OAuthServerMoved && in.Enabled
 	if moved && prev.OAuthRegistration == connectors.RegistrationDynamic && in.ClientID == prev.OAuthClientID && in.ClientSecret == "" {
 		// A client Tapas registered belongs to the old server: drop it, so
 		// one is registered where sign-ins go now.
@@ -216,49 +222,57 @@ func (r *Registry) Update(ctx context.Context, actor model.Actor, id string, in 
 	}
 	// A stored token must never be sent to a host other than the one it
 	// was issued for, nor used under another client. They are revoked where
-	// they were issued, with the client they were issued to. Switching whose
-	// account is used drops them too, so switching back does not silently
-	// revive a connection nobody made again.
-	forget := moved || newClient || prev.AuthMode != string(in.AuthMode)
-	if forget {
-		if err := r.forgetConnections(ctx, actor, viewOf(prev)); err != nil {
+	// they were issued, with the client they were issued to: after the
+	// change is saved, so a save that fails disconnects nobody.
+	if !moved && !newClient {
+		saved, err := r.c.DB.Connectors().Update(ctx, actor, row, changedFields(prev, row, secretChanged))
+		if err != nil {
 			return connectors.Connector{}, err
 		}
+		return viewOf(saved), nil
 	}
-	save := r.c.DB.Connectors().Update
-	if forget {
-		// Move also drops a connection stored since the ones above were
-		// revoked (a sign-in that finished meanwhile).
-		save = r.c.DB.Connectors().Move
-	}
-	saved, err := save(ctx, actor, row, changedFields(prev, row, secretChanged))
+	revoke, err := r.revoker(ctx, viewOf(prev))
 	if err != nil {
 		return connectors.Connector{}, err
 	}
+	// Move deletes every connection in the same transaction, one stored
+	// since they were read (a sign-in that finished meanwhile) too.
+	saved, err := r.c.DB.Connectors().Move(ctx, actor, row, changedFields(prev, row, secretChanged))
+	if err != nil {
+		return connectors.Connector{}, err
+	}
+	revoke(ctx, actor)
 	return viewOf(saved), nil
 }
 
-// Delete removes the connector with id, after what people connected to it
-// (store.ErrNotFound when there is none).
+// Delete removes the connector with id and what people connected to it
+// (store.ErrNotFound when there is none), then revokes their tokens.
 func (r *Registry) Delete(ctx context.Context, actor model.Actor, id string) error {
 	prev, err := r.c.DB.Connectors().Get(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := r.forgetConnections(ctx, actor, viewOf(prev)); err != nil {
+	revoke, err := r.revoker(ctx, viewOf(prev))
+	if err != nil {
 		return err
 	}
-	return r.c.DB.Connectors().Delete(ctx, actor, id)
+	// The connections go with the row (ON DELETE CASCADE).
+	if err := r.c.DB.Connectors().Delete(ctx, actor, id); err != nil {
+		return err
+	}
+	revoke(ctx, actor)
+	return nil
 }
 
-// forgetConnections revokes and deletes every account connected to c (as
-// it is before the change): on delete, and when its address, OAuth
-// endpoints, client or auth mode change (people then connect again).
-func (r *Registry) forgetConnections(ctx context.Context, actor model.Actor, c connectors.Connector) error {
+// revoker reads every account connected to c (as it is before the change)
+// and returns what revokes their tokens once the change that deletes them
+// is saved: on delete, and when its address, OAuth endpoints or client
+// change (people then connect again).
+func (r *Registry) revoker(ctx context.Context, c connectors.Connector) (Revoke, error) {
 	if r.c.Connections == nil {
-		return nil
+		return func(context.Context, model.Actor) {}, nil
 	}
-	return r.c.Connections.DeleteForConnector(ctx, actor, c)
+	return r.c.Connections.Revoker(ctx, c)
 }
 
 // Registered stores the OAuth client Tapas registered itself (RFC 7591) on
@@ -343,7 +357,6 @@ func changedFields(prev, next store.Connector, secretChanged bool) []string {
 	}
 	add("name", prev.Name != next.Name)
 	add("url", prev.URL != next.URL)
-	add("authMode", prev.AuthMode != next.AuthMode)
 	add("enabled", prev.Enabled != next.Enabled)
 	add("oauth.clientId", prev.OAuthClientID != next.OAuthClientID)
 	add("oauth.clientSecret", secretChanged)
@@ -360,7 +373,7 @@ func changedFields(prev, next store.Connector, secretChanged bool) []string {
 // connectorOf is the connector in describes, for validation.
 func connectorOf(in Input) connectors.Connector {
 	return connectors.Connector{
-		Slug: in.Slug, Name: in.Name, CatalogID: in.CatalogID, URL: in.URL, AuthMode: in.AuthMode, Enabled: in.Enabled,
+		Slug: in.Slug, Name: in.Name, CatalogID: in.CatalogID, URL: in.URL, Enabled: in.Enabled,
 		OAuth:  connectors.OAuth{ClientID: in.ClientID, AuthorizeURL: in.AuthorizeURL, TokenURL: in.TokenURL, RevokeURL: in.RevokeURL},
 		Scopes: in.Scopes, AllowedGroups: in.AllowedGroups, ToolModes: in.ToolModes,
 	}
@@ -370,7 +383,7 @@ func connectorOf(in Input) connectors.Connector {
 // registration, tools and rev stay prev's.
 func rowOf(c connectors.Connector, prev store.Connector) store.Connector {
 	row := prev
-	row.Slug, row.Name, row.CatalogID, row.URL, row.AuthMode, row.Enabled = c.Slug, c.Name, c.CatalogID, c.URL, string(c.AuthMode), c.Enabled
+	row.Slug, row.Name, row.CatalogID, row.URL, row.Enabled = c.Slug, c.Name, c.CatalogID, c.URL, c.Enabled
 	row.OAuthClientID, row.OAuthAuthorizeURL, row.OAuthTokenURL, row.OAuthRevokeURL = c.OAuth.ClientID, c.OAuth.AuthorizeURL, c.OAuth.TokenURL, c.OAuth.RevokeURL
 	row.Scopes, row.AllowedGroups = slices.Clone(c.Scopes), slices.Clone(c.AllowedGroups)
 	row.ToolModes = make(map[string]string, len(c.ToolModes))
@@ -383,14 +396,15 @@ func rowOf(c connectors.Connector, prev store.Connector) store.Connector {
 // viewOf is row without its secret.
 func viewOf(row store.Connector) connectors.Connector {
 	c := connectors.Connector{
-		ID: row.ID, Slug: row.Slug, Name: row.Name, CatalogID: row.CatalogID, URL: row.URL,
-		AuthMode: connectors.AuthMode(row.AuthMode), Enabled: row.Enabled,
+		ID: row.ID, Slug: row.Slug, Name: row.Name, CatalogID: row.CatalogID, URL: row.URL, Enabled: row.Enabled,
 		OAuth: connectors.OAuth{
 			Registration: row.OAuthRegistration, ClientID: row.OAuthClientID, SecretStored: row.OAuthClientSecretSealed != nil,
 			AuthorizeURL: row.OAuthAuthorizeURL, TokenURL: row.OAuthTokenURL, RevokeURL: row.OAuthRevokeURL,
+			AuthorizeParams: row.OAuthAuthorizeParams,
 		},
 		Scopes: row.Scopes, AllowedGroups: row.AllowedGroups, ToolModes: make(map[string]connectors.ToolMode, len(row.ToolModes)),
-		Tools: make([]connectors.Tool, 0, len(row.Tools)), Rev: row.Rev, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Tools: make([]connectors.Tool, 0, len(row.Tools)), Rev: row.Rev, SignInBinding: row.SignInBinding(),
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	if row.OAuthIssuer != "" {
 		p := row.OAuthServer

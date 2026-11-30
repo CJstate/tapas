@@ -295,7 +295,7 @@ func (a *Authenticator) tokenPrincipal(ctx context.Context, w http.ResponseWrite
 	case err != nil:
 		return fail("token lookup", err)
 	}
-	if code, ok := SessionOnlyRefusal(r.URL.Path); ok {
+	if code, ok := SessionOnlyRefusal(r.Method, r.URL.Path); ok {
 		problem.Write(w, http.StatusForbidden, reasons.Msg(code))
 		return authz.Principal{}, token.Token{}, false
 	}
@@ -425,22 +425,28 @@ func (a *Authenticator) elevated(tok token.Token, jobTemplate, p string) bool {
 // sessionOnlyRoutes are the routes only a signed-in person in the browser
 // may use, each with the refusal an API token gets there.
 var sessionOnlyRoutes = []struct {
-	match   func(path string) bool
+	match   func(method, path string) bool
 	refusal reasons.MessageCode
 }{
-	{isTokenRoute, reasons.MsgTokenCannotManageTokens},
-	{IsPlanDecision, reasons.MsgPlanSessionOnly},
-	{IsTrustChange, reasons.MsgTrustSessionOnly},
-	{IsFoldersChange, reasons.MsgFoldersOwnerOnly},
-	{IsDeviceDecision, reasons.MsgDeviceSessionOnly},
-	{IsConnectorSignIn, reasons.MsgConnectorSessionOnly},
+	{anyMethod(isTokenRoute), reasons.MsgTokenCannotManageTokens},
+	{anyMethod(IsPlanDecision), reasons.MsgPlanSessionOnly},
+	{anyMethod(IsTrustChange), reasons.MsgTrustSessionOnly},
+	{anyMethod(IsFoldersChange), reasons.MsgFoldersOwnerOnly},
+	{anyMethod(IsDeviceDecision), reasons.MsgDeviceSessionOnly},
+	{anyMethod(IsConnectorSignIn), reasons.MsgConnectorSessionOnly},
+	{IsConnectorChange, reasons.MsgConnectorChangeSessionOnly},
 }
 
-// SessionOnlyRefusal is the refusal an API token gets at path p, and true,
-// when p is a route only a browser session may use.
-func SessionOnlyRefusal(p string) (reasons.MessageCode, bool) {
+// anyMethod is the route matcher of match, which matches by path alone.
+func anyMethod(match func(path string) bool) func(method, path string) bool {
+	return func(_, p string) bool { return match(p) }
+}
+
+// SessionOnlyRefusal is the refusal an API token gets for method at path
+// p, and true, when that is a route only a browser session may use.
+func SessionOnlyRefusal(method, p string) (reasons.MessageCode, bool) {
 	for _, r := range sessionOnlyRoutes {
-		if r.match(p) {
+		if r.match(method, p) {
 			return r.refusal, true
 		}
 	}
@@ -845,13 +851,27 @@ func IsConnectorSignIn(p string) bool {
 	}
 	rest, ok := strings.CutPrefix(p, "/api/connectors/")
 	if !ok {
-		rest, ok = strings.CutPrefix(p, "/api/admin/connectors/")
-	}
-	if !ok {
 		return false
 	}
 	id, verb, ok := strings.Cut(rest, "/")
 	return ok && id != "" && (verb == "connect" || verb == "connection")
+}
+
+// connectorsAdminRoute is where the platform admin's connector routes live.
+const connectorsAdminRoute = "/api/admin/connectors"
+
+// IsConnectorChange is true for a request that adds, changes, removes or
+// refreshes a connector (any method but GET and HEAD under
+// /api/admin/connectors), which only a signed-in person in the browser may
+// make: a tool's mode decides what an agent may run without asking, so no
+// token, an admin's included, sets it. The path is cleaned first; OpenAPI
+// path templates ({id}) match too.
+func IsConnectorChange(method, p string) bool {
+	if method == http.MethodGet || method == http.MethodHead {
+		return false
+	}
+	p = path.Clean("/" + p)
+	return p == connectorsAdminRoute || strings.HasPrefix(p, connectorsAdminRoute+"/")
 }
 
 // NoTokens refuses a request made with any API token: for the routes only a

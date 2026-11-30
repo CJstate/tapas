@@ -10,7 +10,6 @@ import (
 
 	"github.com/nebari-dev/javo/internal/actions"
 	"github.com/nebari-dev/javo/internal/authz"
-	"github.com/nebari-dev/javo/internal/connectors"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/problem"
 	"github.com/nebari-dev/javo/internal/plans"
@@ -178,12 +177,20 @@ func (a *plansAPI) approveURL(id string) string {
 	return u.String()
 }
 
-// audit names the app a plan acts on, when it still exists; for a
-// connector call, the connector by its slug and the tool in the detail.
+// PlanAuditor is an action that names, for the audit log, what a plan of
+// it acts on (a connector call names its connector and tool). The plans
+// route names the app for any other action.
+type PlanAuditor interface {
+	PlanAudit(p actions.Proposal) plans.Audit
+}
+
+// audit names what a plan acts on: the action's own naming when it has one
+// (PlanAuditor), else the app, when it still exists.
 func (a *plansAPI) audit(ctx context.Context, p actions.Proposal) plans.Audit {
-	if p.Action == actions.ConnectorCall {
-		slug, tool, _ := connectors.SplitTool(p.Target)
-		return plans.Audit{Kind: "connector", Name: slug, Owner: p.Owner, Detail: map[string]string{"tool": tool}}
+	if act, ok := a.ws.actions.Get(p.Action); ok {
+		if pa, ok := act.(PlanAuditor); ok {
+			return pa.PlanAudit(p)
+		}
 	}
 	out := plans.Audit{Kind: "app", Name: p.Target}
 	if app, err := a.ws.allowed(ctx, &nameInput{Name: p.Target, Owner: p.Owner}, authz.ActManageApp); err == nil {

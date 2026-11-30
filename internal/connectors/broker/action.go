@@ -32,16 +32,24 @@ const (
 // one checks again and forwards exactly the stored arguments once.
 // callerOf is who the API request in ctx comes from: the agent's token
 // when it proposes, the owner's browser session when they approve.
-func (b *Broker) Action(callerOf func(context.Context) connectors.Caller) actions.Action {
-	return &action{b: b, callerOf: callerOf}
+func (b *Broker) Action(callerOf func(context.Context) connectors.Caller) *CallAction {
+	return &CallAction{b: b, callerOf: callerOf}
 }
 
-type action struct {
+// CallAction is the connector-call catalog action.
+type CallAction struct {
 	b        *Broker
 	callerOf func(context.Context) connectors.Caller
 }
 
-func (a *action) Info() actions.Info {
+// PlanAudit names what a plan of p acts on in the audit log: the connector
+// by its short name, and the tool in the detail.
+func (a *CallAction) PlanAudit(p actions.Proposal) plans.Audit {
+	slug, tool, _ := connectors.SplitTool(p.Target)
+	return plans.Audit{Kind: "connector", Name: slug, Owner: p.Owner, Detail: map[string]string{"tool": tool}}
+}
+
+func (a *CallAction) Info() actions.Info {
 	return actions.Info{ID: actions.ConnectorCall, Summary: "Call a connector's tool that changes things", Hidden: true}
 }
 
@@ -50,7 +58,7 @@ func (a *action) Info() actions.Info {
 // space removed and are otherwise kept byte for byte, in their order; an
 // object naming a field twice is refused, since the review could not show
 // which one the connector takes.
-func (a *action) Plan(ctx context.Context, p actions.Proposal) (actions.Planned, error) {
+func (a *CallAction) Plan(ctx context.Context, p actions.Proposal) (actions.Planned, error) {
 	c := a.newCall(ctx, phasePlan, p)
 	res := a.b.run(ctx, c)
 	if res == nil && p.Owner != "" && p.Owner != c.caller.Principal.ID {
@@ -85,7 +93,7 @@ func (a *action) Plan(ctx context.Context, p actions.Proposal) (actions.Planned,
 // policy in the apply phase (anything but allow refuses), the connection's
 // token, then the stored arguments forwarded once. Its audit row names the
 // plan. A tool error from the connector fails the plan.
-func (a *action) Apply(ctx context.Context, p actions.Proposal) error {
+func (a *CallAction) Apply(ctx context.Context, p actions.Proposal) error {
 	c := a.newCall(ctx, phaseApply, p)
 	c.plan = plans.ApplyingID(ctx)
 	res := a.b.identify(ctx, c)
@@ -108,7 +116,7 @@ func (a *action) Apply(ctx context.Context, p actions.Proposal) error {
 	return refusal(c, res)
 }
 
-func (a *action) newCall(ctx context.Context, ph phase, p actions.Proposal) *call {
+func (a *CallAction) newCall(ctx context.Context, ph phase, p actions.Proposal) *call {
 	return &call{
 		phase: ph, caller: a.callerOf(ctx), name: p.Target, args: json.RawMessage(p.Params[argumentsParam]), started: a.b.c.Now(),
 		approved: approvedConnector{ID: p.Params[connectorParam], URL: p.Params[urlParam]},

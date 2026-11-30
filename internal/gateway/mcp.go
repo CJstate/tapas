@@ -18,6 +18,7 @@ import (
 	"github.com/nebari-dev/javo/internal/connectors"
 	"github.com/nebari-dev/javo/internal/connectors/broker"
 	"github.com/nebari-dev/javo/internal/connectors/client"
+	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/problem"
 	"github.com/nebari-dev/javo/internal/mcp"
@@ -95,16 +96,19 @@ func connectorActions(b connectorBroker, roles config.Roles) []actions.Action {
 }
 
 // refusalsAsProblems answers the broker's refusals as API problems: the
-// broker says why a call was not made, and the status is chosen here.
-type refusalsAsProblems struct{ actions.Action }
+// broker says why a call was not made, and the status is chosen here. The
+// action's other methods (its audit naming) pass through.
+type refusalsAsProblems struct{ *broker.CallAction }
+
+var _ apps.PlanAuditor = refusalsAsProblems{}
 
 func (a refusalsAsProblems) Plan(ctx context.Context, p actions.Proposal) (actions.Planned, error) {
-	pl, err := a.Action.Plan(ctx, p)
+	pl, err := a.CallAction.Plan(ctx, p)
 	return pl, problemOf(err)
 }
 
 func (a refusalsAsProblems) Apply(ctx context.Context, p actions.Proposal) error {
-	return problemOf(a.Action.Apply(ctx, p))
+	return problemOf(a.CallAction.Apply(ctx, p))
 }
 
 // refusedStatus is the status each kind of broker refusal answers.

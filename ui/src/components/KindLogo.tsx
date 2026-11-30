@@ -51,6 +51,8 @@ const LOGOS: Record<string, Logo> = {
   voila: { src: voila, scale: 1.15 },
   'claude-code': { src: claudeCode, tint: '#d97757' },
   pi: { src: pi, site: 'https://pi.dev' },
+  // Chat with pi: pi's mark.
+  chat: { src: pi, site: 'https://pi.dev' },
   herdr: { src: herdr, tint: 'var(--text)' },
   harf: { src: harf },
   python: { src: python, tint: '#3776ab' },

@@ -361,6 +361,7 @@ workspaceTemplates:
   rstudio: {enabled: true, image: ""}
   claude-code: {enabled: true, image: ""}
   pi: {enabled: true, image: ""}
+  chat: {enabled: true, image: ""}
   herdr: {enabled: true, image: ""}
   harf: {enabled: true, image: ""}
   terminal: {enabled: true, image: ""}

@@ -147,10 +147,9 @@ COPY --chmod=755 pod/bin/ /opt/javo-files/bin/
 # The coding agents start through it when they are locked in with Landlock
 # (pod/files/agents/agent-lock.sh).
 COPY --from=javo-bin /linux_${TARGETARCH}/javo-sandbox /opt/javo-files/bin/javo-sandbox
-# Last, as it changes with every commit: the layers above stay cached, and
-# a build from a layer cache need not fetch the stages they copy from.
-# --link: the layer does not depend on the ones below, which a build from
-# a layer cache then need not fetch either.
+# Last and --link, as it changes with every commit: the layers above stay
+# cached, and a build from a layer cache adds this one without fetching
+# them or the stages they copy from.
 COPY --link --from=javo-bin /linux_${TARGETARCH}/javo /javo
 USER 65532:65532
 ENTRYPOINT ["/javo"]

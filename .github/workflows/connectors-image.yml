@@ -78,12 +78,12 @@ jobs:
             go-preview-amd64-shm-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('go.mod', 'go.sum') }}-
             go-preview-amd64-shm-${{ runner.os }}-${{ env.GO_VERSION }}-
 
-      # A run that saves the cache first keeps only what its build reads:
-      # a cache restored from another key would otherwise grow with every
-      # save and take longer to restore.
       - name: Wait for Go
         run: scripts/build/background.sh wait go-install
 
+      # A run that saves the cache first keeps only what its build reads:
+      # a cache restored from another key would otherwise grow with every
+      # save and take longer to restore.
       - name: Mark the cache to keep only what this run uses
         if: steps.go-cache.outputs.cache-hit != 'true'
         run: scripts/build/go-cache-trim.sh start "$RUNNER_TEMP/go-cache.marker"

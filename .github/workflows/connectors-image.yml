@@ -39,21 +39,11 @@ jobs:
             "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
             tar -xz --strip-components=1
 
-      # The Go release tarball, kept between runs; checked against GO_SHA256
-      # whether it was downloaded or restored.
-      - name: Cache the Go tarball
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/go-dl
-          key: go-dl-${{ env.GO_VERSION }}-${{ env.GO_SHA256 }}
-
       - name: Install Go
         run: |
-          mkdir -p "$RUNNER_TEMP/go-dl"
-          tgz="$RUNNER_TEMP/go-dl/$GO_VERSION.linux-amd64.tar.gz"
-          [ -f "$tgz" ] || curl -fsSLo "$tgz" "https://dl.google.com/go/$GO_VERSION.linux-amd64.tar.gz"
-          echo "$GO_SHA256  $tgz" | sha256sum -c -
-          tar -xzf "$tgz" -C "$RUNNER_TEMP"
+          curl -fsSLo "$RUNNER_TEMP/go.tgz" "https://dl.google.com/go/$GO_VERSION.linux-amd64.tar.gz"
+          echo "$GO_SHA256  $RUNNER_TEMP/go.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/go.tgz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
           echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
 
@@ -88,12 +78,40 @@ jobs:
         run: scripts/build/go-cache-trim.sh start "$RUNNER_TEMP/go-cache.marker"
 
       # amd64 only: the image is linux/amd64 and uses no other architecture.
-      - name: Compile javo
+      # Runs in the background while the builder starts; "Wait for javo"
+      # streams its output and fails with it.
+      - name: Start compiling javo
         env:
           JAVO_VERSION: connectors-preview
           JAVO_COMMIT: ${{ github.sha }}
           JAVO_ARCHES: amd64
-        run: scripts/build/cross-build-javo.sh "$RUNNER_TEMP/javo-bin"
+        run: |
+          (
+            status=0
+            scripts/build/cross-build-javo.sh "$RUNNER_TEMP/javo-bin" || status=$?
+            echo "$status" > "$RUNNER_TEMP/javo-build.status"
+          ) > "$RUNNER_TEMP/javo-build.log" 2>&1 &
+          echo "JAVO_BUILD_PID=$!" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
+          # The runner is discarded after the job; removing the builder
+          # took 10 to 15 s.
+          cleanup: false
+
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Wait for javo
+        run: |
+          tail -n +1 --pid="$JAVO_BUILD_PID" -f "$RUNNER_TEMP/javo-build.log"
+          status=$(cat "$RUNNER_TEMP/javo-build.status")
+          echo "javo build exited with $status"
+          exit "$status"
 
       - name: Trim the cache to what this run used
         if: steps.go-cache.outputs.cache-hit != 'true'
@@ -106,16 +124,6 @@ jobs:
             ~/.cache/go-build
             ~/go/pkg/mod/cache/download
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
-
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
 
       - name: Build and push the image
         id: image

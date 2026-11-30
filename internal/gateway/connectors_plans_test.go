@@ -200,6 +200,19 @@ func TestADisabledConnectorFailsItsPlans(t *testing.T) {
 	}
 }
 
+// A tool error on an approved call fails the approval with the catalog's
+// words, never the connector's own.
+func TestAToolErrorFailsTheApproval(t *testing.T) {
+	t.Parallel()
+	f := newWritesFixture(t)
+	id := f.propose(t, "propose", map[string]any{"text": "hello"})
+	f.fake.ToolError(true)
+	w := f.Do("POST", "/api/plans/"+id+"/approve", "", f.alice)
+	if w.Code != http.StatusUnprocessableEntity || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgConnectorCallFailed) {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+}
+
 // A read-only token cannot propose a write: nothing is stored and the
 // connector is not reached. The connector-call action is hidden, so it is
 // no propose tool of its own.

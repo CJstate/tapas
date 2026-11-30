@@ -5,14 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net/http"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nebari-dev/javo/internal/actions"
 	"github.com/nebari-dev/javo/internal/connectors"
-	"github.com/nebari-dev/javo/internal/gateway/problem"
 	"github.com/nebari-dev/javo/internal/plans"
+	"github.com/nebari-dev/javo/internal/reasons"
 )
 
 // argumentsParam is the proposal's parameter that holds the call's
@@ -61,7 +60,7 @@ func (a *action) Plan(ctx context.Context, p actions.Proposal) (actions.Planned,
 	if res == nil {
 		var ok bool
 		if changes, ok = changesOf(c.args); !ok {
-			res = errorResult(c, outcomeToolError, "Give each argument once, in a JSON object of at most 64 KiB.")
+			res = errorResult(c, outcomeToolError, reasons.Msg(reasons.MsgConnectorArgumentsInvalid))
 		}
 	}
 	if r, ok := ctx.Value(planReportKey{}).(*planReport); ok {
@@ -104,7 +103,7 @@ func (a *action) Apply(ctx context.Context, p actions.Proposal) error {
 		return nil
 	case outcomeToolError:
 		// The connector's own words could hold anything: not passed on.
-		return problem.New(http.StatusUnprocessableEntity, "The connector answered that the call failed.")
+		return &Refusal{Kind: RefusedRejected, Message: reasons.Msg(reasons.MsgConnectorCallFailed)}
 	}
 	return refusal(c, res)
 }
@@ -160,7 +159,36 @@ func changesOf(args json.RawMessage) ([]actions.Change, bool) {
 	return out, err == io.EOF
 }
 
-// refusal is res, how c ended, as the API answers it.
+// Refusal is a connector call a plan or its apply did not make: Kind says
+// why, and the API answers with the status that matches it; Message is the
+// catalog text the person sees.
+type Refusal struct {
+	Kind    Refused
+	Message string
+}
+
+func (r *Refusal) Error() string { return r.Message }
+
+// Refused is the kind of a Refusal.
+type Refused int
+
+const (
+	// RefusedUnavailable is the connector, or Tapas, failing.
+	RefusedUnavailable Refused = iota
+	// RefusedForbidden is a token or the policy that may not make the call.
+	RefusedForbidden
+	// RefusedNotFound is no such tool for this person.
+	RefusedNotFound
+	// RefusedChanged is a connector changed since the call was asked.
+	RefusedChanged
+	// RefusedNotConnected is a person who has not connected the connector.
+	RefusedNotConnected
+	// RefusedRejected is a call refused as it stands: bad arguments, or the
+	// connector's tool answering that it failed.
+	RefusedRejected
+)
+
+// refusal is res, how c ended, as a Refusal.
 func refusal(c *call, res *sdk.CallToolResult) error {
 	text := serverError
 	if res != nil && len(res.Content) == 1 {
@@ -168,18 +196,18 @@ func refusal(c *call, res *sdk.CallToolResult) error {
 			text = t.Text
 		}
 	}
-	status := http.StatusBadGateway
+	kind := RefusedUnavailable
 	switch c.outcome {
 	case outcomeDeniedToken, outcomeDeniedPolicy:
-		status = http.StatusForbidden
+		kind = RefusedForbidden
 	case outcomeDeniedAuthz:
-		status = http.StatusNotFound
+		kind = RefusedNotFound
 	case outcomeConnectorChanged:
-		status = http.StatusConflict
+		kind = RefusedChanged
 	case outcomeNotConnected:
-		status = http.StatusConflict
+		kind = RefusedNotConnected
 	case outcomeToolError:
-		status = http.StatusUnprocessableEntity
+		kind = RefusedRejected
 	}
-	return problem.New(status, text)
+	return &Refusal{Kind: kind, Message: text}
 }

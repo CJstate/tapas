@@ -354,6 +354,9 @@ const (
 	MsgConnectorToolModesInvalid    MessageCode = "ConnectorToolModesInvalid"
 	MsgConnectorEndpointsPaired     MessageCode = "ConnectorEndpointsPaired"
 	MsgConnectorCatalogUnknown      MessageCode = "ConnectorCatalogUnknown"
+	MsgConnectorArgumentsInvalid    MessageCode = "ConnectorArgumentsInvalid"
+	MsgConnectorNoAnswer            MessageCode = "ConnectorNoAnswer"
+	MsgConnectorCallFailed          MessageCode = "ConnectorCallFailed"
 
 	// Environments picked from an environment manager (internal/ext/envsource).
 	MsgEnvironmentsOff        MessageCode = "EnvironmentsOff"
@@ -702,6 +705,9 @@ var messages = map[MessageCode]string{
 	MsgConnectorToolModesInvalid:    "Set each tool to read, write or off, for up to 500 tools with names up to 128 characters.",
 	MsgConnectorEndpointsPaired:     "Give the authorize and token addresses together, or neither to discover them from the MCP server.",
 	MsgConnectorCatalogUnknown:      "There is no such entry in the catalogue.",
+	MsgConnectorArgumentsInvalid:    "Give the arguments as a JSON object of at most 64 KiB, each name once.",
+	MsgConnectorNoAnswer:            "The connector gave no answer.",
+	MsgConnectorCallFailed:          "The connector answered that the call failed.",
 
 	MsgEnvironmentsOff:        "Environments are not set up on this platform.",
 	MsgEnvironmentUnknown:     "That environment was not found: it is not yours or shared with you, or it has no version yet.",

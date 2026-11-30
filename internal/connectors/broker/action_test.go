@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
-
 	"github.com/nebari-dev/javo/internal/actions"
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/authz"
 	"github.com/nebari-dev/javo/internal/connectors"
+	"github.com/nebari-dev/javo/internal/connectors/broker"
 	"github.com/nebari-dev/javo/internal/connectors/client"
 	"github.com/nebari-dev/javo/internal/connectors/connectorstest"
 	"github.com/nebari-dev/javo/internal/connectors/policy"
 	"github.com/nebari-dev/javo/internal/connectors/registry"
+	"github.com/nebari-dev/javo/internal/reasons"
 )
 
 // as is the connector-call action acting for c.
@@ -43,13 +43,14 @@ func proposal(args string) actions.Proposal {
 	return actions.Proposal{Action: actions.ConnectorCall, Target: "fake__post", Params: map[string]string{"arguments": args}}
 }
 
-func status(t *testing.T, err error) int {
+// kind is why the broker refused, from its typed refusal.
+func kind(t *testing.T, err error) broker.Refused {
 	t.Helper()
-	var se huma.StatusError
-	if !errors.As(err, &se) {
-		t.Fatalf("error %v has no status", err)
+	var r *broker.Refusal
+	if !errors.As(err, &r) {
+		t.Fatalf("error %v is not a refusal", err)
 	}
-	return se.GetStatus()
+	return r.Kind
 }
 
 // Planning a call checks it and shows every argument as it will be sent,
@@ -93,23 +94,23 @@ func TestPlanningRepeatsTheCallsChecks(t *testing.T) {
 		o      options
 		caller connectors.Caller
 		p      actions.Proposal
-		want   int
+		want   broker.Refused
 	}{
-		{"outside the groups", options{}, bob, proposal(`{}`), http.StatusNotFound},
-		{"an app's token", options{}, app, proposal(`{}`), http.StatusForbidden},
-		{"a browser session", options{}, owner(), proposal(`{}`), http.StatusForbidden},
-		{"unknown tool", options{}, writer(), actions.Proposal{Action: actions.ConnectorCall, Target: "fake__nope"}, http.StatusNotFound},
-		{"another owner", options{}, writer(), actions.Proposal{Action: actions.ConnectorCall, Target: "fake__post", Owner: "bob"}, http.StatusNotFound},
-		{"not an object", options{}, writer(), proposal(`[1]`), http.StatusUnprocessableEntity},
-		{"a field twice", options{}, writer(), proposal(`{"text":"hi","text":"bye"}`), http.StatusUnprocessableEntity},
-		{"policy denies", options{policy: denyAll{&seen}}, writer(), proposal(`{}`), http.StatusForbidden},
+		{"outside the groups", options{}, bob, proposal(`{}`), broker.RefusedNotFound},
+		{"an app's token", options{}, app, proposal(`{}`), broker.RefusedForbidden},
+		{"a browser session", options{}, owner(), proposal(`{}`), broker.RefusedForbidden},
+		{"unknown tool", options{}, writer(), actions.Proposal{Action: actions.ConnectorCall, Target: "fake__nope"}, broker.RefusedNotFound},
+		{"another owner", options{}, writer(), actions.Proposal{Action: actions.ConnectorCall, Target: "fake__post", Owner: "bob"}, broker.RefusedNotFound},
+		{"not an object", options{}, writer(), proposal(`[1]`), broker.RefusedRejected},
+		{"a field twice", options{}, writer(), proposal(`{"text":"hi","text":"bye"}`), broker.RefusedRejected},
+		{"policy denies", options{policy: denyAll{&seen}}, writer(), proposal(`{}`), broker.RefusedForbidden},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, tc.o)
 			_, err := as(f, tc.caller).Plan(ctx, tc.p)
-			if got := status(t, err); got != tc.want {
-				t.Fatalf("status %d (%v), want %d", got, err, tc.want)
+			if got := kind(t, err); got != tc.want {
+				t.Fatalf("refused %v (%v), want %v", got, err, tc.want)
 			}
 		})
 	}
@@ -241,6 +242,9 @@ func TestAToolErrorFailsThePlan(t *testing.T) {
 	err = as(f, owner()).Apply(ctx, pl.Proposal)
 	if err == nil || strings.Contains(err.Error(), "channel not found") || len(f.fake.Calls()) != 1 {
 		t.Fatalf("applied: %v", err)
+	}
+	if kind(t, err) != broker.RefusedRejected || err.Error() != reasons.Msg(reasons.MsgConnectorCallFailed) {
+		t.Fatalf("refusal %v", err)
 	}
 }
 

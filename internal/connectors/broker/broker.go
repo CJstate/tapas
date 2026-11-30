@@ -17,6 +17,7 @@ import (
 	"github.com/nebari-dev/javo/internal/connectors"
 	"github.com/nebari-dev/javo/internal/connectors/client"
 	"github.com/nebari-dev/javo/internal/connectors/policy"
+	"github.com/nebari-dev/javo/internal/reasons"
 	"github.com/nebari-dev/javo/internal/store"
 )
 
@@ -139,7 +140,7 @@ func (b *Broker) run(ctx context.Context, c *call) *sdk.CallToolResult {
 	if c.phase == phasePlan {
 		return nil
 	}
-	return errorResult(c, outcomeUpstreamError, "The connector gave no answer.")
+	return errorResult(c, outcomeUpstreamError, reasons.Msg(reasons.MsgConnectorNoAnswer))
 }
 
 // errorResult is a tool error with text, ending c with outcome.

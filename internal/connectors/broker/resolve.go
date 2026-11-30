@@ -12,6 +12,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nebari-dev/javo/internal/connectors"
+	"github.com/nebari-dev/javo/internal/reasons"
 )
 
 // resolve checks the tool is one the connector lists and that is not off,
@@ -38,7 +39,7 @@ func (b *Broker) resolve(ctx context.Context, c *call) *sdk.CallToolResult {
 	}
 	var obj map[string]json.RawMessage
 	if len(args) > MaxArguments || args[0] != '{' || json.Unmarshal(args, &obj) != nil || !namesOnce(args) {
-		return errorResult(c, outcomeToolError, "Give the arguments as a JSON object of at most 64 KiB, each name once.")
+		return errorResult(c, outcomeToolError, reasons.Msg(reasons.MsgConnectorArgumentsInvalid))
 	}
 	c.args = args
 	return nil

@@ -85,12 +85,15 @@ func (a *API) Register(api huma.API) {
 
 	huma.Register(api, tagged(huma.Operation{
 		OperationID: "deleteMemory", Method: http.MethodDelete, Path: memoriesRoute + "/{id}",
-		Summary:       "Delete one of your memories",
-		Description:   "Another person's memory is a 404, the same as one that does not exist.",
+		Summary: "Delete one of your memories (browser session only)",
+		Description: "Only you, signed in in the browser, can delete a memory. No API token can, not even a " +
+			"coding agent's own, so this answers 403 to any token. Another person's memory is a 404, the same as " +
+			"one that does not exist.",
 		DefaultStatus: http.StatusNoContent,
+		Security:      authn.SessionOnly,
 	}), func(ctx context.Context, in *idInput) (*struct{}, error) {
-		if err := authn.NoAppTokens(ctx); err != nil {
-			return nil, err
+		if authn.NoTokens(ctx) != nil {
+			return nil, problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgMemoryDeleteSessionOnly))
 		}
 		if a.Memories == nil {
 			return nil, off()

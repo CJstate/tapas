@@ -978,16 +978,16 @@ export const listMemories = <ThrowOnError extends boolean = false>(options?: Opt
 });
 
 /**
- * Delete one of your memories
+ * Delete one of your memories (browser session only)
  *
- * Another person's memory is a 404, the same as one that does not exist.
+ * Only you, signed in in the browser, can delete a memory. No API token can, not even a coding agent's own, so this answers 403 to any token. Another person's memory is a 404, the same as one that does not exist.
  */
 export const deleteMemory = <ThrowOnError extends boolean = false>(options: Options<DeleteMemoryData, ThrowOnError>): RequestResult<DeleteMemoryResponses, DeleteMemoryErrors, ThrowOnError> => (options.client ?? client).delete<DeleteMemoryResponses, DeleteMemoryErrors, ThrowOnError>({
     security: [{
             in: 'cookie',
             name: '__Host-javo_session',
             type: 'apiKey'
-        }, { scheme: 'bearer', type: 'http' }],
+        }],
     url: '/api/memories/{id}',
     ...options
 });

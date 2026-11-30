@@ -10991,7 +10991,7 @@
     },
     "/api/memories/{id}": {
       "delete": {
-        "description": "Another person's memory is a 404, the same as one that does not exist.",
+        "description": "Only you, signed in in the browser, can delete a memory. No API token can, not even a coding agent's own, so this answers 403 to any token. Another person's memory is a 404, the same as one that does not exist.",
         "operationId": "deleteMemory",
         "parameters": [
           {
@@ -11070,7 +11070,12 @@
             "description": "Bad Gateway"
           }
         },
-        "summary": "Delete one of your memories",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete one of your memories (browser session only)",
         "tags": [
           "memories"
         ]

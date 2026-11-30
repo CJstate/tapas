@@ -6,14 +6,18 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
 	"github.com/nebari-dev/javo/internal/memory"
 	"github.com/nebari-dev/javo/internal/memory/memorytest"
+	"github.com/nebari-dev/javo/internal/model"
+	"github.com/nebari-dev/javo/internal/reasons"
 )
 
 const bobMemoryOwner = "bob-0000"
@@ -172,4 +176,61 @@ func TestMemoriesRefusesAppTokens(t *testing.T) {
 	if got := memoryDeletes(fake); len(got) != 0 {
 		t.Fatalf("an app token deleted %v", got)
 	}
+}
+
+// Deleting a memory is the owner's act in the browser: no API token can,
+// whatever it may do elsewhere. Listing is not session-only.
+func TestMemoriesDeleteIsBrowserSessionOnly(t *testing.T) {
+	fake := memorytest.New(memory.Memory{ID: "a-1", Text: "likes tea", UserID: apitest.LocalAlice()})
+	cache := &recordingForgetter{}
+	f := newTrustFixture(t, apitest.Options{Memories: memory.NewService(fake, nil), MemoriesCache: cache})
+	personal, _, err := f.Tokens.Create(context.Background(), model.Actor{Person: apitest.LocalAlice()}, token.Token{
+		Name: "laptop", Owner: apitest.LocalAlice(), Scope: token.ScopeReadWrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.trust(f.alice, 8)
+	want := reasons.Msg(reasons.MsgMemoryDeleteSessionOnly)
+
+	tests := []struct {
+		name string
+		do   func() *httptest.ResponseRecorder
+	}{
+		{"a trusted coding agent's own token cannot delete a memory", func() *httptest.ResponseRecorder {
+			return f.agent("DELETE", "/api/memories/a-1", "")
+		}},
+		{"a personal API token cannot delete a memory", func() *httptest.ResponseRecorder {
+			return f.Bearer("DELETE", "/api/memories/a-1", "", personal, nil)
+		}},
+		{"an ordinary app token cannot delete a memory", func() *httptest.ResponseRecorder {
+			g := newAgentFixtureWith(t, false, apitest.Options{Memories: memory.NewService(fake, nil), MemoriesCache: cache})
+			return g.agent("DELETE", "/api/memories/a-1", "")
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := tc.do()
+			wantCode(t, tc.name, w, http.StatusForbidden)
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("body %s lacks %q", w.Body, want)
+			}
+			if got := memoryDeletes(fake); len(got) != 0 {
+				t.Errorf("the store was asked to delete %v", got)
+			}
+			if got := cache.got(); len(got) != 0 {
+				t.Errorf("recall cache forgot %v", got)
+			}
+		})
+	}
+
+	t.Run("a trusted coding agent's token can still list memories", func(t *testing.T) {
+		wantCode(t, "list", f.agent("GET", "/api/memories", ""), http.StatusOK)
+	})
+	t.Run("a browser session deletes a memory", func(t *testing.T) {
+		wantCode(t, "delete", f.Do("DELETE", "/api/memories/a-1", "", f.alice), http.StatusNoContent)
+		if got := memoryDeletes(fake); len(got) != 1 {
+			t.Errorf("deletes %v", got)
+		}
+	})
 }

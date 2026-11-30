@@ -421,6 +421,7 @@ var sessionOnlyRoutes = []struct {
 	{IsTrustChange, reasons.MsgTrustSessionOnly},
 	{IsFoldersChange, reasons.MsgFoldersOwnerOnly},
 	{IsDeviceDecision, reasons.MsgDeviceSessionOnly},
+	{IsMemoryDelete, reasons.MsgMemoryDeleteSessionOnly},
 }
 
 // SessionOnlyRefusal is the refusal an API token gets at path p, and true,
@@ -798,6 +799,15 @@ func IsTrustChange(p string) bool { return isAppRoute(p, "trust") }
 // token, so no agent, can open its own lock. Paths match as for
 // IsTrustChange.
 func IsFoldersChange(p string) bool { return isAppRoute(p, "folders") }
+
+// IsMemoryDelete is true for the route that deletes one memory,
+// /api/memories/<id>, which only a signed-in person in the browser may use:
+// no token, not even a coding agent's own, can erase what is remembered
+// about its owner. The path is cleaned first, as IsPlanDecision does.
+func IsMemoryDelete(p string) bool {
+	id, ok := strings.CutPrefix(path.Clean("/"+p), "/api/memories/")
+	return ok && id != "" && !strings.Contains(id, "/")
+}
 
 // isAppRoute is true for the route /api/workspaces/<name>/<verb>, with the
 // path cleaned first.

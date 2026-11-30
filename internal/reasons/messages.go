@@ -272,6 +272,8 @@ const (
 	MsgMemoryUnreachable MessageCode = "MemoryUnreachable"
 	MsgMemoryNotFound    MessageCode = "MemoryNotFound"
 
+	MsgMemoryDeleteSessionOnly MessageCode = "MemoryDeleteSessionOnly"
+
 	// Secrets.
 	MsgSecretNotFound         MessageCode = "SecretNotFound"
 	MsgSecretNameInvalid      MessageCode = "SecretNameInvalid"
@@ -601,6 +603,8 @@ var messages = map[MessageCode]string{
 	MsgMemoryOff:         "Memory is off on this platform.",
 	MsgMemoryUnreachable: "Memory could not be reached; try again later.",
 	MsgMemoryNotFound:    "No memory with that id.",
+
+	MsgMemoryDeleteSessionOnly: "Only you, signed in in the browser, can delete a memory. No API token can, not even an agent's own.",
 
 	MsgSecretNotFound:         "No secret with that name.",
 	MsgSecretNameInvalid:      "Use a name of up to 100 letters, digits and underscores that does not start with a digit, such as OPENAI_API_KEY.",

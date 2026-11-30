@@ -44,7 +44,7 @@ connectors:
   internalHosts: [mcp-greenhouse.tapas.svc]
 ```
 
-Tapas sends such a server the person's token with each call; the server keeps nothing.
+A listed host may use plain `http`, and Tapas finds its sign-in service the same way as for a public one: from the server's OAuth metadata, which may name an authorization server on another listed host. Tapas sends such a server the person's token with each call; the server keeps nothing.
 
 Not yet done: a NetworkPolicy so that in-cluster connectors accept traffic only from the gateway (it needs NetworkPolicy enforced on the cluster).
 

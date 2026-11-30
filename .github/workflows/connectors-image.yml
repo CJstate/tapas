@@ -5,7 +5,7 @@ name: Connectors preview image
 # work on a cluster before it is released. Not signed; not a release.
 on:
   push:
-    branches: [connectors-image]
+    branches: [connectors-image, connectors-memory-image]
 
 permissions:
   contents: read

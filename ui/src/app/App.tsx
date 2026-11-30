@@ -10,6 +10,7 @@ import { PlanPage } from '../features/ai/PlanPage'
 import { SessionGuard } from './SessionGuard'
 import { ConnectionCallback } from '../features/settings/ConnectionCallback'
 import { Connections } from '../features/settings/Connections'
+import { Memories } from '../features/settings/Memories'
 import { Secrets } from '../features/settings/Secrets'
 import { ApiTokens, Settings } from '../features/settings/Settings'
 import { AdminAI } from '../features/settings/admin/AdminAI'
@@ -45,6 +46,7 @@ export function AppRoutes() {
             { path: 'secrets', element: <Secrets /> },
             { path: 'connections', element: <Connections /> },
             { path: 'connections/callback/:slug', element: <ConnectionCallback /> },
+            { path: 'memories', element: <Memories /> },
             { path: 'apps', element: <AdminApps /> },
             { path: 'usage', element: <Usage /> },
             { path: 'backups', element: <Backups /> },

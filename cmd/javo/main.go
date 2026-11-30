@@ -1,5 +1,6 @@
 // Command javo is the javo binary: the gateway, the controller, the steps the
 // platform's pods run and the admin commands (internal/cli).
+// Its subcommands are listed by javo --help.
 package main
 
 import (

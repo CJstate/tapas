@@ -238,6 +238,35 @@ describe('Connectors (admin)', () => {
     expect(body(m, 'PUT').toolModes).toEqual({ list_channels: 'read', post_message: 'off', delete_channel: 'off' })
   })
 
+  it('adds a tool whose name is also an object property, such as constructor', async () => {
+    const m = api({ 'PUT /api/admin/connectors/c-2': (c: Call) => ({ body: { ...wiki, ...(c.body as object), rev: 'r-8' } }) })
+    renderApp('/settings/connectors')
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Wiki' }))
+    const form = await screen.findByRole('form', { name: 'Wiki' })
+    await userEvent.type(within(form).getByLabelText('Add a tool by name'), 'constructor')
+    await userEvent.click(within(form).getByRole('button', { name: 'Add tool' }))
+    expect(within(within(form).getByRole('table', { name: 'Tools' })).getByRole('radiogroup', { name: 'constructor' })).toBeTruthy()
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(m.count('PUT', '/api/admin/connectors/c-2')).toBe(1))
+    expect(body(m, 'PUT').toolModes).toEqual({ constructor: 'write' })
+  })
+
+  it('takes the read hint of a listed tool whose name is also an object property', async () => {
+    const odd = { ...wiki, tools: [{ name: 'constructor', description: 'Reads', readOnlyHint: true }] }
+    const m = api({
+      'GET /api/admin/connectors': { body: { items: [chat, odd] } },
+      'PUT /api/admin/connectors/c-2': (c: Call) => ({ body: { ...odd, ...(c.body as object), rev: 'r-8' } }),
+    })
+    renderApp('/settings/connectors')
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Wiki' }))
+    const form = await screen.findByRole('form', { name: 'Wiki' })
+    const tools = within(form).getByRole('table', { name: 'Tools' })
+    expect(within(tools).getByRole('radiogroup', { name: 'constructor' }).querySelector('[aria-checked="true"]')?.textContent).toBe('Read')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(m.count('PUT', '/api/admin/connectors/c-2')).toBe(1))
+    expect(body(m, 'PUT').toolModes).toEqual({ constructor: 'read' })
+  })
+
   it('says the tool list is empty until Tapas reads it from the server', async () => {
     api()
     renderApp('/settings/connectors')

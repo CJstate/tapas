@@ -93,7 +93,7 @@ function draftFrom(e: CatalogEntry | null): Draft {
  */
 function withTools(d: Draft, tools: AdminConnector['tools']): Draft {
   const modes = { ...d.modes }
-  for (const t of tools ?? []) modes[t.name] ??= t.readOnlyHint ? 'read' : DEFAULT_MODE
+  for (const t of tools ?? []) if (!Object.hasOwn(modes, t.name)) modes[t.name] = t.readOnlyHint ? 'read' : DEFAULT_MODE
   return { ...d, modes }
 }
 
@@ -154,7 +154,7 @@ function ToolModes({
   const add = () => {
     const n = name.trim()
     if (!n) return
-    if (!(n in modes)) onChange({ ...modes, [n]: DEFAULT_MODE })
+    if (!Object.hasOwn(modes, n)) onChange({ ...modes, [n]: DEFAULT_MODE })
     setName('')
   }
   return (
@@ -196,7 +196,7 @@ function ToolModes({
                     <td>
                       <Segmented
                         label={n}
-                        value={(modes[n] as ToolMode | undefined) ?? DEFAULT_MODE}
+                        value={Object.hasOwn(modes, n) ? (modes[n] as ToolMode) : DEFAULT_MODE}
                         options={[...TOOL_MODES]}
                         onChange={(v) => onChange({ ...modes, [n]: v })}
                       />

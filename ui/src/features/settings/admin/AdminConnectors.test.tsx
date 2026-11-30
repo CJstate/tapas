@@ -338,6 +338,33 @@ describe('Connectors (admin)', () => {
     expect(body(m, 'PUT').rev).toBe('r-2')
   })
 
+  it('keeps what was typed when the connector changes outside the form, and its save then asks to reload', async () => {
+    const turnedOff = { ...chat, rev: 'r-2', enabled: false }
+    const m = api({
+      'GET /api/admin/connectors': [{ body: { items: [chat, wiki] } }, { body: { items: [turnedOff, wiki] } }],
+      'PUT /api/admin/connectors/c-1': [
+        { body: turnedOff },
+        { status: 409, body: { status: 409, title: 'Someone else saved this connector in the meantime. Reload it and make your change again.' } },
+      ],
+    })
+    renderApp('/settings/connectors')
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Team chat' }))
+    const form = await screen.findByRole('form', { name: 'Team chat' })
+    const name = within(form).getByLabelText('Name')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Chat')
+    // The row's own switch saves the connector under a new rev.
+    await userEvent.click(screen.getByRole('switch', { name: 'Turn on Team chat' }))
+    await vi.waitFor(() => expect(m.count('GET', '/api/admin/connectors')).toBe(2))
+    await vi.waitFor(() => expect((screen.getByRole('switch', { name: 'Turn on Team chat' }) as HTMLButtonElement).getAttribute('aria-checked')).toBe('false'))
+    expect((within(screen.getByRole('form', { name: 'Team chat' })).getByLabelText('Name') as HTMLInputElement).value).toBe('Chat')
+    // Saved at the rev the form was opened at, so the change made meanwhile is not overwritten.
+    await userEvent.click(within(screen.getByRole('form', { name: 'Team chat' })).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(m.count('PUT', '/api/admin/connectors/c-1')).toBe(2))
+    expect(body(m, 'PUT').rev).toBe('r-1')
+    expect(await screen.findByText(/Someone else saved this connector/)).toBeTruthy()
+  })
+
   it('says how many people connected each connector', async () => {
     api({ 'GET /api/admin/connectors': { body: { items: [{ ...chat, connections: 3 }, wiki] } } })
     renderApp('/settings/connectors')

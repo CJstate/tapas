@@ -5,13 +5,15 @@ name: Connectors preview image
 # work on a cluster before it is released. Not signed; not a release.
 on:
   push:
-    branches: [connectors-image, connectors-memory-image]
+    branches: [connectors-image, connectors-memory-image, ci-fast-preview-image]
 
 permissions:
   contents: read
 
+# One build at a time per branch: a newer push cancels that branch's older
+# build, never another branch's.
 concurrency:
-  group: connectors-image
+  group: connectors-image-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -37,19 +39,62 @@ jobs:
             "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
             tar -xz --strip-components=1
 
+      # The Go release tarball, kept between runs; checked against GO_SHA256
+      # whether it was downloaded or restored.
+      - name: Cache the Go tarball
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-dl
+          key: go-dl-${{ env.GO_VERSION }}-${{ env.GO_SHA256 }}
+
       - name: Install Go
         run: |
-          curl -fsSLo "$RUNNER_TEMP/go.tgz" "https://dl.google.com/go/$GO_VERSION.linux-amd64.tar.gz"
-          echo "$GO_SHA256  $RUNNER_TEMP/go.tgz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/go.tgz" -C "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/go-dl"
+          tgz="$RUNNER_TEMP/go-dl/$GO_VERSION.linux-amd64.tar.gz"
+          [ -f "$tgz" ] || curl -fsSLo "$tgz" "https://dl.google.com/go/$GO_VERSION.linux-amd64.tar.gz"
+          echo "$GO_SHA256  $tgz" | sha256sum -c -
+          tar -xzf "$tgz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
           echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
 
+      # Go's build and module caches. The key changes with the Go version,
+      # go.mod/go.sum and the week, so a source change restores a warm cache
+      # and only its own packages compile. Falls back to an older week, then
+      # to the go-cross cache that go.yml saves on main (same paths, both
+      # architectures), which this branch can read.
+      - name: Cache week
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Go caches
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod/cache/download
+          key: go-preview-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.week.outputs.week }}
+          restore-keys: |
+            go-preview-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-preview-${{ runner.os }}-${{ env.GO_VERSION }}-
+            go-cross-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-cross-${{ runner.os }}-
+
+      # amd64 only: the image is linux/amd64 and uses no other architecture.
       - name: Compile javo
         env:
           JAVO_VERSION: connectors-preview
           JAVO_COMMIT: ${{ github.sha }}
+          JAVO_ARCHES: amd64
         run: scripts/build/cross-build-javo.sh "$RUNNER_TEMP/javo-bin"
+
+      - name: Save the Go caches
+        if: steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod/cache/download
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
@@ -70,6 +115,11 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ env.IMAGE }}:connectors-${{ github.sha }}
+          # Layers of every stage kept in the Actions cache, per branch: a
+          # branch can read only its own caches and main's, and main does not
+          # build this image, so there is no shared scope to fall back to.
+          cache-from: type=gha,scope=connectors-image-${{ github.ref_name }}
+          cache-to: type=gha,mode=max,scope=connectors-image-${{ github.ref_name }},ignore-error=true
 
       - name: Digest
         env:

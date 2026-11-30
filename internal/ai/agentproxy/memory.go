@@ -87,12 +87,16 @@ func lastUserText(msgs []json.RawMessage) (text string, typed bool) {
 // housekeeping reports whether the call is the agent's own summarization or a
 // very long paste, neither of which should be recalled for or learned from.
 func housekeeping(msgs []json.RawMessage, userText string) bool {
+	return summarization(msgs) || utf8.RuneCountInString(userText) > housekeepingRunes
+}
+
+// summarization reports whether msgs is one of pi's own summarization calls.
+func summarization(msgs []json.RawMessage) bool {
 	if len(msgs) > 0 {
-		if role, text := messageText(msgs[0]); role == "system" && strings.HasPrefix(text, piSummarizationPrompt) {
-			return true
-		}
+		role, text := messageText(msgs[0])
+		return role == "system" && strings.HasPrefix(text, piSummarizationPrompt)
 	}
-	return utf8.RuneCountInString(userText) > housekeepingRunes
+	return false
 }
 
 // explicitRemember returns what follows "remember that" or "remember:" at the
@@ -391,5 +395,9 @@ func (p *Proxy) learn(ctx context.Context, person, text, capture string, explici
 		slog.Warn("memory.learn_failed", "user", person, "err", err)
 	default:
 		slog.Info("memory.learned", "user", person, "count", len(got))
+		// Drop cached recall results so the next call sees what was just stored.
+		if len(got) > 0 && p.Recall != nil {
+			p.Recall.Forget(person)
+		}
 	}
 }

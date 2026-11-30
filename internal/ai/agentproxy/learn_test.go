@@ -423,3 +423,77 @@ func TestLearnSurvivesAPanicInTheMemoryService(t *testing.T) {
 		})
 	}
 }
+
+// searchCounter finds one memory, stores one on every write, and counts the
+// searches it is asked for.
+type searchCounter struct {
+	mu       sync.Mutex
+	searches int
+}
+
+func (f *searchCounter) Search(context.Context, string, string, string, int) ([]memory.Memory, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.searches++
+	return []memory.Memory{{ID: "1", Text: "I use Go"}}, nil
+}
+
+func (f *searchCounter) Add(context.Context, string, string, []memory.Message) ([]memory.Memory, error) {
+	return []memory.Memory{{ID: "2"}}, nil
+}
+
+func (f *searchCounter) Remember(context.Context, string, string) ([]memory.Memory, error) {
+	return []memory.Memory{{ID: "2"}}, nil
+}
+
+func (f *searchCounter) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.searches
+}
+
+func TestLearningSomethingNewClearsTheCachedRecallForThatPerson(t *testing.T) {
+	cases := []struct{ name, text string }{
+		{"an automatic add", "I use Go at work"},
+		{"an explicit remember", "remember that I use Go at work"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mem := &searchCounter{}
+			p, h := learnProxy(scripted(t, 200, "application/json", notedJSON), mem)
+			p.Recall = agentproxy.NewRecallCache()
+			post(h, userTurn(tc.text, false))
+			agentproxy.WaitLearning(p)
+			post(h, userTurn(tc.text, false))
+			agentproxy.WaitLearning(p)
+			if n := mem.count(); n != 2 {
+				t.Fatalf("%d searches, want 2 (the second call must not be served a stale cached result)", n)
+			}
+		})
+	}
+}
+
+func TestLearnLogsWhenTypedTextIsTooLongToLearnFrom(t *testing.T) {
+	logs := captureLogs(t)
+	mem := &learnMemory{}
+	p, h := learnProxy(scripted(t, 200, "application/json", notedJSON), mem)
+	post(h, userTurn(strings.Repeat("a", 8001), false))
+	agentproxy.WaitLearning(p)
+	if !strings.Contains(logs.String(), "memory.learn_skipped user=alice reason=too_long") {
+		t.Fatalf("no too_long line: %s", logs)
+	}
+	if strings.Contains(logs.String(), "aaaa") {
+		t.Fatalf("the log carries the typed text: %s", logs)
+	}
+}
+
+func TestLearnDoesNotLogTooLongForPiSummarization(t *testing.T) {
+	logs := captureLogs(t)
+	mem := &learnMemory{}
+	p, h := learnProxy(scripted(t, 200, "application/json", notedJSON), mem)
+	post(h, `{"messages":[{"role":"system","content":"You are a context summarization assistant. Summarize."},{"role":"user","content":"`+strings.Repeat("a", 8001)+`"}]}`)
+	agentproxy.WaitLearning(p)
+	if strings.Contains(logs.String(), "learn_skipped") {
+		t.Fatalf("a summarization call logged a skip: %s", logs)
+	}
+}

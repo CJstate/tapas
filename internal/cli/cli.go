@@ -46,6 +46,7 @@ func New(newClaims homeclaims.Factory, openStore dbflag.Opener) *cobra.Command {
 	root.AddCommand(podcmd.NewClearExecstack())
 	root.AddCommand(podcmd.NewEnvKernels())
 	root.AddCommand(podcmd.NewAgentHelper())
+	root.AddCommand(podcmd.NewChatBridge())
 	root.AddCommand(podcmd.NewSha256sum())
 	root.AddCommand(podcmd.NewFlock())
 	root.AddCommand(podcmd.NewPause())

@@ -1,0 +1,506 @@
+// Package chatbridge serves chat with pi over HTTP inside a person's chat
+// pod. It starts and owns pi in RPC mode, one process per active
+// conversation, and translates pi's events into the AI SDK's UI message
+// stream, which the browser's useChat reads.
+//
+// Pi owns each conversation: it saves it as a session file, and history is
+// read back from pi. The browser sends only the new message.
+//
+// The gateway reaches the bridge for the signed-in person's /api/chat
+// routes (internal/gateway/chat); nothing else should. The app proxy sets
+// ViaAppProxyHeader on every request it forwards to the chat app, and the
+// bridge refuses those, so the app's own URL does not open it. The bridge
+// logs a request's method, route and conversation id, never a prompt or a
+// reply.
+package chatbridge
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// ViaAppProxyHeader is set by the app proxy on what it forwards to a chat
+// app (the chat template's proxyHeaders). The bridge refuses such requests.
+const ViaAppProxyHeader = "X-Javo-App-Proxy"
+
+// The bridge's routes. The gateway calls them; see internal/gateway/chat.
+const (
+	RouteList     = "GET /v1/conversations"
+	RouteGet      = "GET /v1/conversations/{id}"
+	RouteSend     = "POST /v1/conversations/{id}/messages"
+	RouteStop     = "POST /v1/conversations/{id}/stop"
+	RouteHealth   = "GET /healthz"
+	StreamHeader  = "X-Vercel-Ai-Ui-Message-Stream"
+	StreamVersion = "v1"
+)
+
+// MaxMessage is the longest message, in characters, the bridge sends pi.
+const MaxMessage = 100_000
+
+// Error codes of the bridge's error answers ({"code": ..., "error": ...}).
+const (
+	CodeNotFound   = "not-found"
+	CodeBusy       = "busy"
+	CodeTooMany    = "too-many"
+	CodeBadRequest = "bad-request"
+	CodePiFailed   = "pi-failed"
+	CodeRefused    = "refused"
+)
+
+// Error is the body of an error answer.
+type Error struct {
+	Code  string `json:"code"`
+	Error string `json:"error"`
+}
+
+// SendBody is the body of a message: its text.
+type SendBody struct {
+	Text string `json:"text"`
+}
+
+// ConversationList is the answer of RouteList.
+type ConversationList struct {
+	Items []Conversation `json:"items"`
+}
+
+// History is the answer of RouteGet.
+type History struct {
+	ID       string    `json:"id"`
+	Messages []Message `json:"messages"`
+}
+
+// Config configures New.
+type Config struct {
+	// Start starts pi for a conversation (Command.Start).
+	Start Starter
+	// Sessions is the folder pi keeps the bridge's conversations in.
+	Sessions string
+	// Idle is how long pi runs for a conversation nobody uses. Zero means
+	// 10 minutes.
+	Idle time.Duration
+	// Max is how many pi processes run at once. Zero means 4.
+	Max int
+	// Wait bounds a command pi has to answer (get_messages, abort). Zero
+	// means 30 seconds.
+	Wait time.Duration
+	Log  *slog.Logger
+	Now  func() time.Time
+}
+
+// Bridge is the chat server of a chat pod.
+type Bridge struct {
+	cfg Config
+
+	mu    sync.Mutex
+	convs map[string]*conv
+}
+
+type conv struct {
+	pi   *pi
+	busy bool
+	used time.Time
+}
+
+// New returns a Bridge. Run it with Run, or use Handler and Reap directly.
+func New(cfg Config) *Bridge {
+	if cfg.Idle == 0 {
+		cfg.Idle = 10 * time.Minute
+	}
+	if cfg.Max == 0 {
+		cfg.Max = 4
+	}
+	if cfg.Wait == 0 {
+		cfg.Wait = 30 * time.Second
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Bridge{cfg: cfg, convs: map[string]*conv{}}
+}
+
+var (
+	errNotFound = errors.New("no such conversation")
+	errTooMany  = errors.New("too many conversations at once")
+)
+
+// acquire returns the running pi of conversation id, starting it when it
+// is not running. create false refuses a conversation pi has not saved.
+func (b *Bridge) acquire(ctx context.Context, id string, create bool) (*conv, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c, ok := b.convs[id]; ok {
+		if c.pi.running() {
+			c.used = b.cfg.Now()
+			return c, nil
+		}
+		delete(b.convs, id)
+	}
+	if _, saved := sessionFile(b.cfg.Sessions, id); !saved && !create {
+		return nil, errNotFound
+	}
+	if len(b.convs) >= b.cfg.Max && !b.evictLocked() {
+		return nil, errTooMany
+	}
+	p, err := startPi(ctx, b.cfg.Start, id)
+	if err != nil {
+		return nil, err
+	}
+	c := &conv{pi: p, used: b.cfg.Now()}
+	b.convs[id] = c
+	return c, nil
+}
+
+// evictLocked stops the least recently used pi that is not replying.
+func (b *Bridge) evictLocked() bool {
+	var oldest string
+	for id, c := range b.convs {
+		if !c.busy && (oldest == "" || c.used.Before(b.convs[oldest].used)) {
+			oldest = id
+		}
+	}
+	if oldest == "" {
+		return false
+	}
+	p := b.convs[oldest].pi
+	delete(b.convs, oldest)
+	go p.close(5 * time.Second)
+	return true
+}
+
+// Reap stops pi for every conversation unused for longer than Idle.
+func (b *Bridge) Reap() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, c := range b.convs {
+		if !c.busy && b.cfg.Now().Sub(c.used) > b.cfg.Idle {
+			delete(b.convs, id)
+			go c.pi.close(5 * time.Second)
+		}
+	}
+}
+
+// Close stops every pi.
+func (b *Bridge) Close() {
+	b.mu.Lock()
+	all := b.convs
+	b.convs = map[string]*conv{}
+	b.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, c := range all {
+		wg.Go(func() { c.pi.close(5 * time.Second) })
+	}
+	wg.Wait()
+}
+
+// Handler serves the bridge's routes.
+func (b *Bridge) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc(RouteHealth, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc(RouteList, b.list)
+	mux.HandleFunc(RouteGet, b.get)
+	mux.HandleFunc(RouteSend, b.send)
+	mux.HandleFunc(RouteStop, b.stop)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := b.cfg.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		if r.Header.Get(ViaAppProxyHeader) != "" {
+			writeError(sw, http.StatusForbidden, CodeRefused, "Chat is reached through the Tapas API, not the app's own address.")
+		} else {
+			mux.ServeHTTP(sw, r)
+		}
+		if r.URL.Path != "/healthz" {
+			b.cfg.Log.Info("request", "method", r.Method, "route", r.Pattern, "conversation", r.PathValue("id"),
+				"status", sw.status, "duration", b.cfg.Now().Sub(start).Round(time.Millisecond))
+		}
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, Error{Code: code, Error: msg})
+}
+
+func (b *Bridge) list(w http.ResponseWriter, _ *http.Request) {
+	items, err := List(b.cfg.Sessions)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, CodePiFailed, "The saved conversations could not be read.")
+		return
+	}
+	writeJSON(w, http.StatusOK, ConversationList{Items: items})
+}
+
+// conversation answers a request for a conversation pi cannot hold.
+func (b *Bridge) acquireOrFail(w http.ResponseWriter, r *http.Request, create bool) (string, *conv, bool) {
+	id := r.PathValue("id")
+	if !ValidID(id) {
+		writeError(w, http.StatusNotFound, CodeNotFound, "There is no such conversation.")
+		return "", nil, false
+	}
+	c, err := b.acquire(r.Context(), id, create)
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, CodeNotFound, "There is no such conversation.")
+	case errors.Is(err, errTooMany):
+		writeError(w, http.StatusTooManyRequests, CodeTooMany, "Too many conversations are replying at once. Wait for one to finish, then try again.")
+	case err != nil:
+		b.cfg.Log.Warn("pi did not start", "conversation", id, "error", err)
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not start.")
+	default:
+		return id, c, true
+	}
+	return "", nil, false
+}
+
+func (b *Bridge) get(w http.ResponseWriter, r *http.Request) {
+	id, c, ok := b.acquireOrFail(w, r, false)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), b.cfg.Wait)
+	defer cancel()
+	resp, err := c.pi.request(ctx, map[string]any{"type": "get_messages"})
+	if err != nil || !resp.Success {
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not return the conversation.")
+		return
+	}
+	var data struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if json.Unmarshal(resp.Data, &data) != nil {
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not return the conversation.")
+		return
+	}
+	writeJSON(w, http.StatusOK, History{ID: id, Messages: Messages(data.Messages)})
+}
+
+func (b *Bridge) stop(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	b.mu.Lock()
+	c, ok := b.convs[id]
+	busy := ok && c.busy
+	b.mu.Unlock()
+	if !busy {
+		// Nothing is replying: there is nothing to stop.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), b.cfg.Wait)
+	defer cancel()
+	// Pi answers abort once the run has settled; the reply's stream ends
+	// with its finish.
+	if resp, err := c.pi.request(ctx, map[string]any{"type": "abort"}); err != nil || !resp.Success {
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not stop the reply.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// maxBody bounds a message's request body: MaxMessage characters of up to
+// four bytes each, JSON escaping aside.
+const maxBody = 6 * MaxMessage
+
+func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
+	var body SendBody
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, CodeBadRequest, "The body must be JSON with the message's text.")
+		return
+	}
+	if strings.TrimSpace(body.Text) == "" || utf8.RuneCountInString(body.Text) > MaxMessage {
+		writeError(w, http.StatusBadRequest, CodeBadRequest, "The message must have text, and at most 100,000 characters.")
+		return
+	}
+	id, c, ok := b.acquireOrFail(w, r, true)
+	if !ok {
+		return
+	}
+	b.mu.Lock()
+	if c.busy {
+		b.mu.Unlock()
+		writeError(w, http.StatusConflict, CodeBusy, "A reply is still streaming. Wait for it to finish, or stop it.")
+		return
+	}
+	c.busy = true
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		c.busy, c.used = false, b.cfg.Now()
+		b.mu.Unlock()
+	}()
+
+	sub := c.pi.subscribe()
+	if sub == nil {
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi is not running.")
+		return
+	}
+	defer c.pi.unsubscribe(sub)
+
+	// Events can come before pi's answer to the prompt: keep them until it
+	// says whether the prompt started a run, so the status can still be set.
+	type answer struct {
+		r   response
+		err error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), b.cfg.Wait)
+		defer cancel()
+		resp, err := c.pi.request(ctx, map[string]any{"type": "prompt", "message": body.Text})
+		answered <- answer{resp, err}
+	}()
+	var early [][]byte
+	var a answer
+wait:
+	for {
+		select {
+		case a = <-answered:
+			break wait
+		case ev, ok := <-sub.events:
+			if !ok {
+				a = answer{err: errPiGone}
+				break wait
+			}
+			early = append(early, ev)
+		}
+	}
+	switch {
+	case a.err != nil:
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not take the message.")
+		return
+	case !a.r.Success && strings.Contains(a.r.Error, "already processing"):
+		writeError(w, http.StatusConflict, CodeBusy, "A reply is still streaming. Wait for it to finish, or stop it.")
+		return
+	case !a.r.Success:
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not take the message: "+a.r.Error)
+		return
+	}
+	var disp struct {
+		Disposition string `json:"disposition"`
+	}
+	_ = json.Unmarshal(a.r.Data, &disp)
+
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+	h.Set(StreamHeader, StreamVersion)
+	w.WriteHeader(http.StatusOK)
+	out := &sseWriter{w: w}
+	tr := NewTranslator(newID())
+	if disp.Disposition == "handled" {
+		// An extension command took the message: no run starts.
+		out.write(Chunk{"type": "start", "messageId": tr.msgID})
+		out.write(Chunk{"type": "finish", "finishReason": "stop"})
+		out.done()
+		return
+	}
+	for _, ev := range early {
+		out.write(tr.Event(ev)...)
+	}
+	for !tr.Done() {
+		ev, ok := <-sub.events
+		if !ok {
+			b.cfg.Log.Warn("pi exited during a reply", "conversation", id)
+			out.write(tr.Fail("Pi stopped before the reply was finished.")...)
+			break
+		}
+		// Writes to a browser that left fail and are dropped; pi's events
+		// are still read until the run settles.
+		out.write(tr.Event(ev)...)
+	}
+	out.done()
+}
+
+// sseWriter writes chunks as server-sent events, as the AI SDK does.
+type sseWriter struct {
+	w      http.ResponseWriter
+	failed bool
+}
+
+func (s *sseWriter) write(chunks ...Chunk) {
+	if s.failed || len(chunks) == 0 {
+		return
+	}
+	var b strings.Builder
+	for _, c := range chunks {
+		j, err := json.Marshal(c)
+		if err != nil {
+			continue
+		}
+		b.WriteString("data: ")
+		b.Write(j)
+		b.WriteString("\n\n")
+	}
+	if _, err := io.WriteString(s.w, b.String()); err != nil {
+		s.failed = true
+		return
+	}
+	_ = http.NewResponseController(s.w).Flush()
+}
+
+func (s *sseWriter) done() {
+	if !s.failed {
+		_, _ = io.WriteString(s.w, "data: [DONE]\n\n")
+		_ = http.NewResponseController(s.w).Flush()
+	}
+}
+
+func newID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Run serves the bridge on addr until ctx ends, stopping pi for idle
+// conversations every minute, and every pi at the end.
+func (b *Bridge) Run(ctx context.Context, addr string) error {
+	srv := &http.Server{Addr: addr, Handler: b.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	errs := make(chan error, 1)
+	go func() { errs <- srv.ListenAndServe() }()
+	b.cfg.Log.Info("serving", "address", addr, "sessions", b.cfg.Sessions)
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	defer b.Close()
+	for {
+		select {
+		case err := <-errs:
+			return err
+		case <-tick.C:
+			b.Reap()
+		case <-ctx.Done():
+			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return srv.Shutdown(sctx)
+		}
+	}
+}

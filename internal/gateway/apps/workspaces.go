@@ -657,6 +657,38 @@ func (s *Workspaces) prepare(ctx context.Context, u authz.Principal, b appReques
 	return app, nil
 }
 
+// chatKind is the template kind of a chat app (internal/gateway/chat).
+const chatKind = "chat"
+
+// checkOneChatApp refuses a second chat app: chat on Home uses the person's
+// one chat app, and a second would change where their conversations go.
+func (s *Workspaces) checkOneChatApp(ctx context.Context, u authz.Principal, t *model.Template) error {
+	if t.Spec.Kind != chatKind {
+		return nil
+	}
+	apps, err := s.db.Apps().List(ctx, u.ID, false)
+	if err != nil {
+		return problem.Internal("list apps", err)
+	}
+	kinds := map[string]string{t.Name: t.Spec.Kind}
+	for _, app := range apps {
+		if app.Owner != u.ID {
+			continue
+		}
+		kind, seen := kinds[app.Template]
+		if !seen {
+			if got, err := s.db.Templates().Get(ctx, app.Template); err == nil {
+				kind = got.Spec.Kind
+			}
+			kinds[app.Template] = kind
+		}
+		if kind == chatKind {
+			return problem.New(http.StatusConflict, reasons.Msg(reasons.MsgChatAppExists, app.DisplayName))
+		}
+	}
+	return nil
+}
+
 // check is prepare without choosing the namespace: every rule a create
 // applies to who u is and what b asks for.
 func (s *Workspaces) check(ctx context.Context, u authz.Principal, b appRequest) (*model.App, error) {
@@ -673,6 +705,9 @@ func (s *Workspaces) check(ctx context.Context, u authz.Principal, b appRequest)
 	}
 	if t.Spec.JobOnly {
 		return nil, problem.FieldError("template", reasons.MsgTemplateUnavailable)
+	}
+	if err := s.checkOneChatApp(ctx, u, t); err != nil {
+		return nil, err
 	}
 	if err := s.checkLoginless(ctx, t); err != nil {
 		return nil, err

@@ -296,6 +296,7 @@ const (
 	MsgChatBusy               MessageCode = "ChatBusy"
 	MsgChatTooMany            MessageCode = "ChatTooMany"
 	MsgChatMessageInvalid     MessageCode = "ChatMessageInvalid" // arg: the most characters a message may have
+	MsgChatAppExists          MessageCode = "ChatAppExists"      // arg: the display name of the person's chat app
 	MsgAgentNeedsPerson       MessageCode = "AgentNeedsPerson"
 	MsgAgentBrowserOnly       MessageCode = "AgentBrowserOnly"
 	MsgAgentBaseURLInvalid    MessageCode = "AgentBaseURLInvalid"
@@ -694,6 +695,7 @@ var messages = map[MessageCode]string{
 	MsgChatBusy:               "A reply is still streaming. Wait for it to finish, or stop it.",
 	MsgChatTooMany:            "Too many conversations are replying at once. Wait for one to finish, then try again.",
 	MsgChatMessageInvalid:     "Write a message of at most %d characters.",
+	MsgChatAppExists:          "You already have a chat app, %q. Chat on Home uses it. To make a new one, delete it in Apps first.",
 	MsgWorkloadTokenReadOnly:  "An app's or job's own API token can read, start, stop and run, but cannot change files or create or change apps and jobs. Use the browser, or a personal token from Settings.",
 	MsgRewriteOwnerOnly:       "Only its owner can change what it runs: its command, image, port, file, engine or template. It runs in their home folder, so a change could read or rewrite their files. Ask the owner.",
 	MsgWebhookUnknown:         "This webhook was not made here. Set up the webhook again and paste the new address and secret into GitHub.",

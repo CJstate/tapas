@@ -192,9 +192,17 @@ type Workspaces struct {
 // Origin is where app pages are served, for authz.OpenOn.
 func (s *Workspaces) Origin() authz.Origin { return authz.OriginOf(s.exp, s.cfg.Sharing.AllowOneHost) }
 
-// appURL is the address people open the app at.
+// appURL is the address people open the app at. An app served on the UI
+// host gets the UI's address in front of its path when the platform knows
+// it (urls.uiHost, else --public-host), so a client outside the browser,
+// such as a coding agent, has an address it can hand on as is.
 func (s *Workspaces) appURL(app *model.App) string {
 	u := s.exp.URLFor(app.Owner, app.Name, app.ObjectName())
+	if u.Host == "" {
+		if host := cmp.Or(s.urls.UIHost, s.cfg.Run.PublicHost); host != "" {
+			u.Scheme, u.Host = s.urls.URLScheme(), host
+		}
+	}
 	return u.String()
 }
 

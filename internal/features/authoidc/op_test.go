@@ -52,6 +52,7 @@ type op struct {
 	down          bool                 // every request answers 503
 	noEndSession  bool                 // discovery omits end_session_endpoint
 	tokenMod      func(map[string]any) // edits the ID token claims before signing
+	tokenScope    string               // the scope the code grant answers; "" leaves it out
 	refreshStatus int                  // when set, the refresh grant answers this status
 	refreshError  string               // OAuth error code in that answer
 	refreshDelay  time.Duration        // the refresh grant stalls this long
@@ -202,12 +203,18 @@ func (o *op) token(w http.ResponseWriter, r *http.Request) {
 		o.refresh = rand.Text()
 		refresh := o.refresh
 		id := o.idToken(claims)
-		o.issued = append(o.issued, id, refresh)
+		access := "at-" + rand.Text()
+		o.issued = append(o.issued, id, refresh, access)
+		scope := o.tokenScope
 		o.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{
-			"access_token": "at-" + rand.Text(), "token_type": "Bearer", "expires_in": 300,
+		out := map[string]any{
+			"access_token": access, "token_type": "Bearer", "expires_in": 300,
 			"refresh_token": refresh, "id_token": id,
-		})
+		}
+		if scope != "" {
+			out["scope"] = scope
+		}
+		writeJSON(w, http.StatusOK, out)
 	case "refresh_token":
 		o.mu.Lock()
 		o.refreshes++

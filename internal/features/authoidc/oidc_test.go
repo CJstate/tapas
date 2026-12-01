@@ -713,3 +713,73 @@ func TestSignInStartsCannotPileUpCookies(t *testing.T) {
 		t.Fatalf("cleared %d of %d older flows: %v", cleared, authoidc.MaxFlows, w.Result().Cookies())
 	}
 }
+
+func TestScopeLists(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope, want string
+		lists             bool
+	}{
+		{"a single item", "offline_access", "offline_access", true},
+		{"one item of several", "openid offline_access email", "offline_access", true},
+		{"any run of whitespace separates items", "email \t offline_access\nopenid", "offline_access", true},
+		{"leading and trailing space is ignored", "  offline_access  ", "offline_access", true},
+		{"absent", "openid email", "offline_access", false},
+		{"an empty scope lists nothing", "", "offline_access", false},
+		{"a prefix is not a match", "offline_access_extra", "offline_access", false},
+		{"a suffix is not a match", "my_offline_access", "offline_access", false},
+		{"case matters", "OFFLINE_ACCESS", "offline_access", false},
+	} {
+		if got := authoidc.ScopeLists(tc.scope, tc.want); got != tc.lists {
+			t.Errorf("%s: scopeLists(%q, %q) = %v, want %v", tc.name, tc.scope, tc.want, got, tc.lists)
+		}
+	}
+}
+
+// Until a later release refuses it, a sign-in whose token response lists
+// offline_access still succeeds, and the operator is warned once, without
+// the token.
+func TestCallbackWarnsWhenTokenResponseListsOfflineAccess(t *testing.T) {
+	var buf lockedBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	for _, tc := range []struct {
+		name, scope string
+		warns       bool
+	}{
+		{"offline_access after openid", "openid offline_access", true},
+		{"offline_access among doubled spaces", "email  offline_access openid", true},
+		{"no offline_access", "openid email", false},
+		{"no scope in the response", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf.mu.Lock()
+			buf.buf.Reset()
+			buf.mu.Unlock()
+			o := newOP(t)
+			o.set(func() { o.tokenScope = tc.scope })
+			f := newFixtureFor(t, o, oidcConfig(o), &http.Client{Timeout: 2 * time.Second})
+			w := f.login("/apps/mine", map[string]any{"preferred_username": "alice"})
+			if w.Code != http.StatusFound || w.Header().Get("Location") != "/apps/mine" || len(f.host.completed) != 1 {
+				t.Fatalf("sign-in %d -> %q, completed %d: %s", w.Code, w.Header().Get("Location"), len(f.host.completed), w.Body)
+			}
+			logs := buf.String()
+			want := 0
+			if tc.warns {
+				want = 1
+			}
+			if n := strings.Count(logs, "auth.offline_access_in_sign_in"); n != want {
+				t.Fatalf("%d offline_access warnings, want %d:\n%s", n, want, logs)
+			}
+			if tc.warns && !strings.Contains(logs, "level=WARN msg=auth.offline_access_in_sign_in") {
+				t.Fatalf("the warning is not a WARN event:\n%s", logs)
+			}
+			for _, secret := range o.issued {
+				if strings.Contains(logs, secret) {
+					t.Fatalf("a token or code is in the log: %.12s...", secret)
+				}
+			}
+		})
+	}
+}

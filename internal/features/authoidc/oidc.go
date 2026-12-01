@@ -304,6 +304,13 @@ func contains(l []string, s string) bool {
 	return false
 }
 
+// scopeLists reports whether the space-separated scope string has want as one
+// of its items. Any run of whitespace separates items, and only a whole item
+// matches.
+func scopeLists(scope, want string) bool {
+	return contains(strings.Fields(scope), want)
+}
+
 // secret reads the client secret from its file at each use, so a rotated
 // Secret is picked up. A public client has none.
 func (p *Provider) secret() string {
@@ -456,6 +463,13 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		slog.Info("id token has no usable subject", "err", err)
 		renderPage(w, http.StatusBadRequest, reasons.SignInLinkExpired, true)
 		return
+	}
+	// A sign-in should not keep an offline token. For now it is only warned
+	// about; a later release refuses it. Neither the token nor the response
+	// body is logged.
+	if scope, _ := tok.Extra("scope").(string); scopeLists(scope, "offline_access") {
+		slog.Warn("auth.offline_access_in_sign_in",
+			"detail", "the token response lists offline_access, which a later release will refuse: take it out of auth.oidc.scopes and keep it an optional scope of the client")
 	}
 	claims.Issuer = p.cfg.Issuer
 	signed, err := p.host.Complete(r.Context(), claims, session.Session{

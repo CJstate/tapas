@@ -28,8 +28,8 @@ What each promoted component contract promises today, in the code as it is now. 
 
 ### Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access`
 **Owner:** `internal/config`, `internal/features/authoidc` · **Consumers:** installs whose config sets `auth.oidc.scopes`; none lists `offline_access` in this repo, its chart, its dev stack or its docs (verified: `grep -rn -i 'offline_access' --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=superpowers .`)
-**Promises:** `auth.oidc.scopes` is an optional list (`config.OIDC.Scopes`). With none, sign-in asks for `profile` and `email`; `openid` is added when missing (`authoidc.Provider.oauth`). Any listed scope, `offline_access` included, is passed on. The callback does not look at the `scope` of the token response.
-**Planned change:** `offline_access` in `auth.oidc.scopes` is refused at config load, and the callback without `k` (a normal sign-in) refuses a token response that lists it, lands in a later slice (breaking, with a compatibility warning first).
+**Promises:** `auth.oidc.scopes` is an optional list (`config.OIDC.Scopes`). With none, sign-in asks for `profile` and `email`; `openid` is added when missing (`authoidc.Provider.oauth`). Any listed scope, `offline_access` included, is passed on, and the old form still loads and signs in, but warns: at load, `config.deprecated_scope` with `key=auth.oidc.scopes` when any list item, or any space-separated word within an item, equals `offline_access`; in the callback, `auth.offline_access_in_sign_in` when the token response's `scope` lists it (`authoidc.scopeLists`). Neither warning carries a token or a response body.
+**Planned change:** `offline_access` in `auth.oidc.scopes` is refused at config load, and the callback without `k` (a normal sign-in) refuses a token response that lists it, lands in a later slice (breaking; the compatibility warning is in place now).
 **Since:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
 
 ### `authn.sessionOnlyRoutes` gains the agent-access paths

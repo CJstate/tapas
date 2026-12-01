@@ -10,6 +10,7 @@ package agentproxy
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -215,8 +216,9 @@ func (p *Proxy) chat(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		in, outTok, _, werr = copyEvents(w, resp.Body, ans)
 	} else {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes))
+		b, rerr := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes))
 		_, werr = w.Write(b)
+		werr = cmp.Or(rerr, werr)
 		in, outTok, _ = usageOf(b)
 		ans.addMessage(b)
 	}
@@ -225,7 +227,10 @@ func (p *Proxy) chat(w http.ResponseWriter, r *http.Request) {
 		result = fmt.Sprintf("status %d", resp.StatusCode)
 	}
 	audit(person, model, in, outTok, result)
-	if ans != nil && resp.StatusCode/100 == 2 && werr == nil {
+	// werr covers a failed read or write; the context covers an agent that went
+	// away while every write still succeeded. Either way the agent did not get
+	// the whole answer, so the exchange is not learned.
+	if ans != nil && resp.StatusCode/100 == 2 && werr == nil && r.Context().Err() == nil {
 		p.startLearning(r.Context(), person, text, ans.String())
 	}
 }
@@ -316,7 +321,8 @@ func (p *Proxy) client(up Upstream) *http.Client {
 // copyEvents passes a server-sent event stream through line by line,
 // flushing each event, and reads the usage the last events report. When ans
 // is not nil it collects the answer text the events carry. err is the first
-// error writing to w, after which copying stops.
+// error writing to w, after which copying stops, or else the error that ended
+// reading r early.
 func copyEvents(w http.ResponseWriter, r io.Reader, ans *answer) (in, out int, found bool, err error) {
 	f, _ := w.(http.Flusher)
 	sc := bufio.NewScanner(r)
@@ -340,7 +346,7 @@ func copyEvents(w http.ResponseWriter, r io.Reader, ans *answer) (in, out int, f
 	if f != nil {
 		f.Flush()
 	}
-	return in, out, found, nil
+	return in, out, found, sc.Err()
 }
 
 // usageOf reads the usage of an answer or an event.

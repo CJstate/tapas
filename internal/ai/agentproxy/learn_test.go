@@ -249,6 +249,115 @@ func (b *brokenWriter) Write(p []byte) (int, error) {
 	return b.ResponseRecorder.Write(p)
 }
 
+// stalled is a provider that sends part of an answer, then waits until the
+// proxy gives up on the call. The status is 200 and a non-streamed answer
+// claims more bytes than it sends, so the proxy keeps reading.
+func stalled(t *testing.T, contentType, part string) *httptest.Server {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", contentType)
+		if contentType != "text/event-stream" {
+			w.Header().Set("Content-Length", "4096")
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, part)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// dropped is a provider that sends part of an answer, then closes the
+// connection without ending it. A non-streamed answer claims more bytes than
+// it sends.
+func dropped(t *testing.T, contentType, part string) *httptest.Server {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", contentType)
+		if contentType != "text/event-stream" {
+			w.Header().Set("Content-Length", "4096")
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, part)
+		w.(http.Flusher).Flush()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		_ = conn.Close()
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// serveUntilCancelled sends body to h and cancels the request's context once
+// the first bytes of the answer reach the agent, as a disconnect does.
+func serveUntilCancelled(t *testing.T, h http.Handler, body string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := httptest.NewRequest("POST", agentproxy.Route+"/chat/completions", strings.NewReader(body)).WithContext(ctx)
+	r.Header.Set("Content-Type", "application/json")
+	w := &firstWrite{ResponseRecorder: httptest.NewRecorder(), seen: make(chan struct{})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(w, r)
+	}()
+	select {
+	case <-w.seen:
+	case <-done:
+		t.Fatal("the handler returned before the answer started")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answer never started")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler did not return after the cancel")
+	}
+}
+
+// firstWrite is an agent whose writes all succeed; seen closes on the first
+// one, or on WriteHeader for an answer whose body has not arrived yet.
+type firstWrite struct {
+	*httptest.ResponseRecorder
+	seen chan struct{}
+	once sync.Once
+}
+
+func (f *firstWrite) WriteHeader(code int) {
+	f.ResponseRecorder.WriteHeader(code)
+	f.once.Do(func() { close(f.seen) })
+}
+
+func (f *firstWrite) Write(p []byte) (int, error) {
+	n, err := f.ResponseRecorder.Write(p)
+	f.once.Do(func() { close(f.seen) })
+	return n, err
+}
+
+// cancelOn is an agent whose writes all succeed; it calls cancel once a write
+// holds marker.
+type cancelOn struct {
+	*httptest.ResponseRecorder
+	marker string
+	cancel context.CancelFunc
+}
+
+func (c *cancelOn) Write(p []byte) (int, error) {
+	n, err := c.ResponseRecorder.Write(p)
+	if strings.Contains(string(p), c.marker) {
+		c.cancel()
+	}
+	return n, err
+}
+
 func TestLearnSkipsFailedAnswers(t *testing.T) {
 	t.Run("upstream 500", func(t *testing.T) {
 		mem := &learnMemory{}
@@ -266,6 +375,59 @@ func TestLearnSkipsFailedAnswers(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		w := &brokenWriter{ResponseRecorder: httptest.NewRecorder()}
 		h.ServeHTTP(w, r)
+		agentproxy.WaitLearning(p)
+		if adds, _ := mem.calls(); len(adds) != 0 {
+			t.Fatalf("adds %+v, want none", adds)
+		}
+	})
+	// A real disconnect cancels the request's context, which ends the upstream
+	// read while writes to the agent still succeed (unlike brokenWriter).
+	t.Run("client context cancelled mid-stream", func(t *testing.T) {
+		mem := &learnMemory{}
+		p, h := learnProxy(stalled(t, "text/event-stream", events(`{"choices":[{"delta":{"role":"assistant","content":"No"}}]}`)), mem)
+		serveUntilCancelled(t, h, userTurn("I use Go 1.25 at work", true))
+		agentproxy.WaitLearning(p)
+		if adds, _ := mem.calls(); len(adds) != 0 {
+			t.Fatalf("adds %+v, want none", adds)
+		}
+	})
+	t.Run("client context cancelled during a non-streamed answer", func(t *testing.T) {
+		mem := &learnMemory{}
+		p, h := learnProxy(stalled(t, "application/json", `{"choices":[{"message":{"role":"assistant","content":"No`), mem)
+		serveUntilCancelled(t, h, userTurn("I use Go 1.25 at work", false))
+		agentproxy.WaitLearning(p)
+		if adds, _ := mem.calls(); len(adds) != 0 {
+			t.Fatalf("adds %+v, want none", adds)
+		}
+	})
+	t.Run("upstream connection drops mid-stream", func(t *testing.T) {
+		mem := &learnMemory{}
+		p, h := learnProxy(dropped(t, "text/event-stream", events(`{"choices":[{"delta":{"role":"assistant","content":"No"}}]}`)), mem)
+		post(h, userTurn("I use Go 1.25 at work", true))
+		agentproxy.WaitLearning(p)
+		if adds, _ := mem.calls(); len(adds) != 0 {
+			t.Fatalf("adds %+v, want none", adds)
+		}
+	})
+	t.Run("upstream connection drops during a non-streamed answer", func(t *testing.T) {
+		mem := &learnMemory{}
+		p, h := learnProxy(dropped(t, "application/json", `{"choices":[{"message":{"role":"assistant","content":"No`), mem)
+		post(h, userTurn("I use Go 1.25 at work", false))
+		agentproxy.WaitLearning(p)
+		if adds, _ := mem.calls(); len(adds) != 0 {
+			t.Fatalf("adds %+v, want none", adds)
+		}
+	})
+	// The provider finished, but the agent went away as the last bytes were
+	// written; only the request's context shows it.
+	t.Run("client context cancelled at the end of a complete stream", func(t *testing.T) {
+		mem := &learnMemory{}
+		p, h := learnProxy(scripted(t, 200, "text/event-stream", notedStream()), mem)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		r := httptest.NewRequest("POST", agentproxy.Route+"/chat/completions", strings.NewReader(userTurn("I use Go 1.25 at work", true))).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(&cancelOn{ResponseRecorder: httptest.NewRecorder(), marker: "[DONE]", cancel: cancel}, r)
 		agentproxy.WaitLearning(p)
 		if adds, _ := mem.calls(); len(adds) != 0 {
 			t.Fatalf("adds %+v, want none", adds)

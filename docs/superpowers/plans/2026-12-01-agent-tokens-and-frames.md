@@ -107,6 +107,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | gate | C1, C3 and C11 outcomes | pass; any failure stops the plan and goes to the owner (approach A fails as answered in Q6) |
 | spec | `git diff` of the broker spec | the Q90 paragraph states the outcome; the default `scope` confirmed or corrected; offline session values named |
 
+**Evidence (2026-12-01, int-hub-test, Keycloak 26.8.1):** record: 11 check rows C1-C11 with outcomes; `grep -nE 'eyJ|[A-Za-z0-9_-]{40,}'` on the checks file finds nothing. Gate: C1 pass (offline refresh 200), C3 pass after the realm gained the optional `frames-audience` scope (`aud: "frames"`, `email`, `groups`), C11 pass (RS256, verifies against `jwks_uri`). Spec: 17 dated outcomes; Q90 paragraph says one revocation ends the whole offline session and the Keycloak SSO session (race paths send nothing); default `scope` stays `openid email` with each service adding its audience scope (Frames: `openid email frames-audience`); realm has Offline Session Idle 30 days and no Offline Session Max.
+
 ### Task 1: Run the Keycloak checks and write their outcomes into the spec
 **Rating:** complex
 
@@ -814,13 +816,13 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 **Rating:** routine
 
 **Files:**
-- Modify: `deploy/dev/keycloak/realm-javo.json` (offline access and token exchange for client `javo`, a client to exchange for), `deploy/helm/javo/values.yaml` (`config.agentTokens` example with Frames' entry at `minTokenScope: read`; the sessions key comment at lines 116-122)
+- Modify: `deploy/dev/keycloak/realm-javo.json` (offline access and `standard.token.exchange.enabled` for client `javo`, a client to exchange for, and an optional client scope on `javo` whose audience mapper names that client, as Slice 1's checks file changes 1, 2 and 4), `deploy/helm/javo/values.yaml` (`config.agentTokens` example with Frames' entry at `minTokenScope: read`; the sessions key comment at lines 116-122)
 
 **Interfaces:**
 - Consumes: Slice 1's console steps, translated to realm JSON.
 
 - [ ] **Step 1:** Edit the realm; import into the dev Keycloak; run the "Dev realm" test row by hand and paste the transcript into the PR. If the dev Keycloak's import ignores a setting (Design Risks row), say so in the PR and the docs.
-- [ ] **Step 2:** Edit `values.yaml`: the section commented out, the line that nothing uses it until Frames is in, `minTokenScope`, the sessions key now also seals offline tokens.
+- [ ] **Step 2:** Edit `values.yaml`: the section commented out, with Frames' entry at `scope: openid email frames-audience` (Slice 1, C3), the line that nothing uses it until Frames is in, `minTokenScope`, the sessions key now also seals offline tokens.
 - [ ] **Step 3:** `go test ./test/helm/...`. Expected: ok.
 - [ ] **Step 4: Commit** `feat(dev): realm and chart values for agent tokens`.
 
@@ -836,7 +838,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 
 - [ ] **Step 1:** Write the pages to the list in the broker spec's Program layout under `site/src/content/docs/admin/` (every bullet of `agent-tokens.md`, `secrets-and-keys.md`, `backups.mdx`, `sign-in.mdx`), plus the `reason` to Keycloak-setting table for `agent_token.mint_failed` that Slice 25 links to, and the upgrade rule that the switch is turned on only once every gateway replica runs this release (Design Risks: flow cookie `k`).
 - [ ] **Step 2:** `make docs`. Expected: builds.
-- [ ] **Step 3:** Draft the follow-up issue for a `tapas-pack` operator Keycloak client (broker Q55) and show its text to the owner; file it with `gh issue create -R nebari-dev/tapas` only after approval, and link it from `agent-tokens.md`.
+- [ ] **Step 3:** Link the follow-up issue for the `tapas-pack` operator Keycloak client (broker Q55), already filed as nebari-dev/tapas#37, from `agent-tokens.md`. Do not file another.
 - [ ] **Step 4:** Update `contracts.md`. **Commit** `docs: agent tokens admin guide`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.

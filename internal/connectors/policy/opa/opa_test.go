@@ -228,19 +228,27 @@ func TestRulesThatCannotBeLoaded(t *testing.T) {
 	t.Parallel()
 	meta := "# METADATA\n# title: T\n# description: D.\n"
 	for name, src := range map[string]string{
-		"syntax error":            "package tapas.rules.x\n\ndeny contains if {",
-		"outside tapas":           "package other\n\nx := 1\n",
-		"nested rules package":    "package tapas.rules.a.b\n\n" + meta + "deny contains rego.metadata.rule() if true\n",
-		"tapas root":              "package tapas\n\nx := 1\n",
-		"deny in the library":     "package tapas.lib\n\n" + meta + "deny contains rego.metadata.rule() if true\n",
-		"deny as a boolean":       "package tapas.rules.x\n\n" + meta + "deny if true\n",
-		"deny as a value":         "package tapas.rules.x\n\n" + meta + "deny := {rego.metadata.rule()}\n",
-		"deny without a title":    "package tapas.rules.x\n\n# METADATA\n# description: D.\ndeny contains rego.metadata.rule() if true\n",
-		"approval without detail": "package tapas.rules.x\n\n# METADATA\n# title: T\nrequire_approval contains rego.metadata.rule() if true\n",
-		"http.send":               "package tapas.rules.x\n\nx := http.send({\"method\": \"get\", \"url\": \"https://example.com\"})\n",
-		"net.lookup_ip_addr":      "package tapas.rules.x\n\nx := net.lookup_ip_addr(\"example.com\")\n",
-		"opa.runtime":             "package tapas.rules.x\n\nx := opa.runtime()\n",
-		"unknown function":        "package tapas.rules.x\n\nx := nope(1)\n",
+		"syntax error":             "package tapas.rules.x\n\ndeny contains if {",
+		"outside tapas":            "package other\n\nx := 1\n",
+		"nested rules package":     "package tapas.rules.a.b\n\n" + meta + "deny contains rego.metadata.rule() if true\n",
+		"tapas root":               "package tapas\n\nx := 1\n",
+		"deny in the library":      "package tapas.lib\n\n" + meta + "deny contains rego.metadata.rule() if true\n",
+		"deny as a boolean":        "package tapas.rules.x\n\n" + meta + "deny if true\n",
+		"deny as a value":          "package tapas.rules.x\n\n" + meta + "deny := {rego.metadata.rule()}\n",
+		"deny without a title":     "package tapas.rules.x\n\n# METADATA\n# description: D.\ndeny contains rego.metadata.rule() if true\n",
+		"approval without detail":  "package tapas.rules.x\n\n# METADATA\n# title: T\nrequire_approval contains rego.metadata.rule() if true\n",
+		"deny under another name":  "package tapas.rules.x\n\n" + meta + "y.deny contains rego.metadata.rule() if true\n",
+		"approval under a name":    "package tapas.rules.x\n\n" + meta + "y.require_approval contains rego.metadata.rule() if true\n",
+		"deny deeper in the lib":   "package tapas.lib\n\n" + meta + "x.deny contains rego.metadata.rule() if true\n",
+		"json schema by URL":       "package tapas.rules.x\n\nx := json.match_schema({}, {\"$ref\": \"http://127.0.0.1:1/s.json\"})\n",
+		"json schema from a file":  "package tapas.rules.x\n\nx := json.verify_schema({\"$ref\": \"file:///etc/passwd\"})\n",
+		"a misspelt input field":   "package tapas.rules.x\n\n" + meta + "deny contains rego.metadata.rule() if input.where.conector == \"slack\"\n",
+		"a field not in the input": "package tapas.rules.x\n\n" + meta + "deny contains rego.metadata.rule() if input.agent.client == \"x\"\n",
+		"no deny or approval rule": "package tapas.rules.x\n\nsend := {\"send_email\"}\n",
+		"http.send":                "package tapas.rules.x\n\nx := http.send({\"method\": \"get\", \"url\": \"https://example.com\"})\n",
+		"net.lookup_ip_addr":       "package tapas.rules.x\n\nx := net.lookup_ip_addr(\"example.com\")\n",
+		"opa.runtime":              "package tapas.rules.x\n\nx := opa.runtime()\n",
+		"unknown function":         "package tapas.rules.x\n\nx := nope(1)\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := opa.New(opa.Config{Dir: write(t, map[string]string{"x.rego": src})})
@@ -379,6 +387,33 @@ func TestAConfigMapMountLoadsEachRuleOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d := check(t, e, input("alice", nil, "greenhouse", "x")); d.Effect != policy.Deny || len(d.Rules) != 1 {
+		t.Fatalf("decision %+v", d)
+	}
+}
+
+// During a ConfigMap update the kubelet points ..data at the new files
+// before it adds the top-level links of new ones: the rules are read from
+// ..data, one whole version, never a mix.
+func TestAConfigMapIsReadFromOneVersion(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ts := filepath.Join(dir, "..2026_12_01_11_00_00.000000002")
+	if err := os.Mkdir(ts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The deny rule moved from a.rego to b.rego; b.rego's link is not there yet.
+	put(t, ts, map[string]string{"a.rego": emailApproval, "b.rego": recruitingOnly})
+	if err := os.Symlink(filepath.Base(ts), filepath.Join(dir, "..data")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..data", "a.rego"), filepath.Join(dir, "a.rego")); err != nil {
+		t.Fatal(err)
+	}
+	e := opa.New(opa.Config{Dir: dir})
+	if err := e.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := check(t, e, input("alice", nil, "greenhouse", "x")); d.Effect != policy.Deny {
 		t.Fatalf("decision %+v", d)
 	}
 }

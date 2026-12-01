@@ -101,6 +101,16 @@ type Fixture struct {
 	secure      bool
 }
 
+// noneRules are connector policy rules that deny nothing: rules that
+// decide nothing at all do not load.
+const noneRules = `package tapas.rules.none
+
+# METADATA
+# title: Nothing
+# description: Never fires.
+deny contains rego.metadata.rule() if input.where.connector == "no connector has this name"
+`
+
 // Options change how New builds the gateway; the zero value is a gateway
 // with local sign-in, the shared namespace and default roles.
 type Options struct {
@@ -345,7 +355,7 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		}
 		if o.ConnectorRules == "" {
 			o.ConnectorRules = t.TempDir()
-			if err := os.WriteFile(filepath.Join(o.ConnectorRules, "none.rego"), []byte("package tapas.rules.none\n"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(o.ConnectorRules, "none.rego"), []byte(noneRules), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}

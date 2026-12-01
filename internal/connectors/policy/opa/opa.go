@@ -62,9 +62,13 @@ type Config struct {
 type Engine struct {
 	dir     string
 	timeout time.Duration
-	// reload serialises Reload; cur is read without it.
+	// reload serialises Reload and guards failed; cur is read without it.
 	reload sync.Mutex
 	cur    atomic.Pointer[ruleSet]
+	// failed is the revision that last failed to load and why, so the same
+	// broken files are not compiled and logged again on every read.
+	failed    string
+	failedErr error
 }
 
 // ruleSet is one loaded set of rules: decisions read it whole.
@@ -114,8 +118,9 @@ func (e *Engine) Start(ctx context.Context, every time.Duration) {
 
 func (e *Engine) reloadLogged(ctx context.Context) {
 	err := e.load(ctx)
+	var again *stillBroken
 	switch {
-	case err == nil || errors.Is(err, errUnchanged):
+	case err == nil || errors.Is(err, errUnchanged) || errors.As(err, &again):
 	case e.Revision() == "":
 		slog.Error("connector policy rules not loaded; every connector call is denied until they load", "dir", e.dir, "err", err)
 	default:
@@ -125,6 +130,13 @@ func (e *Engine) reloadLogged(ctx context.Context) {
 
 // errUnchanged is a reload that found the rules as they were loaded.
 var errUnchanged = errors.New("rules unchanged")
+
+// stillBroken is a reload that found the files that last failed to load,
+// unchanged: the same error, already logged.
+type stillBroken struct{ err error }
+
+func (e *stillBroken) Error() string { return e.err.Error() }
+func (e *stillBroken) Unwrap() error { return e.err }
 
 // Reload reads the rules and, when they changed and load, puts them in
 // place of the old ones. On an error the old ones stay. Rules unchanged
@@ -148,10 +160,15 @@ func (e *Engine) load(ctx context.Context) error {
 	if cur := e.cur.Load(); cur != nil && cur.revision == rev {
 		return errUnchanged
 	}
+	if rev == e.failed {
+		return &stillBroken{e.failedErr}
+	}
 	q, err := compile(ctx, files)
 	if err != nil {
+		e.failed, e.failedErr = rev, err
 		return err
 	}
+	e.failed, e.failedErr = "", nil
 	e.cur.Store(&ruleSet{query: q, revision: rev})
 	slog.Info("connector policy rules loaded", "dir", e.dir, "revision", rev, "files", len(files))
 	return nil
@@ -165,9 +182,18 @@ type ruleFile struct {
 
 // readRules reads dir's rule files, sorted by name. A file that is
 // missing, empty of rules, or unreadable is an error.
+//
+// A ConfigMap volume keeps each version of its files in a dot directory,
+// points ..data at the current one, and links each name at the top to
+// ..data. On an update ..data moves first and the top-level links follow,
+// so the files are read from the directory ..data names, resolved once:
+// one whole version, never old and new files mixed.
 func readRules(dir string) ([]ruleFile, error) {
 	if dir == "" {
 		return nil, errors.New("no rules directory is configured")
+	}
+	if version, err := filepath.EvalSymlinks(filepath.Join(dir, "..data")); err == nil {
+		dir = version
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -176,8 +202,6 @@ func readRules(dir string) ([]ruleFile, error) {
 	var out []ruleFile
 	for _, ent := range entries {
 		name := ent.Name()
-		// A ConfigMap volume keeps its files in dot directories and links
-		// them at the top: the links are read, the dot entries not.
 		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".rego") || strings.HasSuffix(name, "_test.rego") {
 			continue
 		}
@@ -222,68 +246,132 @@ const query = `out := [[ns, pkg, name, value] |
 ]`
 
 // capabilities are this OPA's built-in functions less those that reach
-// outside the gateway: the network and the process's environment.
+// outside the gateway: the network, local files (JSON schemas fetch their
+// $ref by URL or file path) and the process's environment. No host is
+// allowed to any built-in that would honour AllowNet.
 var capabilities = sync.OnceValue(func() *ast.Capabilities {
 	c := ast.CapabilitiesForThisVersion()
-	refused := map[string]bool{"http.send": true, "net.lookup_ip_addr": true, "opa.runtime": true}
+	refused := map[string]bool{
+		"http.send": true, "net.lookup_ip_addr": true, "opa.runtime": true,
+		"json.match_schema": true, "json.verify_schema": true,
+	}
 	c.Builtins = slices.DeleteFunc(slices.Clone(c.Builtins), func(b *ast.Builtin) bool { return refused[b.Name] })
+	c.AllowNet = []string{}
 	return c
+})
+
+// inputSchema is the shape of policy.Input, so a rule that reads a field
+// the input does not have (a misspelling, or a field that was removed) is
+// refused when it loads instead of never firing. Arguments are free.
+const inputSchema = `{
+  "type": "object", "additionalProperties": false,
+  "properties": {
+    "checkpoint": {"type": "string"},
+    "phase": {"type": "string"},
+    "who": {"type": "object", "additionalProperties": false, "properties": {
+      "person": {"type": "string"}, "groups": {"type": "array", "items": {"type": "string"}}}},
+    "agent": {"type": "object", "additionalProperties": false, "properties": {
+      "name": {"type": "string"}, "app": {"type": "string"}, "token": {"type": "string"}, "scheduled": {"type": "boolean"}}},
+    "where": {"type": "object", "additionalProperties": false, "properties": {
+      "connector": {"type": "string"}, "tool": {"type": "string"}, "mode": {"type": "string"}}},
+    "what": {"type": "object", "additionalProperties": false, "properties": {
+      "arguments": {"type": "object", "additionalProperties": true}}},
+    "findings": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {
+      "detector": {"type": "string"}, "path": {"type": "string"}}}},
+    "approval": {"type": "object", "additionalProperties": false, "properties": {
+      "plan": {"type": "string"}, "by": {"type": "string"}}}
+  }
+}`
+
+var schemas = sync.OnceValue(func() *ast.SchemaSet {
+	var schema any
+	if err := util.UnmarshalJSON([]byte(inputSchema), &schema); err != nil {
+		panic(err) // a constant
+	}
+	ss := ast.NewSchemaSet()
+	ss.Put(ast.SchemaRootRef, schema)
+	return ss
 })
 
 // compile parses, checks and prepares files as one rule set.
 func compile(ctx context.Context, files []ruleFile) (rego.PreparedEvalQuery, error) {
 	modules := map[string]*ast.Module{}
+	effects := 0
 	for _, f := range files {
 		m, err := ast.ParseModuleWithOpts(f.name, string(f.src), ast.ParserOptions{ProcessAnnotation: true, RegoVersion: ast.RegoV1})
 		if err != nil {
 			return rego.PreparedEvalQuery{}, err
 		}
-		if err := checkModule(f.name, m); err != nil {
+		n, err := checkModule(f.name, m)
+		if err != nil {
 			return rego.PreparedEvalQuery{}, err
 		}
+		effects += n
 		modules[f.name] = m
 	}
-	c := ast.NewCompiler().WithCapabilities(capabilities()).WithStrict(true)
+	if effects == 0 {
+		return rego.PreparedEvalQuery{}, errors.New("no deny or require_approval rule: rules that decide nothing are taken for rules that did not load")
+	}
+	c := ast.NewCompiler().WithCapabilities(capabilities()).WithStrict(true).WithSchemas(schemas())
 	if c.Compile(modules); c.Failed() {
 		return rego.PreparedEvalQuery{}, c.Errors
 	}
 	return rego.New(
-		rego.Query(query), rego.Compiler(c), rego.StrictBuiltinErrors(true), rego.SetRegoVersion(ast.RegoV1),
+		rego.Query(query), rego.Compiler(c), rego.Capabilities(capabilities()), rego.StrictBuiltinErrors(true), rego.SetRegoVersion(ast.RegoV1),
 	).PrepareForEval(ctx)
 }
 
 // checkModule refuses a module outside the rules' packages, and a deny or
 // require_approval rule that is not a partial set with a title and
-// description or that sits where it would not be collected.
-func checkModule(name string, m *ast.Module) error {
+// description or that sits where it would not be collected (another
+// package, or deeper in a name such as x.deny). It answers how many such
+// rules m has.
+func checkModule(name string, m *ast.Module) (int, error) {
 	path := m.Package.Path
 	if len(path) < 3 || !path[1].Equal(ast.StringTerm("tapas")) {
-		return fmt.Errorf("%s: package %v is not under tapas.rules, tapas.admin or tapas.lib", name, m.Package.Path)
+		return 0, fmt.Errorf("%s: package %v is not under tapas.rules, tapas.admin or tapas.lib", name, m.Package.Path)
 	}
 	section := path[2].Value
 	collected := len(path) == 4 && (section.Compare(ast.String("rules")) == 0 || section.Compare(ast.String("admin")) == 0)
 	if !collected && section.Compare(ast.String("lib")) != 0 {
-		return fmt.Errorf("%s: package %v is not tapas.rules.<name>, tapas.admin.<name> or under tapas.lib", name, m.Package.Path)
+		return 0, fmt.Errorf("%s: package %v is not tapas.rules.<name>, tapas.admin.<name> or under tapas.lib", name, m.Package.Path)
 	}
+	n := 0
 	for _, r := range m.Rules {
-		rule := r.Head.Name.String()
-		if len(r.Head.Ref()) > 0 {
-			rule = r.Head.Ref()[0].Value.(ast.Var).String()
-		}
-		if rule != ruleDeny && rule != ruleApproval {
+		rule, ok := effectIn(r.Head.Ref())
+		if !ok {
 			continue
 		}
+		n++
 		at := fmt.Sprintf("%s:%d", name, r.Location.Row)
 		switch {
 		case !collected:
-			return fmt.Errorf("%s: %s is collected only in tapas.rules.<name> or tapas.admin.<name>", at, rule)
+			return 0, fmt.Errorf("%s: %s is collected only in tapas.rules.<name> or tapas.admin.<name>", at, rule)
 		case len(r.Head.Ref()) != 1 || r.Head.RuleKind() != ast.MultiValue || r.Default:
-			return fmt.Errorf("%s: %s must be a partial set: %s contains ... if { ... }", at, rule, rule)
+			return 0, fmt.Errorf("%s: %s must be a partial set named %s itself: %s contains ... if { ... }", at, rule, rule, rule)
 		case !described(r):
-			return fmt.Errorf("%s: %s needs a METADATA title and description", at, rule)
+			return 0, fmt.Errorf("%s: %s needs a METADATA title and description", at, rule)
 		}
 	}
-	return nil
+	return n, nil
+}
+
+// effectIn is the effect a rule head names anywhere in its reference
+// (deny, x.deny, deny.x), and whether it names one.
+func effectIn(ref ast.Ref) (string, bool) {
+	for _, t := range ref {
+		var name string
+		switch v := t.Value.(type) {
+		case ast.Var:
+			name = string(v)
+		case ast.String:
+			name = string(v)
+		}
+		if name == ruleDeny || name == ruleApproval {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // described reports whether r carries a title and a description.

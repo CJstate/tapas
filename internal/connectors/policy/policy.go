@@ -6,6 +6,7 @@ package policy
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 )
 
 // Phase is the point of a call the check is for.
@@ -115,6 +116,10 @@ func Evaluate(ctx context.Context, c Checker, in Input) Decision {
 	d, err := c.Check(ctx, in)
 	switch {
 	case err != nil:
+		// Logged here, with what was asked of whom but not the arguments,
+		// so an admin can tell a broken rule from a rule that denied.
+		slog.Error("connector policy check failed; the call is denied", "phase", in.Phase, "person", in.Who.Person,
+			"connector", in.Where.Connector, "tool", in.Where.Tool, "err", err)
 		return Decision{Effect: Deny, Reason: "The policy check failed."}
 	case d.Effect == Deny && d.Reason == "":
 		d.Reason = "Denied by policy."

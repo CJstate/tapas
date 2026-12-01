@@ -29,7 +29,7 @@ export function popularFirst(templates: Template[]): Template[] {
 export function SampleGallery({ templates }: { templates: Template[] }) {
   const headId = useId()
   const navigate = useNavigate()
-  const list = popularFirst(templates.filter((t) => t.sample))
+  const list = popularFirst(templates.filter((t) => t.sample && !t.hidden))
   if (list.length === 0) return null
 
   const cards = (ts: Template[]) => (

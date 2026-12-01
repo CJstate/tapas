@@ -1,0 +1,87 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useState } from 'react'
+import { getChatStatus, startWorkspace, type ChatStatus, type Workspace } from '../../api'
+import { problemText } from '../../lib/http'
+import { keys, useCreateWorkspace, useWorkspace } from '../../lib/queries'
+
+export const chatStatusKey = ['chat', 'status'] as const
+
+const fetchStatus = async (): Promise<ChatStatus> => (await getChatStatus({ throwOnError: true })).data
+
+/** Whether the person may chat, which template their chat app comes from, and that app's state. */
+export function useChatStatus() {
+  return useQuery({ queryKey: chatStatusKey, queryFn: fetchStatus, staleTime: 30_000 })
+}
+
+/** A new conversation's id: the browser picks it, so the address changes before the server answers. */
+export function newConversationId(): string {
+  return crypto.randomUUID().toLowerCase()
+}
+
+/** The display name of the chat app Home creates. */
+export const CHAT_APP_NAME = 'pi chat'
+
+export type ChatAppState =
+  | { phase: 'idle' }
+  | { phase: 'starting'; ws?: Workspace }
+  | { phase: 'ready' }
+  | { phase: 'failed'; message: string; ws?: Workspace }
+
+/**
+ * The person's chat app, made ready on demand: created when they have none,
+ * started when it is stopped, then followed until it runs. Opening Home
+ * starts nothing; `ensure` runs on the first message, or on loading a
+ * conversation, which needs the app.
+ */
+export function useChatApp() {
+  const qc = useQueryClient()
+  const createApp = useCreateWorkspace()
+  const [state, setState] = useState<ChatAppState>({ phase: 'idle' })
+  const [name, setName] = useState('')
+  // useWorkspace polls while the app settles.
+  const watched = useWorkspace(name, name !== '').data
+
+  useEffect(() => {
+    if (state.phase !== 'starting' || !watched || watched.name !== name) return
+    if (watched.phase === 'Running') {
+      setState({ phase: 'ready' })
+      void qc.invalidateQueries({ queryKey: chatStatusKey })
+    } else if (watched.phase === 'Failed') {
+      setState({ phase: 'failed', message: 'Your chat app did not start. Open it in Apps to see why.', ws: watched })
+    }
+  }, [state.phase, watched, name, qc])
+
+  /** Makes the app ready. create false (a reloaded conversation) does not create one: with none, there is no such conversation. */
+  const ensure = useCallback(async ({ create }: { create: boolean }) => {
+    setState({ phase: 'starting' })
+    try {
+      const s = await qc.fetchQuery({ queryKey: chatStatusKey, queryFn: fetchStatus, staleTime: 0 })
+      if (!s.enabled || !s.template) {
+        setState({ phase: 'failed', message: 'Chat is not available to you.' })
+        return
+      }
+      if (s.app?.phase === 'Running') {
+        setState({ phase: 'ready' })
+        return
+      }
+      let target = s.app?.name
+      if (!target && !create) {
+        setState({ phase: 'failed', message: 'There is no such conversation.' })
+        return
+      }
+      if (target) {
+        const ws = (await startWorkspace({ path: { name: target }, throwOnError: true })).data
+        qc.setQueryData(keys.workspace(target), ws)
+        void qc.invalidateQueries({ queryKey: keys.workspaces, exact: true })
+      } else {
+        target = (await createApp.mutateAsync({ displayName: CHAT_APP_NAME, template: s.template })).name
+      }
+      setName(target)
+    } catch (err) {
+      setState({ phase: 'failed', message: problemText(err) })
+    }
+  }, [qc, createApp])
+
+  const ws = state.phase === 'starting' && watched?.name === name ? watched : undefined
+  return { state: state.phase === 'starting' ? { phase: 'starting' as const, ws } : state, ensure }
+}

@@ -125,7 +125,7 @@ function templateItems(t: Template, go: (to: string) => void): PaletteItem[] {
 /** One Create item per template category, its first template as New app lists them, in the categories' order. */
 export function useCreateItems(): PaletteItem[] {
   const navigate = useNavigate()
-  const templates = (useTemplates().data ?? []).filter((t) => !t.jobOnly)
+  const templates = (useTemplates().data ?? []).filter((t) => !t.jobOnly && !t.hidden)
   const categories = useTemplateCategories().data ?? []
   return groupTemplates(templates, categories).map(({ templates: [t], title }) => ({
     id: `create:${t.name}`,
@@ -149,7 +149,7 @@ export function usePaletteSections(): PaletteSection[] {
   const mine = useWorkspaces().data ?? []
   const shared = useShared().data?.items ?? []
   // Job-only templates run jobs, never apps.
-  const templates = popularFirst((useTemplates().data ?? []).filter((t) => !t.jobOnly))
+  const templates = popularFirst((useTemplates().data ?? []).filter((t) => !t.jobOnly && !t.hidden))
   const apiDocs = useServerInfo().data?.apiDocs ?? false
   const theme = useTheme()
   const feature = useFeaturePalette()

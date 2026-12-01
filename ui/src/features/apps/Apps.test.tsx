@@ -324,3 +324,54 @@ describe('Start and stop from the apps list', () => {
     await waitFor(() => expect(api.count('POST', '/api/workspaces/research-lab/stop')).toBe(1))
   })
 })
+
+describe('the Apps page holds what Home used to', () => {
+  const chatTpl = { ...templates[0], name: 'chat', displayName: 'pi chat', kind: 'chat', category: 'agents', hidden: true, sample: { title: 'Starter project', file: 'samples/pi', command: '' } }
+  const chatApp = ws('pi-chat', 'pi chat', 'Running', allReady(), { kind: 'chat', template: 'chat' })
+
+  it('heads the page with the running count and what needs attention, then the apps', async () => {
+    withApps()
+    renderApp('/apps')
+    expect(await screen.findByText(/^1 app running\./)).toBeTruthy()
+    const attn = await screen.findByRole('region', { name: 'Needs your attention' })
+    expect(within(attn).getByText('Churn dashboard')).toBeTruthy()
+    // The sidebar's Apps item counts it, so a failure is seen on sign-in.
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    expect(within(nav).getByRole('link', { name: 'Apps, 1 waiting' })).toBeTruthy()
+  })
+
+  it('shows Try a sample after the apps, and first of all while there are none', async () => {
+    withApps()
+    const { unmount } = renderApp('/apps')
+    const samples = await screen.findByRole('region', { name: 'Try a sample' })
+    const apps = await screen.findByText('Research lab')
+    expect(apps.compareDocumentPosition(samples) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    unmount()
+    withApps({ 'GET /api/workspaces': { body: { items: [] } }, 'GET /api/shared': { body: { items: [] } } })
+    renderApp('/apps')
+    const first = await screen.findByRole('region', { name: 'Try a sample' })
+    const head = screen.getByRole('heading', { level: 1, name: 'Apps' })
+    expect(head.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('offers no sample of the hidden chat template, and no Open for a chat app', async () => {
+    withApps({ 'GET /api/workspaces': { body: { items: [running, chatApp] } }, 'GET /api/templates': { body: { items: [...templates, chatTpl] } } })
+    renderApp('/apps')
+    const samples = await screen.findByRole('region', { name: 'Try a sample' })
+    expect(within(samples).queryByText('pi chat')).toBeNull()
+    const chat = cardOf('pi chat')
+    expect(within(chat).queryByRole('link', { name: /Open/ })).toBeNull()
+    expect(within(cardOf('Research lab')).getByRole('link', { name: /Open/ })).toBeTruthy()
+  })
+
+  it('leaves the hidden chat template out of the template list and New app', async () => {
+    withApps({ 'GET /api/templates': { body: { items: [...templates, chatTpl] } } })
+    const { unmount } = renderApp('/templates')
+    await screen.findByText('JupyterLab')
+    expect(screen.queryByText('pi chat')).toBeNull()
+    unmount()
+    renderApp('/apps/new')
+    await screen.findByText('JupyterLab')
+    expect(screen.queryByText('pi chat')).toBeNull()
+  })
+})

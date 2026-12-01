@@ -48,6 +48,12 @@ newest release at least 14 days old as of 2026-10-30; no install scripts; `pnpm 
 | @codemirror/lang-sql | 6.10.0 | 2025-09-16 | marijn (sole maintainer and publisher) | github.com/codemirror/lang-sql |
 | @codemirror/legacy-modes | 6.5.5 | 2026-10-07 | marijn (sole maintainer and publisher) | code.haverbeke.berlin/codemirror/legacy-modes |
 | @lezer/highlight | 1.2.5 | 2026-09-28 | marijn (sole maintainer and publisher) | code.haverbeke.berlin/lezer/highlight |
+| ai | 7.0.173 | 2026-11-13 | matheuss, rauchg, matt.straka, vercel-release-bot, zeit-bot | vercel/ai |
+| @ai-sdk/react | 4.0.177 | 2026-11-13 | matheuss, matt.straka | vercel/ai |
+| streamdown | 2.8.0 | 2026-11-17 | matheuss, matt.straka, vercel-release-bot, zeit-bot | vercel/streamdown |
+| motion | 14.14.0 | 2026-11-13 | popmotion, motionone | motiondivision/motion |
+| nanoid | 6.0.2 | 2026-10-05 | ai (sole maintainer) | ai/nanoid |
+| use-stick-to-bottom | 1.1.6 | 2026-06-04 | samdd (sole maintainer) | samdenty/use-stick-to-bottom |
 
 Notes
 - downshift 9.4.0: newest stable (the alpha tags are not used), 4 months old; last releases 9.3.0 to 9.3.6 match GitHub tags, no burst. OSV clean for it and its 8 new transitive packages
@@ -180,3 +186,17 @@ Notes
 - No install scripts. Its one dependency, `@scarf/scarf` 1.4.0 (sole maintainer aviaviavi), exists only to run an analytics `postinstall` (`node ./report.js`) that calls home; the bundle never imports it. It is removed from the tree with the pnpm override `"@scarf/scarf": "-"`, so it is never downloaded. OSV for it was empty too.
 - Only `swagger-ui-bundle.js` and `swagger-ui.css` are used: `scripts/copy-apidocs.mjs` copies them into `dist/apidocs/` at build, and the gateway serves them at `/api/docs/` with `script-src 'self'` (its own initializer replaces the package's inline one; the validator badge, an outside call, is off).
 - After install: `pnpm audit --audit-level=low` clean.
+
+## Chat packages (#29)
+
+- 2026-12-01: ai, @ai-sdk/react and streamdown, and motion, nanoid and use-stick-to-bottom, which AI Elements import. ai 7.0.173 with
+  @ai-sdk/react 4.0.177 is the newest pair at least 14 days old (7.0.179 and 4.0.183, used in the spike, were 11 days old); @ai-sdk/react pins that ai exactly.
+  streamdown 2.8.0 is exactly 14 days old and is the version the spike (#26) checked under the page policy. No install scripts in any of them.
+  AI Elements' `cn` package is not added: the components import cn from src/lib/utils, as the shadcn components already do.
+- cross-spawn is removed by an override (`"cross-spawn": "-"`), as @scarf/scarf is. @ai-sdk/react depends on @ai-sdk/mcp, which depends on cross-spawn ^7.0.6
+  for MCP servers run as local processes, which a browser never does; the build has no import of it. 7.0.6 has a critical advisory (command injection on
+  Windows), and the fixed 7.1.0 was 3 days old.
+- shiki itself is not a dependency: the chat colors code with the @shikijs packages above (features/chat/highlight.ts), so no WebAssembly is fetched. Streamdown's
+  mermaid chunk in the build is an empty stub, since no mermaid plugin is given.
+- OSV, 2026-12-01: batch query of all 241 resolved production packages returned 0 with vulnerabilities apart from react-router 8.4.0
+  (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj), which predates this change. `pnpm audit` reports the same two.

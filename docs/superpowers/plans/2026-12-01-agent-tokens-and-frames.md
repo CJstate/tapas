@@ -64,7 +64,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 ## Slice Map
 | # | Slice | Repos | PRs | Depends on | Journeys |
 |---|---|---|---|---|---|
-| 1 | Keycloak checks on the test cluster | tapas | tapas#A1 | - | none (rationale: check-only; confirms the realm can do what the design assumes before code is written) |
+| 1 | Keycloak checks on the test cluster | tapas | #39 | - | none (rationale: check-only; confirms the realm can do what the design assumes before code is written) |
 | 2 | Architecture registries | tapas | tapas#A2 | Slice 1 | none (rationale: docs scaffolding of promoted patterns and contracts) |
 | 3 | Warn about offline_access in sign-in (expand) | tapas | tapas#A3 | Slice 2 | none (rationale: compat step of a breaking contract; operators see the warning before the refusal ships) |
 | 4 | Upgrade notes for offline_access (migrate) | tapas | tapas#A4 | Slice 3 | none (rationale: docs that move installs off the old form) |
@@ -95,7 +95,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 1: Keycloak checks on the test cluster
 **Goal:** Every Keycloak assumption the broker design rests on is checked against the test cluster's realm with `curl`, and the outcomes are written into the broker spec before any code depends on them.
 **Repos / branches:** tapas: `slice/agent-tokens-01-keycloak-checks` (base: `docs/frames-and-agent-token-broker-specs`)
-**PRs:** tapas#A1 "Keycloak checks for the agent token broker"
+**PRs:** #39 "Keycloak checks for the agent token broker"
 **Depends on:** -
 **Contracts touched:** What Tapas asks of the identity provider with the switch on
 **Docs updated:** `docs/superpowers/specs/2026-11-30-agent-token-broker-design.md` (One revocation, several tokens; Config `agentTokens` default scope; Design Risks rows the checks answer), `docs/superpowers/specs/2026-11-30-agent-token-broker-design.keycloak-checks.md` (new)
@@ -152,6 +152,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | entries | `grep -c '^### ' docs/architecture/patterns.md docs/architecture/contracts.md` | 26 patterns; one contract entry per promoted contract row of both specs |
 | pointer | `cat AGENTS.md` | the contracts pointer sentence |
 | docs | `make docs` | builds (no site page changes, so unchanged count) |
+
+**Evidence (2026-12-01):** `grep -c '^### '`: patterns.md 26, contracts.md 20 (every `Promote? = yes` row of both specs, headings compared verbatim by script); `cat AGENTS.md`: the pointer sentence; task review approved (spot-checked nine contract entries against code). `make docs` not run here: local Node v22.23.1 is below Astro's >=22.23.4, and this slice changes nothing under `site/`; CI's Docs build is the check.
 
 ### Task 2: Write patterns.md, contracts.md and the AGENTS.md pointer
 **Rating:** routine

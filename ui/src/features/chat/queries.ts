@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
-import { getChatStatus, startWorkspace, type ChatStatus, type Workspace } from '../../api'
-import { problemText } from '../../lib/http'
+import { getChatStatus, listChatConversations, startWorkspace, type ChatStatus, type Workspace } from '../../api'
+import { ApiError, problemText } from '../../lib/http'
 import { keys, useCreateWorkspace, useWorkspace } from '../../lib/queries'
 
 export const chatStatusKey = ['chat', 'status'] as const
@@ -84,4 +84,38 @@ export function useChatApp() {
 
   const ws = state.phase === 'starting' && watched?.name === name ? watched : undefined
   return { state: state.phase === 'starting' ? { phase: 'starting' as const, ws } : state, ensure }
+}
+
+export const conversationsKey = ['chat', 'conversations'] as const
+
+/** The person's saved conversations, the most recent first. Their chat app must run to list them. */
+export function useChatConversations(enabled: boolean) {
+  return useQuery({
+    queryKey: conversationsKey,
+    enabled,
+    retry: false,
+    queryFn: async () => (await listChatConversations({ throwOnError: true })).data.items,
+  })
+}
+
+/** The reasons of the chat problems the UI acts on (the gateway's message codes). */
+export const Reason = {
+  NotRunning: 'ChatNotRunning',
+  NoApp: 'ChatNoApp',
+  Busy: 'ChatBusy',
+} as const
+
+/**
+ * A chat problem's reason, from a failed API call (ApiError) or a failed
+ * send in useChat (the AI SDK's error, which carries the response body).
+ */
+export function reasonOf(err: unknown): string | undefined {
+  if (err instanceof ApiError) return err.body.reason
+  const body = (err as { responseBody?: unknown } | null)?.responseBody
+  if (typeof body !== 'string') return undefined
+  try {
+    return (JSON.parse(body) as { reason?: string }).reason
+  } catch {
+    return undefined
+  }
 }

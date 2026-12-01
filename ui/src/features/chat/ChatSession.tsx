@@ -5,7 +5,7 @@
 import { useChat } from '@ai-sdk/react'
 import { useQuery } from '@tanstack/react-query'
 import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router'
 import type { LinkSafetyModalProps } from 'streamdown'
@@ -16,12 +16,13 @@ import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-e
 import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/components/ai-elements/tool'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Banner } from '../../components/Banner'
+import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Confirm } from '../../components/Confirm'
 import { ApiError, problemText } from '../../lib/http'
 import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
-import { useChatApp } from './queries'
+import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
 
 /** What the composer, which Home owns, needs from the conversation. */
@@ -92,6 +93,16 @@ function LinkConfirm({ isOpen, url, onConfirm, onClose }: LinkSafetyModalProps) 
 
 const LINKS = { enabled: true, onLinkCheck: ownAddress, renderModal: (p: LinkSafetyModalProps) => <LinkConfirm {...p} /> }
 
+/** A failed send or reply, in words a person can act on, and what trying again does. */
+export function failureOf(err: Error, reason: string | undefined): { text: string; label: string; action: 'follow' | 'reconnect' | 'retry' } {
+  if (reason === Reason.Busy) return { text: errorWords(err), label: 'Follow the reply', action: 'follow' }
+  // fetch's own failure: the browser lost the connection, the gateway never answered.
+  if (err.name === 'TypeError') return { text: 'The connection to your chat app dropped.', label: 'Reconnect', action: 'reconnect' }
+  // A refused request (too many replies at once, pi failed), or the reply's
+  // own error (the model refused, a rate limit, pi stopped): pi's words.
+  return { text: errorWords(err), label: 'Try again', action: 'retry' }
+}
+
 /** A tool call's result as pi gave it to the model: its text blocks, else the whole value. */
 function outputOf(p: DynamicToolUIPart): unknown {
   if (p.state !== 'output-available') return undefined
@@ -149,18 +160,27 @@ export default function ChatSession({ id, first, onControls }: Props) {
   const fresh = first !== undefined
   const app = useChatApp()
   const ready = app.state.phase === 'ready'
+  // Whether the last GET .../stream found a reply to follow (204: none).
+  const resumed = useRef(false)
   const transport = useMemo(
     () =>
       new DefaultChatTransport<UIMessage>({
+        fetch: async (input, init) => {
+          const resp = await globalThis.fetch(input, init)
+          if (String(input).endsWith('/stream')) resumed.current = resp.status !== 204
+          return resp
+        },
         api: `/api/chat/conversations/${id}/messages`,
         headers: HEADERS,
         // Pi keeps the conversation: only the new message is sent.
         prepareSendMessagesRequest: ({ messages }) => ({ body: { text: textOf(messages.at(-1)) } }),
+        // A reply streaming now is followed from its start.
+        prepareReconnectToStreamRequest: () => ({ api: `/api/chat/conversations/${id}/stream` }),
       }),
     [id],
   )
   const chat = useChat({ id, transport })
-  const { messages, setMessages, sendMessage, status, error } = chat
+  const { messages, setMessages, sendMessage, regenerate, resumeStream, clearError, status, error } = chat
   // The last reply announced to screen readers (see below).
   const announced = useRef<string>(undefined)
 
@@ -190,6 +210,51 @@ export default function ChatSession({ id, first, onControls }: Props) {
     setLoaded(true)
   }, [history.data, loaded, setMessages])
 
+  // A reply that was streaming when the conversation loaded (a reload, or a
+  // dropped connection) is followed from its start. One that ended before
+  // it could be followed is in the saved conversation instead.
+  const refetchHistory = history.refetch
+  const follow = useCallback(async () => {
+    resumed.current = false
+    await resumeStream()
+    if (resumed.current) return
+    const saved = await refetchHistory()
+    if (saved.data) setMessages(saved.data.messages as UIMessage[])
+  }, [resumeStream, refetchHistory, setMessages])
+  const followed = useRef(false)
+  useEffect(() => {
+    if (!loaded || !history.data?.replying || followed.current) return
+    followed.current = true
+    void follow()
+  }, [loaded, history.data, follow])
+
+  // After a dropped connection: the saved conversation, and the reply if it
+  // is still streaming.
+  const reconnect = async () => {
+    clearError()
+    const saved = await refetchHistory()
+    if (!saved.data) return
+    setMessages(saved.data.messages as UIMessage[])
+    if (saved.data.replying) await follow()
+  }
+
+  // A chat app that stopped while the page was open (idle), or was
+  // deleted, is started again, and the message sent once it runs.
+  const reason = error ? reasonOf(error) : undefined
+  const [restarting, setRestarting] = useState(false)
+  const ensure = app.ensure
+  useEffect(() => {
+    if (reason !== Reason.NotRunning && reason !== Reason.NoApp) return
+    clearError()
+    setRestarting(true)
+    void ensure({ create: true })
+  }, [reason, clearError, ensure])
+  useEffect(() => {
+    if (!restarting || !ready) return
+    setRestarting(false)
+    void regenerate()
+  }, [restarting, ready, regenerate])
+
   // A message waits here until the app runs and the history is in, then goes.
   // The first message starts here; one sent after a failed start tries again.
   const [pending, setPending] = useState<string | undefined>(first)
@@ -201,7 +266,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
 
   const failed = app.state.phase === 'failed'
   const streaming = status === 'submitted' || status === 'streaming'
-  const busy = streaming || (!failed && (pending !== undefined || !loaded)) || (!fresh && history.isError)
+  const busy = streaming || restarting || (!failed && (pending !== undefined || !loaded)) || (!fresh && history.isError)
 
   const controls = useRef<ChatControls>(null!)
   controls.current = {
@@ -219,6 +284,19 @@ export default function ChatSession({ id, first, onControls }: Props) {
   useEffect(() => {
     onControls({ ...controls.current })
   }, [busy, streaming, failed, onControls])
+
+  const failure = error && !restarting ? failureOf(error, reason) : undefined
+  const act = failure && {
+    follow: () => {
+      clearError()
+      void follow()
+    },
+    reconnect: () => void reconnect(),
+    retry: () => {
+      clearError()
+      void regenerate()
+    },
+  }[failure.action]
 
   // The header shows the conversation's title.
   const firstText = first ?? textOf(messages.find((m) => m.role === 'user'))
@@ -264,7 +342,16 @@ export default function ChatSession({ id, first, onControls }: Props) {
           )}
           {app.state.phase === 'failed' && (
             <Banner tone="err" title={app.state.message}>
-              {app.state.ws ? <Link to={`/apps/${encodeURIComponent(app.state.ws.name)}`}>Open your chat app</Link> : <Link to="/">Start a new chat</Link>}
+              {app.state.ws ? (
+                <span className="chat-actions">
+                  <Button size="sm" onClick={() => void app.ensure({ create: false })}>
+                    Try again
+                  </Button>
+                  <Link to={`/apps/${encodeURIComponent(app.state.ws.name)}`}>Open your chat app</Link>
+                </span>
+              ) : (
+                <Link to="/">Start a new chat</Link>
+              )}
             </Banner>
           )}
           {missing && (
@@ -273,7 +360,13 @@ export default function ChatSession({ id, first, onControls }: Props) {
             </Banner>
           )}
           {history.isError && !missing && <Banner tone="err" title={problemText(history.error)} />}
-          {error && <Banner tone="err" title={errorWords(error)} />}
+          {failure && (
+            <Banner tone="err" title={failure.text}>
+              <Button size="sm" onClick={act}>
+                {failure.label}
+              </Button>
+            </Banner>
+          )}
         </ConversationContent>
         <ConversationScrollButton />
       </Conversation>

@@ -5,7 +5,7 @@ import type { AgentStatus, ChatStatus } from '../../api'
 import { location, mockApi, renderApp, type Reply } from '../../test/api'
 import { allReady, me, stepsAt, templates, ws } from '../../test/fixtures'
 import { greeting } from './ChatHome'
-import { ownAddress } from './ChatSession'
+import { failureOf, ownAddress } from './ChatSession'
 import { titleOf } from './shell'
 
 const CONV = '11111111-2222-4333-8444-555555555555'
@@ -32,7 +32,9 @@ const reply = (text: string) =>
     { type: 'finish', finishReason: 'stop' },
   )
 
-function api(status: ChatStatus, more: Record<string, Reply | Reply[] | ((c: { path: string; body: unknown }) => Reply)> = {}, who: AgentStatus = agent) {
+type Answer = Reply | ((c: { path: string; body: unknown }) => Reply)
+
+function api(status: ChatStatus, more: Record<string, Answer | Answer[]> = {}, who: AgentStatus = agent) {
   return mockApi({
     'GET /api/me': { body: me },
     'GET /api/chat/status': { body: status },
@@ -301,6 +303,190 @@ describe('links in a reply', () => {
     expect(ownAddress(`${window.location.origin}/u/alice/sales/`)).toBe(true)
     expect(ownAddress('https://example.com/u/alice/sales/')).toBe(false)
     expect(ownAddress('javascript:alert(1)')).toBe(false)
+  })
+})
+
+const conv = (messages: object[], replying = false) => ({ body: { id: CONV, messages, ...(replying ? { replying: true } : {}) } })
+const asked = { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Tell me about tapas' }] }
+const answered = { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Small plates.', state: 'done' }] }
+const running = { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } } as const
+
+describe('a conversation that goes wrong, or is reloaded mid-reply', () => {
+  it('follows a reply that was streaming when the page reloaded', async () => {
+    const calls = api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: conv([asked], true),
+      [`GET /api/chat/conversations/${CONV}/stream`]: reply('Tapas are small plates.'),
+    })
+    renderApp(`/chat/${CONV}`)
+    const l = await log()
+    expect(await l.findByText('Tapas are small plates.')).toBeTruthy()
+    expect(l.getAllByText('Tell me about tapas')).toHaveLength(1)
+    expect(calls.count('POST', `/api/chat/conversations/${CONV}/messages`)).toBe(0)
+  })
+
+  it('shows the saved reply when it ended before it could be followed', async () => {
+    api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: [conv([asked], true), conv([asked, answered])],
+      [`GET /api/chat/conversations/${CONV}/stream`]: { status: 204 },
+    })
+    renderApp(`/chat/${CONV}`)
+    expect(await (await log()).findByText('Small plates.')).toBeTruthy()
+  })
+
+  it('starts a chat app that stopped while the page was open, then sends the message', async () => {
+    let phase = 'Running'
+    const calls = api(
+      { enabled: true, template: 'chat' },
+      {
+        'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', app: { name: 'pi-chat', phase } } }),
+        [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+        [`POST /api/chat/conversations/${CONV}/messages`]: [
+          () => {
+            phase = 'Stopped'
+            return { status: 409, body: { title: 'Your chat app is not running. Start it, then try again.', reason: 'ChatNotRunning' } }
+          },
+          reply('Back again.'),
+        ],
+        'POST /api/workspaces/pi-chat/start': () => {
+          phase = 'Running'
+          return { body: chatApp('Starting') }
+        },
+        'GET /api/workspaces/pi-chat': () => ({ body: chatApp(phase) }),
+        'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'And churros?{Enter}')
+    const l = await log()
+    expect(await l.findByText('Back again.', {}, { timeout: 3000 })).toBeTruthy()
+    expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(1)
+    expect(calls.count('POST', `/api/chat/conversations/${CONV}/messages`)).toBe(2)
+    expect(l.getAllByText('And churros?')).toHaveLength(1)
+    expect(screen.queryByText(/not running/)).toBeNull()
+  })
+
+  it.each([
+    ['too many replies at once', { status: 429, body: { title: 'Too many conversations are replying at once. Wait for one to finish, then try again.', reason: 'ChatTooMany' } }, /Too many conversations/],
+    ['pi failed', { status: 502, body: { title: 'Your chat app did not answer. Try again in a moment.', reason: 'ChatUnavailable' } }, /did not answer/],
+    ['the model refused', sse({ type: 'start', messageId: 'm1' }, { type: 'error', errorText: 'The model refused: rate limit reached.' }), /rate limit reached/],
+    ['pi stopped mid-reply', sse({ type: 'start', messageId: 'm1' }, { type: 'error', errorText: 'Pi stopped before the reply was finished.' }), /Pi stopped before/],
+  ])('says so when %s, and tries again on ask', async (_, first, words) => {
+    const calls = api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+      [`POST /api/chat/conversations/${CONV}/messages`]: [first as Reply, reply('Second time lucky.')],
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'And churros?{Enter}')
+    expect(await screen.findByText(words)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    const l = await log()
+    expect(await l.findByText('Second time lucky.')).toBeTruthy()
+    expect(l.getAllByText('And churros?')).toHaveLength(1)
+    const sent = calls.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/messages')).map((c) => c.body)
+    expect(sent).toEqual([{ text: 'And churros?' }, { text: 'And churros?' }])
+  })
+
+  it('reconnects after a dropped connection, with the saved reply', async () => {
+    api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: [conv([asked, answered]), conv([asked, answered, { ...asked, id: 'u2', parts: [{ type: 'text', text: 'And churros?' }] }, { ...answered, id: 'a2', parts: [{ type: 'text', text: 'Fried dough.', state: 'done' }] }])],
+      [`POST /api/chat/conversations/${CONV}/messages`]: () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'And churros?{Enter}')
+    expect(await screen.findByText('The connection to your chat app dropped.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(await (await log()).findByText('Fried dough.')).toBeTruthy()
+  })
+
+  it('follows the reply another tab is streaming', async () => {
+    api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+      [`POST /api/chat/conversations/${CONV}/messages`]: { status: 409, body: { title: 'A reply is still streaming. Wait for it to finish, or stop it.', reason: 'ChatBusy' } },
+      [`GET /api/chat/conversations/${CONV}/stream`]: reply('From the other tab.'),
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'And churros?{Enter}')
+    expect(await screen.findByText(/still streaming/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Follow the reply' }))
+    expect(await (await log()).findByText('From the other tab.')).toBeTruthy()
+  })
+
+  it('starts a chat app that failed to start again on ask', async () => {
+    const calls = api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Stopped' } },
+      {
+        'POST /api/workspaces/pi-chat/start': { body: chatApp('Starting') },
+        'GET /api/workspaces/pi-chat': { body: chatApp('Failed') },
+        'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    expect(await screen.findByText(/did not start/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(2))
+  })
+
+  it('names the action for each failure', () => {
+    expect(failureOf(new TypeError('Failed to fetch'), undefined).action).toBe('reconnect')
+    expect(failureOf(new Error('{"title":"A reply is still streaming."}'), 'ChatBusy')).toMatchObject({ action: 'follow', text: 'A reply is still streaming.' })
+    expect(failureOf(new Error('The model refused.'), undefined)).toMatchObject({ action: 'retry', text: 'The model refused.' })
+  })
+})
+
+describe('past conversations', () => {
+  const items = [
+    { id: CONV, title: 'Tell me about tapas', createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:05:00Z' },
+    { id: '22222222-2222-4333-8444-555555555555', title: 'Chart sales by month', createdAt: '2026-11-30T10:00:00Z', updatedAt: '2026-11-30T10:05:00Z' },
+  ]
+
+  it('lists them newest first and reopens one', async () => {
+    api(running, {
+      'GET /api/chat/conversations': { body: { items } },
+      [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+      'GET /api/chat/conversations/22222222-2222-4333-8444-555555555555': conv([{ ...asked, parts: [{ type: 'text', text: 'Chart sales by month' }] }]),
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.click(screen.getByRole('button', { name: 'Past conversations' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Conversations' })
+    const links = await within(sheet).findAllByRole('link')
+    expect(links.map((a) => a.textContent)).toEqual([expect.stringContaining('Tell me about tapas'), expect.stringContaining('Chart sales by month')])
+    expect(links[0].getAttribute('aria-current')).toBe('page')
+    await userEvent.click(links[1])
+    await waitFor(() => expect(location()).toBe('/chat/22222222-2222-4333-8444-555555555555'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(await (await log()).findByText('Chart sales by month')).toBeTruthy()
+  })
+
+  it('says they are kept while the chat app is stopped, and starts it on ask', async () => {
+    let phase = 'Stopped'
+    const calls = api(
+      { enabled: true, template: 'chat' },
+      {
+        'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', app: { name: 'pi-chat', phase } } }),
+        'GET /api/chat/conversations': () =>
+          phase === 'Running' ? { body: { items } } : { status: 409, body: { title: 'Your chat app is not running.', reason: 'ChatNotRunning' } },
+        'POST /api/workspaces/pi-chat/start': () => {
+          phase = 'Running'
+          return { body: chatApp('Starting') }
+        },
+        'GET /api/workspaces/pi-chat': () => ({ body: chatApp(phase) }),
+        'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
+      },
+    )
+    renderApp('/')
+    await userEvent.click(await screen.findByRole('button', { name: 'Past conversations' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Conversations' })
+    expect(await within(sheet).findByText(/conversations are kept/)).toBeTruthy()
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Start your chat app' }))
+    expect(await within(sheet).findByText('Chart sales by month', {}, { timeout: 3000 })).toBeTruthy()
+    expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(1)
   })
 })
 

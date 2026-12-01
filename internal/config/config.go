@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/json"
 	"sigs.k8s.io/yaml"
 
+	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/backup/restic"
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/podspec"
@@ -77,6 +78,9 @@ type Platform struct {
 	Branding BrandingCfg `json:"branding"`
 	// Limits caps what one person may have and run at a time.
 	Limits LimitsCfg `json:"limits"`
+	// AgentTokens lets the gateway hand a coding agent a short-lived token
+	// for another service on the person's behalf; off by default.
+	AgentTokens AgentTokensCfg `json:"agentTokens"`
 	// Workloads is the extra isolation of people's pods (apps, previews and
 	// job runs); off by default.
 	Workloads WorkloadsCfg `json:"workloads"`
@@ -87,6 +91,67 @@ type Platform struct {
 	KeysDir  string     `json:"keysDir,omitempty"`
 	Docker   DockerCfg  `json:"docker"`
 	Process  ProcessCfg `json:"process"`
+}
+
+// AgentTokensCfg turns on the agent token broker and lists the services it
+// may mint tokens for.
+type AgentTokensCfg struct {
+	Enabled  bool                `json:"enabled"`
+	Services []AgentTokenService `json:"services,omitempty"`
+}
+
+// AgentTokenService is one service an agent may ask for a token for.
+type AgentTokenService struct {
+	Name     string `json:"name"`            // what callers ask for: "frames"
+	Audience string `json:"audience"`        // sent as the exchange's audience, and what aud must equal
+	Scope    string `json:"scope,omitempty"` // sent as the exchange's scope (Q54); empty means "openid email" (Q62)
+	// MinTokenScope is the lowest scope of an agent's Tapas token this service is minted for:
+	// "read", "propose" or "read-write"; empty means "read-write" (Q77).
+	MinTokenScope string `json:"minTokenScope,omitempty"`
+}
+
+// DefaultAgentTokenScope is the scope an exchange asks for when a service
+// sets none.
+const DefaultAgentTokenScope = "openid email"
+
+func (c *AgentTokensCfg) applyDefaults() {
+	for i := range c.Services {
+		setStr(&c.Services[i].Scope, DefaultAgentTokenScope)
+		setStr(&c.Services[i].MinTokenScope, string(token.ScopeReadWrite))
+	}
+}
+
+// validate checks the services' shape always, and what the switch needs only
+// when it is on. No message prints a value: auth.oidc holds a secret's path.
+func (c AgentTokensCfg) validate(oidc *OIDC, bad func(key, format string, a ...any)) {
+	if c.Enabled {
+		switch {
+		case oidc == nil:
+			bad("auth.oidc", "required with agentTokens.enabled: the broker exchanges the person's sign-in token at the identity provider")
+		case oidc.ClientSecretFile == "":
+			bad("auth.oidc.clientSecretFile", "required with agentTokens.enabled: the token exchange authenticates with the client secret")
+		}
+		if len(c.Services) == 0 {
+			bad("agentTokens.services", "enabled needs at least one service: tokens would be collected that nothing may use")
+		}
+	}
+	seen := map[string]bool{}
+	for i, s := range c.Services {
+		key := fmt.Sprintf("agentTokens.services[%d].", i)
+		switch {
+		case s.Name == "":
+			bad(key+"name", "required")
+		case seen[s.Name]:
+			bad(key+"name", "repeats an earlier service")
+		}
+		seen[s.Name] = true
+		if s.Audience == "" {
+			bad(key+"audience", "required: the identity provider's client id for the service")
+		}
+		if m := token.Scope(s.MinTokenScope); !m.Valid() || m == token.ScopeAdmin {
+			bad(key+"minTokenScope", "must be read, propose or read-write (admin tokens are made only by a person in the browser)")
+		}
+	}
 }
 
 // LimitsCfg is the admin's caps per person, so one person cannot fill the
@@ -871,6 +936,7 @@ func (p *Platform) applyDefaults() {
 	p.Storage.applyDefaults()
 	p.Branding.applyDefaults()
 	p.Limits.applyDefaults()
+	p.AgentTokens.applyDefaults()
 	if p.Backup.S3 != nil {
 		p.Backup.S3.applyDefaults()
 	}
@@ -1109,6 +1175,7 @@ func (p Platform) Validate() error {
 	}
 	p.Branding.validate(bad)
 	p.Limits.validate(bad)
+	p.AgentTokens.validate(p.Auth.OIDC, bad)
 	p.validateExecutor(bad)
 	if p.Limits.Namespace.IsSet() && p.Namespaces.Mode == "shared" {
 		bad("limits.namespace", "only applies when namespaces.mode is per-user or per-team: in the shared namespace one quota would cap everyone together")

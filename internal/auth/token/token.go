@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,6 +96,14 @@ func (s Scope) Allows(method, p string) bool {
 // Elevated reports whether a token of this scope acts with its owner's admin
 // roles.
 func (s Scope) Elevated() bool { return s == ScopeAdmin }
+
+// AtLeast reports whether s is the same as min or above it, in the order
+// read, propose, read-write, admin. It is false when either is unknown.
+func (s Scope) AtLeast(min Scope) bool {
+	order := []Scope{ScopeRead, ScopePropose, ScopeReadWrite, ScopeAdmin}
+	i, j := slices.Index(order, s), slices.Index(order, min)
+	return i >= 0 && j >= 0 && i >= j
+}
 
 // lastUseEvery is how often a token's last use is written at most.
 const lastUseEvery = time.Minute

@@ -336,3 +336,27 @@ func TestScopeAllows(t *testing.T) {
 		t.Error("an unknown scope allows GET")
 	}
 }
+
+func TestScopeAtLeast(t *testing.T) {
+	order := []token.Scope{token.ScopeRead, token.ScopePropose, token.ScopeReadWrite, token.ScopeAdmin}
+	for i, s := range order {
+		for j, min := range order {
+			if got, want := s.AtLeast(min), i >= j; got != want {
+				t.Errorf("%q.AtLeast(%q) = %v, want %v", s, min, got, want)
+			}
+		}
+	}
+	for _, unknown := range []token.Scope{"", "root", "READ"} {
+		for _, s := range order {
+			if s.AtLeast(unknown) {
+				t.Errorf("%q.AtLeast(unknown %q) = true", s, unknown)
+			}
+			if unknown.AtLeast(s) {
+				t.Errorf("unknown %q.AtLeast(%q) = true", unknown, s)
+			}
+		}
+		if unknown.AtLeast(unknown) {
+			t.Errorf("unknown %q is at least itself", unknown)
+		}
+	}
+}

@@ -26,36 +26,83 @@ const (
 	RequireApproval Effect = "require_approval"
 )
 
-// Input is one tool call as the checker sees it. Identity comes from the
-// verified Tapas token, never from the call's arguments.
+// CheckpointToolCall is the checkpoint of a connector tool call.
+const CheckpointToolCall = "tool_call"
+
+// Input is the document the rules see for one check, the same shape at
+// every checkpoint (who, which agent, where, what, findings). Identity comes
+// from the verified Tapas token, never from the call's arguments; the rules
+// read it as JSON, by the tags below.
 type Input struct {
-	Phase     Phase
-	Person    string
-	Groups    []string
-	Agent     string
-	TokenID   string
-	Connector string
-	Tool      string
-	Write     bool
-	Arguments json.RawMessage
+	Checkpoint string `json:"checkpoint"`
+	Phase      Phase  `json:"phase"`
+	Who        Who    `json:"who"`
+	Agent      Agent  `json:"agent"`
+	Where      Where  `json:"where"`
+	What       What   `json:"what"`
+	// Findings are what detectors spotted in What. No detector runs yet, so
+	// it is always empty; rules may already match on it.
+	Findings []Finding `json:"findings"`
+	// Approval is the approved plan being applied: set in PhaseApply only.
+	Approval *Approval `json:"approval,omitempty"`
 }
 
-// Decision is a checker's answer. Reason is shown to the agent on a deny.
+// Who is the person an agent acts for, and their groups.
+type Who struct {
+	Person string   `json:"person"`
+	Groups []string `json:"groups"`
+}
+
+// Agent is what made the call: the coding agent app (empty for a personal
+// token), the token, and what the MCP client calls itself (display only,
+// the client chooses it). Scheduled is true for a job's token.
+type Agent struct {
+	Name      string `json:"name"`
+	App       string `json:"app"`
+	Token     string `json:"token"`
+	Client    string `json:"client"`
+	Scheduled bool   `json:"scheduled"`
+}
+
+// Where is the connector, its tool, and the tool's mode ("read" or "write")
+// as the admin set it.
+type Where struct {
+	Connector string `json:"connector"`
+	Tool      string `json:"tool"`
+	Mode      string `json:"mode"`
+}
+
+// What is the content of the call: its arguments, a JSON object.
+type What struct {
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// Finding is one thing a detector spotted: which detector, and where in
+// the input (a JSON path).
+type Finding struct {
+	Detector string `json:"detector"`
+	Path     string `json:"path"`
+}
+
+// Approval is the plan whose apply is being checked, and who approved it.
+type Approval struct {
+	Plan string `json:"plan"`
+	By   string `json:"by"`
+}
+
+// Decision is a checker's answer. Reason is shown to the person on a deny.
+// Rules are the titles of the rules that decided it, and Revision the rule
+// set's, for the audit log.
 type Decision struct {
-	Effect Effect
-	Reason string
+	Effect   Effect
+	Reason   string
+	Rules    []string
+	Revision string
 }
 
 // Checker decides whether a tool call may go ahead.
 type Checker interface {
 	Check(ctx context.Context, in Input) (Decision, error)
-}
-
-// AllowAll allows every call: the default when no policy is configured.
-type AllowAll struct{}
-
-func (AllowAll) Check(context.Context, Input) (Decision, error) {
-	return Decision{Effect: Allow}, nil
 }
 
 // Evaluate asks c about in and fails closed: a nil checker, an error or an

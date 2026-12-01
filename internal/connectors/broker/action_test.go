@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -114,7 +115,7 @@ func TestPlanningRepeatsTheCallsChecks(t *testing.T) {
 			}
 		})
 	}
-	if seen.Phase != policy.PhasePropose || !seen.Write || seen.Tool != "post" {
+	if seen.Phase != policy.PhasePropose || seen.Where.Mode != "write" || seen.Where.Tool != "post" || seen.Approval != nil {
 		t.Fatalf("policy saw %+v", seen)
 	}
 }
@@ -139,6 +140,83 @@ func TestApplyingSendsTheStoredArgumentsOnce(t *testing.T) {
 	var d map[string]any
 	if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != "ok" || d["mode"] != "write" || d["policy"] != "allow" ||
 		rows[0].Actor != "alice" || !rows[0].Allowed {
+		t.Fatalf("rows %+v", rows)
+	}
+}
+
+// recording allows every call and keeps what it was asked.
+type recording struct {
+	mu   sync.Mutex
+	seen []policy.Input
+}
+
+func (r *recording) Check(_ context.Context, in policy.Input) (policy.Decision, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seen = append(r.seen, in)
+	return policy.Decision{Effect: policy.Allow, Rules: []string{}, Revision: "rev-1"}, nil
+}
+
+// Applying asks the policy as the plan's owner with the approval, and names
+// the agent that proposed the call, as stored with the plan: an agent the
+// rules deny cannot get a call made by having it approved.
+func TestApplyingTellsThePolicyWhoProposedAndThatItIsApproved(t *testing.T) {
+	t.Parallel()
+	r := &recording{}
+	f := newFixture(t, options{policy: r})
+	agent := writer()
+	agent.Token.App = &token.App{Namespace: "ns", Name: "helper-1", Short: "helper"}
+	agent.AgentApp, agent.Agent = true, "helper"
+	pl, err := as(f, agent).Plan(ctx, proposal(`{"text":"hello"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := as(f, owner()).Apply(ctx, pl.Proposal); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.seen) != 2 {
+		t.Fatalf("asked %d times: %+v", len(r.seen), r.seen)
+	}
+	planned, applied := r.seen[0], r.seen[1]
+	wantAgent := policy.Agent{Name: "helper", App: "helper-1", Token: "t-1", Client: "claude-code"}
+	if planned.Phase != policy.PhasePropose || planned.Agent != wantAgent || planned.Approval != nil {
+		t.Fatalf("planning saw %+v", planned)
+	}
+	if applied.Phase != policy.PhaseApply || applied.Agent != wantAgent || applied.Approval == nil || applied.Approval.By != "alice" ||
+		applied.Who.Person != "alice" || string(applied.What.Arguments) != `{"text":"hello"}` || applied.Where != planned.Where {
+		t.Fatalf("applying saw %+v (approval %+v)", applied, applied.Approval)
+	}
+	// The agent cannot choose what the apply is told: the param is the
+	// planner's, whatever the proposal carried.
+	p := proposal(`{}`)
+	p.Params["agent"] = `{"name":"someone-else"}`
+	pl, err = as(f, agent).Plan(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := as(f, owner()).Apply(ctx, pl.Proposal); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.seen[len(r.seen)-1].Agent; got != wantAgent {
+		t.Fatalf("applying saw agent %+v", got)
+	}
+}
+
+// A plan whose record of the proposing agent cannot be read is not made:
+// the policy could not be told who asked for it.
+func TestApplyingAnUnreadableProposerDenies(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, options{})
+	pl, err := as(f, writer()).Plan(ctx, proposal(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl.Params["agent"] = "{not json"
+	if err := as(f, owner()).Apply(ctx, pl.Proposal); err == nil || len(f.fake.Calls()) != 0 {
+		t.Fatalf("applied: %v, calls %v", err, f.fake.Calls())
+	}
+	var d map[string]any
+	if rows := callRows(t, f.db); len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != "denied_policy" || rows[0].Allowed {
 		t.Fatalf("rows %+v", rows)
 	}
 }

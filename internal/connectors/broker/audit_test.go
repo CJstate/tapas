@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,14 @@ func TestEachOutcomeWritesOneRow(t *testing.T) {
 			detail: map[string]any{"tool": "echo", "outcome": "denied_token", "agent": "helper-1"}},
 		{name: "denied_authz", caller: bob, tool: "fake__echo", args: `{}`, allowed: false,
 			detail: map[string]any{"tool": "echo", "outcome": "denied_authz"}},
+		{name: "rules and revision", o: options{policy: decided{policy.Decision{Effect: policy.Allow, Rules: []string{}, Revision: "rev-1"}}}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: true,
+			detail: map[string]any{"tool": "echo", "mode": "read", "outcome": "ok", "policy": "allow", "policyRevision": "rev-1"}},
+		{name: "denying rules", o: options{policy: decided{policy.Decision{Effect: policy.Deny, Reason: "No.", Rules: []string{"A", "B"}, Revision: "rev-2"}}}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: false,
+			detail: map[string]any{"tool": "echo", "mode": "read", "outcome": "denied_policy", "policy": "deny", "policyRules": []any{"A", "B"}, "policyRevision": "rev-2"}},
+		{name: "rules asking approval of a plan", o: options{policy: decided{policy.Decision{Effect: policy.RequireApproval, Rules: []string{"Held"}, Revision: "rev-3"}}}, caller: proposing(writer()), tool: "fake__post", args: `{}`, allowed: true,
+			detail: map[string]any{"tool": "post", "mode": "write", "outcome": "proposed", "policy": "require_approval", "policyRules": []any{"Held"}, "policyRevision": "rev-3", "plan": plans.StoredID("h-1")}},
+		{name: "rules denying a plan", o: options{policy: decided{policy.Decision{Effect: policy.Deny, Reason: "No.", Rules: []string{"Never"}, Revision: "rev-4"}}}, caller: proposing(writer()), tool: "fake__post", args: `{}`, allowed: false,
+			detail: map[string]any{"tool": "post", "mode": "write", "outcome": "denied_policy", "policy": "deny", "policyRules": []any{"Never"}, "policyRevision": "rev-4"}},
 		{name: "denied_policy", o: options{policy: denyAll{&seen}}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: false,
 			detail: map[string]any{"tool": "echo", "mode": "read", "outcome": "denied_policy", "policy": "deny"}},
 		{name: "not_connected", o: options{tokens: connectorstest.StaticToken("")}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: true,
@@ -142,12 +151,17 @@ func TestEachOutcomeWritesOneRow(t *testing.T) {
 			if err := json.Unmarshal(r.Detail, &got); err != nil {
 				t.Fatal(err)
 			}
-			if !maps.Equal(got, want) {
+			if !reflect.DeepEqual(got, want) {
 				t.Errorf("detail\n got %v\nwant %v", got, want)
 			}
 		})
 	}
 }
+
+// decided answers d to every call.
+type decided struct{ d policy.Decision }
+
+func (c decided) Check(context.Context, policy.Input) (policy.Decision, error) { return c.d, nil }
 
 // Listing tools records nothing.
 func TestListingWritesNoRow(t *testing.T) {

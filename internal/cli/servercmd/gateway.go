@@ -215,7 +215,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		outageGrace = oidc.OutageGrace.Duration
 	}
 	fp := on.fingerprinter
-	conns, err := wiring.Connectors(platform.Connectors, db, sessionsKey, on.sessionsKeyLasting, platform.MCP.PublicURL)
+	conns, err := wiring.Connectors(ctx, platform.Connectors, db, sessionsKey, on.sessionsKeyLasting, platform.MCP.PublicURL)
 	if err != nil {
 		return err
 	}
@@ -302,6 +302,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		MCP:             platform.MCP,
 		Connectors:      conns.Registry,
 		ConnectorTokens: connTokens,
+		ConnectorPolicy: conns.Policy,
 		ConnectorVault:  conns.Vault,
 		ConnectorSignIn: conns.SignIn,
 		ConnectorHTTP:   httpx.Guard{PublicOnly: true, Internal: platform.Connectors.InternalHosts}.Client(),

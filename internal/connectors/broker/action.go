@@ -27,6 +27,11 @@ const (
 	urlParam       = "url"
 )
 
+// agentParam is the proposal's parameter that records the agent that
+// proposed the call (policy.Agent as JSON), so the policy is told of it
+// again when the owner's approval applies the call.
+const agentParam = "agent"
+
 // Action is the connector-call catalog action (D18): planning a write
 // repeats the call's checks and asks the policy, and applying an approved
 // one checks again and forwards exactly the stored arguments once.
@@ -72,17 +77,18 @@ func (a *CallAction) Plan(ctx context.Context, p actions.Proposal) (actions.Plan
 		}
 	}
 	if r, ok := ctx.Value(planReportKey{}).(*planReport); ok {
-		r.outcome, r.policy = c.outcome, c.policy
+		r.outcome, r.decision = c.outcome, c.decision
 	}
 	if res != nil {
 		return actions.Planned{}, refusal(c, res)
 	}
 	var args bytes.Buffer
-	_ = json.Compact(&args, c.args) // checked by resolve
+	_ = json.Compact(&args, c.args)             // checked by resolve
+	agent, _ := json.Marshal(agentOf(c.caller)) // strings and a bool: cannot fail
 	return actions.Planned{
 		Proposal: actions.Proposal{
 			Action: actions.ConnectorCall, Target: p.Target, Owner: c.caller.Principal.ID,
-			Params: map[string]string{argumentsParam: args.String(), connectorParam: c.conn.ID, urlParam: c.conn.URL},
+			Params: map[string]string{argumentsParam: args.String(), connectorParam: c.conn.ID, urlParam: c.conn.URL, agentParam: string(agent)},
 		},
 		TargetName: c.conn.Name, Summary: c.conn.Name + ": " + c.tool, Changes: changes,
 		Destructive: destructive(c.mode, c.listed),
@@ -119,7 +125,7 @@ func (a *CallAction) Apply(ctx context.Context, p actions.Proposal) error {
 func (a *CallAction) newCall(ctx context.Context, ph phase, p actions.Proposal) *call {
 	return &call{
 		phase: ph, caller: a.callerOf(ctx), name: p.Target, args: json.RawMessage(p.Params[argumentsParam]), started: a.b.c.Now(),
-		approved: approvedConnector{ID: p.Params[connectorParam], URL: p.Params[urlParam]},
+		approved: approvedConnector{ID: p.Params[connectorParam], URL: p.Params[urlParam]}, proposer: p.Params[agentParam],
 	}
 }
 

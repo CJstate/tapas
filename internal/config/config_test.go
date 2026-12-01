@@ -715,11 +715,11 @@ func TestConnectorsAreOffByDefaultAndNeedAPublicURLAndMCP(t *testing.T) {
 	if p.Connectors.Enabled || len(p.Connectors.InternalHosts) != 0 {
 		t.Fatalf("connectors = %+v", p.Connectors)
 	}
-	p, err = load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nmcp:\n  enabled: true\nconnectors:\n  enabled: true\n  internalHosts: [mcp-slack.tapas.svc]\n")
+	p, err = load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nmcp:\n  enabled: true\nconnectors:\n  enabled: true\n  internalHosts: [mcp-slack.tapas.svc]\n  policy:\n    rulesDir: /etc/javo-policy\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.Connectors.Enabled || p.Connectors.InternalHosts[0] != "mcp-slack.tapas.svc" {
+	if !p.Connectors.Enabled || p.Connectors.InternalHosts[0] != "mcp-slack.tapas.svc" || p.Connectors.Policy.RulesDir != "/etc/javo-policy" {
 		t.Fatalf("connectors = %+v", p.Connectors)
 	}
 	// The OAuth redirect address is built from the public URL, never from a
@@ -730,6 +730,14 @@ func TestConnectorsAreOffByDefaultAndNeedAPublicURLAndMCP(t *testing.T) {
 	// Agents reach connectors only through the MCP endpoint.
 	if _, err := load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nconnectors:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "mcp.enabled") {
 		t.Fatalf("connectors without the MCP endpoint: %v", err)
+	}
+	// Every connector call is checked against the rules: there are none to
+	// check against without a directory to read them from.
+	base := "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nmcp:\n  enabled: true\nconnectors:\n  enabled: true\n"
+	for _, policy := range []string{"", "  policy:\n    rulesDir: relative/rules\n"} {
+		if _, err := load(t, base+policy); err == nil || !strings.Contains(err.Error(), "connectors.policy.rulesDir") {
+			t.Errorf("connectors with policy %q: %v", policy, err)
+		}
 	}
 	for _, host := range []string{`""`, "http://mcp.tapas.svc", "mcp.tapas.svc:8080", "mcp.tapas.svc/mcp", `"two words"`} {
 		_, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  internalHosts: ["+host+"]\n")

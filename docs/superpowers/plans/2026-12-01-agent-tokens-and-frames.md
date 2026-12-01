@@ -1,0 +1,1118 @@
+# Agent token broker and Frames integration Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** With an admin switch on, Tapas keeps one sealed Keycloak offline token per person and a gateway broker mints short-lived, single-audience tokens from it, and every pi and Claude Code app gets a read-only `frames` MCP server that calls Nebari Frames as its person through the helper sidecar and that broker.
+
+**Architecture:** A second `prompt=none` request after each sign-in collects an offline token, which `internal/store` keeps sealed in `person_offline_tokens` under a per-person write lock and a database-clock refresh lease. `internal/gateway/agenttoken` refreshes it and exchanges (RFC 8693) for the audience listed in `agentTokens.services`, behind `authprovider.OfflineMinter` implemented by `authoidc`; revocations wait in `person_offline_revocations` until Keycloak gives a final answer, and a janitor and a switch-off `Purge` end tokens at Keycloak. The Frames endpoint `/frames/mcp` (outside `/api/`, behind `RequireAgentToken`) forwards `list_frames` and `get_frame` to Frames with the broker's token; agents reach it at the helper's `/frames` route, so the agent container holds no credential.
+
+**Tech Stack:** Go (module `github.com/nebari-dev/javo`), goose + sqlc on SQLite and Postgres, Tink AEAD, go-oidc v3.21.0, golang.org/x/oauth2 v0.37.0, huma, go-sdk (MCP) v1.8.0, React + vitest (UI), Node `node --test` (pod scripts), Helm chart tests, Astro docs site, `curl` and `jq` against Keycloak on the test cluster.
+
+**Spec:** `docs/superpowers/specs/2026-11-30-agent-token-broker-design.md` (slices 1-19) and `docs/superpowers/specs/2026-11-30-frames-integration-design.md` (slices 20-25). Executors read the spec of their slice. Where a task says "the spec's test row X", that row of the spec's "Test approach and seams" table is the test list and its assertions; where it names a signature, the spec's "Method signatures" or "Data models and types" block is the exact source.
+
+## Journeys
+
+Copied from both specs. The broker spec's items keep their numbers 1-11. The Frames spec's items 1-9 are numbered 12-20 here (Frames N is item N+11), because `Advances journeys:` takes plain integers; the rows are otherwise verbatim.
+
+| # | Item | Proof | Check method | Evidence |
+|---|------|-------|--------------|----------|
+| 1 | (Evidenced at the Frames slice, Q52) With the switch on, a person signs in, closes the browser, and later (past Keycloak's SSO idle timeout) their pi app still reads a Frame as them | On the test cluster with the realm's SSO idle shortened to 2 minutes: sign in, close the browser, wait 5 minutes, `list_frames` from the person's pi app returns their Frames; Frames' log shows the call with the person's subject | narrated: timestamps, pi transcript, Frames log excerpt | |
+| 2 | (Evidenced at the Frames slice, Q52) The same holds well beyond the browser session, while the offline token is within Keycloak's offline limits and the last sign-in is within `api.tokens.groupsMaxAge` (default 7 days, configurable) | Same as 1 after the next day (or with the realm's SSO max shortened to 5 minutes and a 10-minute wait) | narrated: timestamps and transcript | |
+| 3 | The token a service receives names the person as subject, carries the claims the service decides permissions with, and is issued for that service only | Decoded token: `sub` is the person, `email` and the groups claim are present, a person in a group sees that group's Frames, `aud` is exactly Frames' audience; the broker refuses a minted token whose `aud` is anything else; Frames refuses a token minted for a second test audience | automated: broker test against a fake token endpoint returning a wrong or extra audience; narrated: decoded token and Frames' refusal of the other-audience token on the test cluster | |
+| 4 | No offline token outside the sealed database column | Grep of gateway and controller logs for the token and its prefix finds nothing; the API responses for Settings and admin views carry no token; agent pod env and home carry none; the database column holds only sealed values (`v1.` prefix), and opening it without the key fails | automated: storage test that the column is sealed and bound to the row; log-redaction test; narrated: grep transcripts on the test cluster | |
+| 5 | Every token handed out is logged with person, agent and service, never contents | One structured log line per mint with those three fields; no token bytes in it | automated: broker test capturing slog output | |
+| 6 | The broker refuses a service the admin has not listed | A request for an unlisted service returns an error and makes no call to Keycloak | automated: broker test with a fake Keycloak that fails the test on any call | |
+| 7 | Revoked in Settings, revoked by an admin, person removed, revoked in Keycloak (the user disabled, or their offline sessions for Tapas's client ended, Q91): the next agent call fails with "sign in to Tapas again" and the stored token is gone | Each of the four cases: the row is deleted, the cached service token is dropped, the agent's next call returns the sign-in error | automated: table-driven test of the four cases; narrated: Keycloak-side revoke on the test cluster | |
+| 8 | A person who has not signed in since the switch was turned on gets the sign-in error, and after signing in it works | Agent call before sign-in returns the error; after one sign-in the same call succeeds | automated: broker test with no stored token; narrated: test cluster transcript | |
+| 9 | With the switch off (the default), sign-in requests no offline token, nothing is stored, and the broker hands out nothing | Sign-in request has no `offline_access`; no rows; the broker answers "off" | automated: sign-in and broker tests for the off case | |
+| 10 | Switch on without the needed Keycloak settings fails at start naming the setting | Config load or start fails with an error naming the missing setting, printing no secret | automated: config and start tests | |
+| 11 | Two people's agents at once each get only their own person's token | Concurrent requests for persons A and B from their own agents: each receives a token whose `sub` is its own person; an agent of A cannot request for B | automated: concurrent broker test with `-race`; gateway test that the person comes from the caller's token, not the request | |
+| 12 | A person opens a new pi app with Frames on, asks a question that depends on an org Frame, and the answer uses it without the person mentioning Frames | On the test cluster, with a Frame defining a made-up term, a new pi app answers "what does <term> mean here?" with the Frame's definition, and pi's session log shows a `mcp__frames__get_frame` or `list_frames` call | narrated: prompt, reply, and the tool-call lines from pi's session file | |
+| 13 | The same in Claude Code | Same prompt in a new Claude Code app returns the Frame's definition, and the transcript shows the Frames tool call | narrated: prompt, reply, tool-call excerpt | |
+| 14 | Two people with different Frames access each see only what they may read | Person A (granted Frame X) and person B (not granted X) each run `list_frames` from their own app; A's list has X, B's does not; B's `get_frame` for X fails | automated: gateway test with a fake Frames that checks the forwarded identity; narrated: both transcripts on the test cluster | |
+| 15 | No credential usable against Frames exists in the agent container | `env`, `~/.pi/agent/mcp.json`, `~/.claude.json` and a grep of the home for the token prefix in the agent container show none; a direct call to Frames' `/mcp` from the agent container is refused or unreachable | automated: helper and pi-setup tests that the config holds no token; narrated: the container inspection and the refused or unreachable transcript | |
+| 16 | A `create_frame` or `update_frame` from an agent is refused and never reaches Frames | The call returns an error naming #31's approval requirement; the fake Frames (test) and Frames' log (cluster) show no write request | automated: gateway test per write tool; narrated: agent transcript and Frames log excerpt | |
+| 17 | With Frames off (the default), agents start as today | No `frames` entry in `mcp.json`, no Frames line in the system prompt, existing pi-setup tests unchanged and passing | automated: pi-setup test for the off case; gateway config test for the default | |
+| 18 | Frames on with a missing or invalid config refuses to start with a message naming the problem | Config load fails for a missing address; start fails when the Keycloak client settings are missing; each error names the setting and never prints a secret. A first-use refusal is logged by the broker as `agent_token.mint_failed` with a `reason`, and a 401 from Frames as `frames.token_refused` naming both audience settings; the admin docs map each broker `reason` to the Keycloak setting to check (Q45) | automated: config and start tests; narrated: the first-use log line on the test cluster and the admin-docs table row it points to | |
+| 19 | Frames down while Tapas runs: agents still start, and a Frames call fails clearly instead of hanging | With Frames scaled to 0, a new pi app starts; a Frames tool call returns an error within the configured timeout and the chat continues | automated: gateway test with an unresponsive fake Frames; narrated: test cluster transcript with Frames scaled down | |
+| 20 | An admin can set it up on a fresh cluster by following the docs | Following only the docs page, Frames is turned on in Tapas on the test cluster, Keycloak token exchange included, and journey 1 passes | narrated: the steps as run, with any doc correction made | |
+
+## Global Constraints
+
+- No new Go or npm dependency (go-sdk v1.8.0, go-oidc v3.21.0, oauth2 v0.37.0 and Tink are already in `go.mod`). Tests first; a test checks behaviour someone can observe; Go tests table-driven wherever there are several cases; behaviour-sentence test names.
+- `make test-local` keeps passing after every slice: go-sdk only in `internal/frames/framesmcp` and the `!local` gateway file; OIDC-only code stays out of the `local` build (`wiring/auth_oidc_local.go` keeps panicking).
+- `ui/openapi.json` and `ui/src/api/` are regenerated (`make openapi`, `cd ui && pnpm gen:api`) in the slice that changes an HTTP operation.
+- Migration number `00028` (`internal/store/migrations/00028_person_offline_tokens.sql`), all three tables in it plus `refreshing_until`.
+- Broker values: `LeaseFor` 30s, `MintDeadline` 25s, `LeaseRecheck` 250ms, `LeaseWait` 5s, `JanitorEvery` 1h, `JanitorFirst` 2m, `PurgeOptions{Every: 5s, Wait: 2m}`, `Config.MaxAge` = `api.tokens.groupsMaxAge` (default 7 days). Per-person lock key: FNV-1a over the prefix `javo person offline tokens` and the person's name.
+- `agentTokens.services[].scope` default `openid email` (unless Slice 1's check corrects it); `minTokenScope` default `read-write`, allowed `read`, `propose`, `read-write`; Frames' entry sets `read`. Scope order `read` < `propose` < `read-write` < `admin`.
+- Flow cookie key `k`: absent for a sign-in, `offline` for the second request.
+- Log events exactly: `agent_token.issued`, `agent_token.mint_failed` (`reason` in `exchange_refused`, `unverifiable`, `unavailable`), `agent_token.audience_mismatch`, `agent_token.collect_failed`, `agent_token.purged` (`rows`, `revoked`, `not_revoked`, `kept`), `agent_token.purge_failed`, `frames.ready`, `frames.unreachable`, `frames.token_refused`. Audit actions `agent_access.revoke`, `agent_access.unblock`; system actors `system:gateway`, `system:cli`.
+- Frames: `frames.timeout` default 10s, `frames.service` default `frames`, `frames.Route = "/frames/mcp"`, helper path `/frames`, `JAVO_FRAMES_URL=http://127.0.0.1:7690/frames`, guide key `AGENTS-frames.md`, tool answer cap 1 MiB, tools `list_frames` and `get_frame`; `create_frame` and `update_frame` refused.
+- No offline token, service token, response body or client secret in any log line, error text, API response, audit row or test failure message.
+- Commit prefixes as in history (`feat:`, `fix:`, `docs:`, `test:`); no em dashes; no AI attribution. One PR per slice on `nebari-dev/tapas`, stacked; do not merge.
+
+## Review Focus
+
+1. A token-exchange response whose `aud` is a single string, a one-element array, or an array holding the audience plus another (`account`): the first two are accepted, the third refused with `agent_token.audience_mismatch` (Task 12 tests).
+2. A token response whose `scope` lists `offline_access` in another order or with repeated spaces (`"email  offline_access openid"`): read as a space-separated set, both for Q5 (store only with it) and for Q92 (refuse a sign-in with it) (Tasks 3, 16 and 18 tests).
+3. An exchanged token that is already within the cache margin of its `exp` (Keycloak's access token lifespan set to seconds): handed out, never cached, and the next call mints again (Task 12 tests).
+4. Two sign-ins for one person landing at once (two browsers): exactly one live row remains, with the `gen` of the last commit, and no error (Task 7 tests).
+5. A `~/.pi/agent/mcp.json` whose `mcpServers` is not an object (an array, `null`, a string): backed up to `mcp.json.javo-bak` and rewritten with the `frames` entry, never a crash at start (Task 35 tests).
+
+---
+
+## Slice Map
+| # | Slice | Repos | PRs | Depends on | Journeys |
+|---|---|---|---|---|---|
+| 1 | Keycloak checks on the test cluster | tapas | tapas#A1 | - | none (rationale: check-only; confirms the realm can do what the design assumes before code is written) |
+| 2 | Architecture registries | tapas | tapas#A2 | Slice 1 | none (rationale: docs scaffolding of promoted patterns and contracts) |
+| 3 | Warn about offline_access in sign-in (expand) | tapas | tapas#A3 | Slice 2 | none (rationale: compat step of a breaking contract; operators see the warning before the refusal ships) |
+| 4 | Upgrade notes for offline_access (migrate) | tapas | tapas#A4 | Slice 3 | none (rationale: docs that move installs off the old form) |
+| 5 | agentTokens config and scope order | tapas | tapas#A5 | Slice 4 | 9, 10 |
+| 6 | Offline token tables and the per-person lock | tapas | tapas#A6 | Slice 5 | 4, 11 |
+| 7 | Waiting revocations and the refresh lease in the store | tapas | tapas#A7 | Slice 6 | 7 |
+| 8 | OfflineMinter in authoidc | tapas | tapas#A8 | Slice 7 | 3 |
+| 9 | Broker: Token | tapas | tapas#A9 | Slice 8 | 3, 5, 6, 8, 9, 11 |
+| 10 | Broker: collection and revocation | tapas | tapas#A10 | Slice 9 | 7 |
+| 11 | Janitor, switch-off Purge and person removal | tapas | tapas#A11 | Slice 10 | 4, 7, 9 |
+| 12 | Refuse offline_access in sign-in (contract) | tapas | tapas#A12 | Slice 11 | 4 |
+| 13 | Collect the offline token at sign-in | tapas | tapas#A13 | Slice 12 | 8, 9 |
+| 14 | AgentRequest and RequireAgentToken | tapas | tapas#A14 | Slice 13 | 11 |
+| 15 | Wiring and gateway start | tapas | tapas#A15 | Slice 14 | 9, 10 |
+| 16 | Agent-access routes | tapas | tapas#A16 | Slice 15 | 4, 7 |
+| 17 | Agent access in the UI | tapas | tapas#A17 | Slice 16 | 7 |
+| 18 | Backups and restores hold no offline token | tapas | tapas#A18 | Slice 7 | 4 |
+| 19 | Dev realm, chart values and broker admin docs | tapas | tapas#A19 | Slice 18 | 10 |
+| 20 | Frames config, template flag and Frames cap | tapas | tapas#A20 | Slice 19 | 17, 18 |
+| 21 | The Frames MCP forwarder | tapas | tapas#A21 | Slice 20 | 14, 16, 19 |
+| 22 | Frames endpoint in the gateway | tapas | tapas#A22 | Slice 21 | 14, 16, 18, 19 |
+| 23 | Helper route and agent pod wiring | tapas | tapas#A23 | Slice 22 | 15, 17 |
+| 24 | pi and Claude Code configuration | tapas | tapas#A24 | Slice 23 | 15, 17 |
+| 25 | Frames docs and the test cluster | tapas | tapas#A25 | Slice 24 | 1, 2, 3, 4, 7, 8, 12, 13, 14, 15, 16, 18, 19, 20 |
+
+Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR carries both specs and this plan) -> A1 -> A2 -> ... -> A25. Every slice stacks on the one before it (one linear stack), including Slice 18, which needs only Slice 7 but stays in line so the stack has one order. The switch (`agentTokens.enabled`) is safe to merge off from Slice 5 on and does nothing useful until Slice 22 (Q52).
+
+## Slice 1: Keycloak checks on the test cluster
+**Goal:** Every Keycloak assumption the broker design rests on is checked against the test cluster's realm with `curl`, and the outcomes are written into the broker spec before any code depends on them.
+**Repos / branches:** tapas: `slice/agent-tokens-01-keycloak-checks` (base: `docs/frames-and-agent-token-broker-specs`)
+**PRs:** tapas#A1 "Keycloak checks for the agent token broker"
+**Depends on:** -
+**Contracts touched:** What Tapas asks of the identity provider with the switch on
+**Docs updated:** `docs/superpowers/specs/2026-11-30-agent-token-broker-design.md` (One revocation, several tokens; Config `agentTokens` default scope; Design Risks rows the checks answer), `docs/superpowers/specs/2026-11-30-agent-token-broker-design.keycloak-checks.md` (new)
+**Advances journeys:** none (rationale: check-only; confirms the realm can do what the design assumes before code is written)
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| record | the checks file has one section per check C1-C11 with command (secret as `$KC_SECRET`), HTTP status, decoded claims where relevant, and an outcome line | every check has an outcome; no secret, refresh token or access token in the file (`grep -nE 'eyJ|[A-Za-z0-9_-]{40,}' <file>` finds only placeholders) |
+| gate | C1, C3 and C11 outcomes | pass; any failure stops the plan and goes to the owner (approach A fails as answered in Q6) |
+| spec | `git diff` of the broker spec | the Q90 paragraph states the outcome; the default `scope` confirmed or corrected; offline session values named |
+
+### Task 1: Run the Keycloak checks and write their outcomes into the spec
+**Rating:** complex
+
+**Files:**
+- Create: `docs/superpowers/specs/2026-11-30-agent-token-broker-design.keycloak-checks.md`
+- Modify: `docs/superpowers/specs/2026-11-30-agent-token-broker-design.md` (paragraphs "One revocation, several tokens", "Config `agentTokens`", and the Design Risks rows each check names)
+
+**Interfaces:**
+- Produces: the C6 outcome ("one revocation ends only the token sent" or "ends more") that Task 13 reads to decide whether the Q48 path revokes; the confirmed default `scope` that Task 5 uses; the realm values ("Offline Session Idle", "Offline Session Max", access token lifespan, "Revoke Refresh Token") that Task 23 writes into the admin docs.
+
+- [ ] **Step 1: Set up the realm by hand** on the test cluster as "What Tapas asks of the identity provider" items 1-5 say: `offline_access` an optional client scope of Tapas's client, token exchange permitted for Tapas's client, and a client whose id is Frames' audience (to become Frames' `OIDC_MCP_AUDIENCE`, Q53), plus a second test audience client. Write each admin-console step into the checks file (it seeds the admin docs in Task 23). Keep the client secret in `$KC_SECRET` only.
+- [ ] **Step 2: Run the checks** with `curl` and `jq` against the realm's endpoints from discovery, one test user per check, writing command, status and outcome:
+  - C1 (Q32): authorization code with `scope=openid offline_access`, then `grant_type=refresh_token` with the offline token: 200, a new refresh token.
+  - C2 (Q34): in a signed-in browser, open the authorization URL with `scope=openid offline_access&prompt=none`; the browser comes back to the callback without a screen and the token response's `scope` lists `offline_access`; repeat with the scope removed from the client and record where the browser lands.
+  - C3 (Q32, Q35, Q53, Q54, Q62): token exchange with the refreshed access token as `subject_token`, `audience=<frames client id>`, once with `scope=openid email`, once with no `scope`, once with a groups scope; decode each: `aud` exactly the client id, `sub` the user, `email` and `groups` present or not.
+  - C4 (Q36, Q69): read "Revoke Refresh Token" and whether it covers offline tokens; two concurrent refreshes with one offline token; whether the newer token still refreshes.
+  - C5 (Q78): collect an offline token, remove the user from a group, refresh and exchange, read `groups`.
+  - C6 (Q90): one user, one browser session and two offline tokens; revoke one at `revocation_endpoint`; refresh the other and the browser session's refresh token; record which still work.
+  - C7 (Q91): disable a user holding an offline token and refresh (expect `invalid_grant`); for a second user end their offline sessions for Tapas's client in the console and refresh.
+  - C8 (Q92): a normal sign-in's token response `scope` does not list `offline_access`.
+  - C9 (Q102): revoke one offline token twice, revoke one already ended in the console, revoke with a wrong secret; record each HTTP status.
+  - C10 (Q70, Q75): the realm's "Offline Session Idle" and "Offline Session Max"; collect two offline tokens for one user from one browser session and from two, and count the user's offline sessions in the console.
+  - C11 (Design Risks, JWT): the exchanged access token is a JWT that verifies against the realm's JWKS (`jq` the header `kid`, match it in `jwks_uri`).
+- [ ] **Step 3: Gate.** If C1, C3 or C11 fails, stop and report to the owner with the transcript; do not start Slice 2.
+- [ ] **Step 4: Write outcomes into the spec.** In "One revocation, several tokens", replace "The plan writes the check's outcome into this paragraph" with C6's result and which branch the design takes. In "Config `agentTokens`", confirm `openid email` or name the scope C3 shows is needed. In each Design Risks row C1-C11 answer, append "Checked <date of the run>: <outcome>". If C9 shows a non-2xx for an already-ended token, stop and ask the owner (Q102's rule would keep such rows for good).
+- [ ] **Step 5: Commit** `docs: Keycloak checks for the agent token broker` (the checks file and the spec).
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 2: Architecture registries
+**Goal:** The patterns and contracts the owner promoted in both specs are written down where every later review reads them, so the rest of the stack is reviewed against them.
+**Repos / branches:** tapas: `slice/agent-tokens-02-registries` (base: `slice/agent-tokens-01-keycloak-checks`)
+**PRs:** tapas#A2 "Document Tapas's architecture patterns and contracts"
+**Depends on:** Slice 1
+**Contracts touched:** none
+**Docs updated:** `docs/architecture/patterns.md` (Features are wired only in `internal/cli/wiring`; `internal/gateway` and `internal/controller` import no feature package (test-support packages `apitest` and `gatewaytest` excepted); extension points are interfaces in `internal/ext/*`; A provider's optional ability is a second interface in `internal/ext/authprovider` that the host finds by type assertion, never by provider id; Only `internal/store` touches SQL (goose migration plus sqlc query file plus one Go file per table); a write goes through `mutate`, which commits its audit row in the same transaction; writes that are not audited are listed in one comment; Identity-provider tokens at rest are sealed by the layer above the store with the sessions key (`tink.AEAD`), stored as `v1.` plus base64, with associated data that binds the value to its row and column; a value that does not open is deleted and the person signs in again; A row that changes on every write carries a revision that replicas compare: an integer `version` checked by the update (`ErrConflict`), or a `rev` text that is new on every write; Work that spends a rotating refresh token is serialised per key in the process; those that waited re-read what the first one stored and do not ask the provider again; An optional feature that is off is a nil component whose methods are safe on nil; `internal/cli/wiring` returns nil for it; A config section is a typed field of `config.Platform`, decoded strictly and checked in `Platform.Validate` with `bad(key, ...)` naming the setting and never echoing a secret; what is not in the file (keys, Secrets) is checked at start in `internal/cli/servercmd`; HTTP operations are huma operations registered by an `*API` struct's `Register`; an admin operation is added only through `authn.RegisterAdmin`; every operation accepts API tokens unless its path is in `authn.sessionOnlyRoutes` and its `Security` is `authn.SessionOnly` (a test walks the OpenAPI document); Who a request acts as is read from the request context by `authn` accessors (`User`, `APIToken`, `Actor`), never from the request body; a package outside `authn` is handed that through a small seam; `RequireUser` wraps `/api/` only, so the context values the `authn` accessors read exist nowhere else; a mount outside `/api/` that takes API tokens checks the bearer token itself, with the same liveness checks (`Authenticator.LiveToken`); What an app's token may do as a coding agent is read on every request by `Authenticator.Agents` (a private app, a private template its owner may still use) and carried in the request context as `AgentCaps`; code asks through `authn` accessors and never looks at the app or its template itself; Words a person reads come from the `reasons` catalog (`reasons.Msg(MessageCode)`); log events for operators are `slog` lines with a dotted event name; an identity-provider error is logged through `errText`, which drops the response body; Components are structs with their dependencies as fields (interfaces where a fake is needed), a `Now func() time.Time` whose nil means `time.Now`; tests run against real SQLite from `storetest`, a fake OpenID provider over `httptest`, and capture logs with `slog.SetDefault`; Clean-up that repeats is a `RunJanitor(ctx, every)` loop over a `Sweep`, started with `go` in `servercmd`; every gateway replica runs it and its deletes are idempotent; a failed sweep is one `slog.Error`; `store.Open` picks what differs by engine once (the change notifier, the backup method, the migration locker), and nothing else branches on the engine; SQL that only one engine has is run on the transaction by hand, outside sqlc, as `pg_notify` is; every query sqlc generates runs on both engines; Write transactions: SQLite takes the write lock when the transaction begins (`_txlock=immediate`), so its writes are serialised; Postgres runs at the driver's default isolation, READ COMMITTED (`BeginTx(ctx, nil)`); no store write takes an advisory lock, and every time a query compares with is passed in from Go (`now()`), so no query reads the database's clock; A database backup is one file: `javo-*.db` from `VACUUM INTO` with SQLite, `javo-*.dump` from the chart's `pg_dump --format=custom` with Postgres. Every copy to the bucket goes through `backup.DatabaseCopier.copy`, which streams the file as it is; code that opens a backup as a store works on a scratch copy beside it, a check that only reads opens the file itself read-only, and neither changes the backup; The agent-facing MCP server is go-sdk Streamable HTTP on the outer mux outside `/api/`, behind `http.NewCrossOriginProtection`; a failed tool call is an `isError` result with a `reasons` text, never a Go error or a 5xx; a tool answer is capped at 1 MiB; A binary built with the tag `local` leaves out go-sdk: the mount has a `_local.go` twin that panics with `buildinfo.LeftOut`, `refuseLeftOut` refuses the config before start, and `test/localbuild` fails if any local package imports go-sdk; A coding agent's credentials live in the helper sidecar; the agent gets only local helper addresses; the helper drops incoming credentials, adds its own, forwards to fixed destinations, and logs method and path only; A platform integration that some templates opt into is a `Reconciler` field set by wiring from config, checked per template, carried in `Inputs` to a `Plan` step; Start scripts in `pod/files/agents` rewrite the agent's Tapas-owned config on every start and keep the person's own entries; each script has a `.test.mjs` beside it; Instructions reach an agent through the controller-written API guide (`AGENTS.md`), mounted read-only at `/opt/javo/AGENTS.md` and the template's `apiGuidePaths`; a newer guide replaces the Secret's copy and keeps the token; A start check of an outside service is a `Probe` started with `go` beside start that logs `<feature>.ready` or `<feature>.unreachable` and never holds start; The gateway's internal host (`JAVO_API_URL`, where pods call it) serves `/api/` only; every other path there goes to the app proxy when apps have their own host), `docs/architecture/contracts.md` (`authprovider.Mounter` gains `WantsOfflineToken` and `KeepOfflineToken`; `authprovider.Provider`; `authn.People` gains `BySubject`; `authn.AgentCaps` in the request context (`Authenticator.Agents`); Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access`; `authn.sessionOnlyRoutes` gains the agent-access paths; OpenID Connect redirect address `/auth/oidc/callback`; Sign-in flow cookie value (`s`, `v`, `n`, `x`) gains `k`; The sessions key (`--sessions-key-secret`, `secrets.existingSessionsKeySecret`); Sign-in page query parameters (`next`, `error`, `signedOut`) gain `agents`; The database copy in the backup bucket (what `backup.DatabaseCopier` uploads); The SQLite backup file that `store.Store.Backup` writes; `store.RestoreSQLite` and the `<database>.before-restore` file it keeps; The chart's Postgres backup (`pg_dump` in the `javo-db-backup` CronJob); Agent helper route `/frames`; The internal host serves the Frames endpoint; Claude Code start command: `claude-start.sh` with `--mcp-config`; API guide (`AGENTS.md`): the Secret holds two guides and the Pod spec picks one; Frames' MCP tools `list_frames` and `get_frame`; The local build imports no go-sdk), `AGENTS.md`
+**Advances journeys:** none (rationale: docs scaffolding of promoted patterns and contracts)
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| entries | `grep -c '^### ' docs/architecture/patterns.md docs/architecture/contracts.md` | 26 patterns; one contract entry per promoted contract row of both specs |
+| pointer | `cat AGENTS.md` | the contracts pointer sentence |
+| docs | `make docs` | builds (no site page changes, so unchanged count) |
+
+### Task 2: Write patterns.md, contracts.md and the AGENTS.md pointer
+**Rating:** routine
+
+**Files:**
+- Create: `docs/architecture/patterns.md`, `docs/architecture/contracts.md`, `AGENTS.md`
+
+**Interfaces:**
+- Produces: one `### <name>` entry per promoted row. Later slices edit these entries in the same PR that changes the contract or pattern.
+
+- [ ] **Step 1:** In `patterns.md`, one entry per `Promote? = yes` row of both specs' "Existing patterns" tables, titled with the row's Pattern text verbatim, body = its Source column, plus `**Confirmed:** 2026-11-30 (spec: <spec path>)`.
+- [ ] **Step 2:** In `contracts.md`, one entry per `Promote? = yes` row of both specs' "Component contracts" tables as they are today (before this change): title = the Contract text verbatim, `**Owner:**`, `**Consumers:**` with the row's Verified-by command, `**Promises:**` describing current behaviour from the code the row cites, `**Since:**` 2026-11-30 with the spec path. The change each spec makes is not written yet: the slice that makes it updates the entry.
+- [ ] **Step 3:** `AGENTS.md` with exactly: "Contracts are documented in `docs/architecture/contracts.md`. Changing a contract updates that file in the same PR."
+- [ ] **Step 4:** Run the Validation rows. Expected: counts match.
+- [ ] **Step 5: Commit** `docs: architecture patterns and contracts registries`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 3: Warn about offline_access in sign-in (expand)
+**Goal:** An install whose `auth.oidc.scopes`, or whose realm, puts `offline_access` on a normal sign-in still signs in, and the operator sees a warning naming the setting that will be refused.
+**Repos / branches:** tapas: `slice/agent-tokens-03-offline-access-warn` (base: `slice/agent-tokens-02-registries`)
+**PRs:** tapas#A3 "Warn when a sign-in asks for or gets offline_access"
+**Depends on:** Slice 2
+**Contracts touched:** Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access` (expand)
+**Docs updated:** `docs/architecture/contracts.md` (Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access`: deprecated form and the warning)
+**Advances journeys:** none (rationale: compat step of a breaking contract; operators see the warning before the refusal ships)
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 ./internal/config/... ./internal/features/authoidc/...` | ok |
+| local | `make test-local` | ok |
+| vet | `go vet ./...` | clean |
+
+### Task 3: Warn on offline_access at load and in the callback
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/config/config.go` (a load-time warning, not an error), `internal/config/config_test.go`, `internal/features/authoidc/oidc.go` (callback without `k`), `internal/features/authoidc/oidc_test.go`
+
+**Interfaces:**
+- Produces: `func scopeLists(scope, want string) bool` in `authoidc` (space-separated set membership; Tasks 16 and 18 reuse it). Config keeps loading; the warning is `slog.Warn` with `key=auth.oidc.scopes` and the text "offline_access will be refused in a later release".
+
+- [ ] **Step 1: Failing tests.** `TestLoadWarnsAboutOfflineAccessInScopes` (table: `[openid, offline_access]`, `[offline_access]` warn once naming `auth.oidc.scopes`; `[openid, email]` no warning; load succeeds in all). `TestCallbackWarnsWhenTokenResponseListsOfflineAccess` (fake provider answers `scope` of `"openid offline_access"`, `"email  offline_access openid"`, `"openid email"`, and no `scope`: the first two sign in and log one warning carrying no token; the last two sign in with no warning). `TestScopeLists` table for the set rule.
+- [ ] **Step 2:** `go test ./internal/config ./internal/features/authoidc -run 'OfflineAccess|ScopeLists'`. Expected: FAIL.
+- [ ] **Step 3:** Implement: the config check where `Platform.Validate` already reads `auth.oidc`; the callback check after the token response is decoded at `oidc.go:461`, before the session is made, reading `oauth2.Token.Extra("scope")`.
+- [ ] **Step 4:** Re-run, then the Validation rows. Expected: PASS.
+- [ ] **Step 5:** Update the `contracts.md` entry: the old form still works and now warns. **Commit** `feat(auth): warn when a sign-in asks for or gets offline_access`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 4: Upgrade notes for offline_access (migrate)
+**Goal:** Admins know before the refusal ships to take `offline_access` out of `auth.oidc.scopes` and keep it an optional (not default) scope of Tapas's client, and the test cluster is already in that state.
+**Repos / branches:** tapas: `slice/agent-tokens-04-offline-access-notes` (base: `slice/agent-tokens-03-offline-access-warn`)
+**PRs:** tapas#A4 "Upgrade notes: offline_access in sign-in"
+**Depends on:** Slice 3
+**Contracts touched:** Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access` (migrate)
+**Docs updated:** `site/src/content/docs/admin/sign-in.mdx` (offline_access must not be in `auth.oidc.scopes` and must stay optional on the client), `docs/architecture/contracts.md` (Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access`: the migration step)
+**Advances journeys:** none (rationale: docs that move installs off the old form)
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| repo | `grep -rn -i 'offline_access' --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=superpowers deploy site/src internal --include='*.yaml' --include='*.json' --include='*.md' --include='*.mdx'` | only the new doc text |
+| cluster | the test cluster's Tapas config and Slice 1's C8 | no `offline_access` in `auth.oidc.scopes`; normal sign-in does not list it |
+| docs | `make docs` | builds |
+
+### Task 4: Write the upgrade note
+**Rating:** routine
+
+**Files:**
+- Modify: `site/src/content/docs/admin/sign-in.mdx`, `docs/architecture/contracts.md`
+
+**Interfaces:**
+- Consumes: Task 3's warning text (quote it so admins can grep their logs).
+
+- [ ] **Step 1:** Add an "Upgrading" note to `sign-in.mdx`: the warning text, what to remove from `auth.oidc.scopes`, how to check in the Keycloak console that `offline_access` is an optional client scope of Tapas's client, and that a later release refuses both.
+- [ ] **Step 2:** Check the test cluster's values file and record the result in the PR body.
+- [ ] **Step 3:** `make docs`. Expected: builds.
+- [ ] **Step 4: Commit** `docs: upgrade note for offline_access in sign-in`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 5: agentTokens config and scope order
+**Goal:** An admin can write an `agentTokens` section; it is off by default, and turning it on without what it needs fails at load naming the setting.
+**Repos / branches:** tapas: `slice/agent-tokens-05-config` (base: `slice/agent-tokens-04-offline-access-notes`)
+**PRs:** tapas#A5 "agentTokens config section"
+**Depends on:** Slice 4
+**Contracts touched:** Platform config file: new top-level `agentTokens` section, `token.Scope.AtLeast`
+**Docs updated:** `docs/architecture/contracts.md` (`token.Scope.AtLeast`)
+**Advances journeys:** 9, 10
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 ./internal/config/... ./internal/auth/token/...` | ok |
+| local | `make test-local` | ok |
+| vet | `go vet ./...` | clean |
+
+### Task 5: Scope.AtLeast and the agentTokens section
+**Rating:** routine
+
+**Files:**
+- Modify: `internal/auth/token/token.go`, `internal/auth/token/token_test.go`, `internal/config/config.go`, `internal/config/config_test.go`
+
+**Interfaces:**
+- Produces: `func (s Scope) AtLeast(min Scope) bool`; `config.AgentTokensCfg{Enabled bool; Services []AgentTokenService}`, `config.AgentTokenService{Name, Audience, Scope, MinTokenScope string}` (json `name`, `audience`, `scope`, `minTokenScope`), `Platform.AgentTokens` (json `agentTokens`), `func (c AgentTokensCfg) validate(oidc *OIDC, bad func(key, format string, a ...any))`. Exact field comments: broker spec "Data models and types", `internal/config` block.
+
+- [ ] **Step 1: Failing tests.** `TestScopeAtLeast`: every pair of the four scopes, and an unknown scope on either side is false. The broker spec's "Config load" test row, all of it except the `offline_access` refusal (that is Task 16): off by default (Journey 9); each missing setting fails naming its key and printing no secret (`auth.oidc`, `auth.oidc.clientSecretFile`, `agentTokens.services` empty, a service's `name` empty or repeated, `audience` empty, `minTokenScope` `admin` or unknown); empty `scope` loads as the Slice 1 default; empty `minTokenScope` loads as `read-write`; with `enabled: false` a malformed service still fails.
+- [ ] **Step 2:** `go test ./internal/config ./internal/auth/token -run 'AgentTokens|AtLeast'`. Expected: FAIL.
+- [ ] **Step 3:** Implement following `LimitsCfg.validate` and `applyDefaults` (`config.go:848`).
+- [ ] **Step 4:** Re-run, then Validation rows. Expected: PASS.
+- [ ] **Step 5:** Add the `contracts.md` entry for `token.Scope.AtLeast`. **Commit** `feat(config): agentTokens section and scope order`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 6: Offline token tables and the per-person lock
+**Goal:** `internal/store` keeps one sealed offline token per person and admin blocks, every write for one person is serialised on both engines, and a sign-in racing a block never leaves a blocked person a live token.
+**Repos / branches:** tapas: `slice/agent-tokens-06-store-tokens` (base: `slice/agent-tokens-05-config`)
+**PRs:** tapas#A6 "Store offline tokens and agent blocks"
+**Depends on:** Slice 5
+**Contracts touched:** Tables `person_offline_tokens`, `person_offline_revocations` and `person_agent_blocks`, and `store.OfflineTokens`, Per-person write lock and the lease's database clock in `internal/store`, Audit action `agent_access.revoke`, Audit action `agent_access.unblock`
+**Docs updated:** `docs/architecture/contracts.md` (the tables and `store.OfflineTokens`; the per-person lock; both audit actions), `docs/architecture/patterns.md` (Write transactions: SQLite takes the write lock when the transaction begins (`_txlock=immediate`), so its writes are serialised; Postgres runs at the driver's default isolation, READ COMMITTED (`BeginTx(ctx, nil)`); no store write takes an advisory lock, and every time a query compares with is passed in from Go (`now()`), so no query reads the database's clock: amended for the per-person lock)
+**Advances journeys:** 4, 11
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| sqlite | `go test -count=1 -race ./internal/store/...` | ok (Postgres-only tests skip) |
+| postgres | `make test-postgres` | ok, including the Postgres-only lock tests |
+| sqlc | `make generate-sql && git diff --exit-code internal/store/sqlcgen` | no drift |
+| local | `make test-local` | ok |
+
+### Task 6: Migration 00028 and the per-person lock statement
+**Rating:** complex
+
+**Files:**
+- Create: `internal/store/migrations/00028_person_offline_tokens.sql`, `internal/store/queries/offline_tokens.sql`
+- Modify: `internal/store/open.go` (per-engine lock statement and lease clock expression), `internal/store/sqlcgen/` (generated)
+- Test: `internal/store/offline_tokens_test.go`
+
+**Interfaces:**
+- Produces: the three tables exactly as the broker spec's `CREATE TABLE` blocks (Data models and types); an unexported `func (s *Store) lockPerson(ctx context.Context, tx *sql.Tx, person string) error` (Postgres: `SELECT pg_advisory_xact_lock($1)` with the FNV-1a key; SQLite: no statement) and the unexported lease-clock SQL fragment chosen in `Open` (`clock_timestamp()` / `julianday('now')`, both to Unix ms). Unexported `func (s *Store) mutatePerson(ctx, actor, person string, fn func(tx) error) error` that locks then runs inside `mutate`.
+
+- [ ] **Step 1: Failing tests.** `TestPersonLockKeyIsStable` (same name same key, prefix applied, table of names). Postgres-only `TestPersonLockWaitsForTheHolder`: a second connection holding `pg_advisory_lock(key)` keeps `mutatePerson` for that person from finishing until released, while another person's finishes at once (skips under SQLite). `TestMigration00028` up and down on both engines.
+- [ ] **Step 2:** `go test ./internal/store -run 'PersonLock|Migration00028'`. Expected: FAIL.
+- [ ] **Step 3:** Implement following `notify_postgres.go:53` for the by-hand statement and `open.go:94-103` for the per-engine choice.
+- [ ] **Step 4:** Re-run on both engines. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(store): offline token tables and a per-person write lock`.
+
+### Task 7: store.OfflineTokens live rows and blocks
+**Rating:** complex
+
+**Files:**
+- Create: `internal/store/offline_tokens.go`
+- Modify: `internal/store/write.go` (the comment listing unaudited writes), `internal/store/offline_tokens_test.go`
+
+**Interfaces:**
+- Consumes: Task 6's `mutatePerson`.
+- Produces: `store.OfflineToken`, `store.OfflineRevocation`, `store.ErrBlocked`, `func (s *Store) OfflineTokens() *OfflineTokens`, and `Put`, `Get`, `Rotate`, `Delete`, `DeleteRev`, `List`, `Block`, `Unblock`, `Blocked`, `Expired`, `DeleteGen`, with the exact signatures of the broker spec's `internal/store` block. `Put` for a blocked person writes no live row and adds a waiting row (Q109); `Block` moves the live row with `DELETE ... RETURNING` (needs the revocations table, which exists from Task 6). Every write method uses `mutatePerson`.
+
+- [ ] **Step 1: Failing tests,** table-driven, from the broker spec's "Broker to database" test row, the parts that name these methods: compare-and-swap on `rev`; `Rotate` keeps `gen`, `Put` changes it; new `rev` and `gen` after delete and re-collect; `Rotate` `ErrNotFound` after a delete; `Delete` audits in the same transaction; `Block` sets the block, moves the row and audits together; `Put` then `ErrBlocked` with one waiting row and no audit row until `Unblock`; `Unblock` audits `agent_access.unblock` only when a block went; `Expired` answers only rows before the time; `DeleteGen` deletes and audits only for the row's `gen`, false with no audit after a `Put` replaced the row. Postgres-only: a `Put` and a `Block` for one person started together with a barrier, 200 times, never leave a live row for the blocked person (Q100). Review Focus 4: two `Put`s for one person at once leave one live row whose `gen` is the last commit's. Journey 4: the stored column holds exactly what was passed (sealing is the broker's, Task 12).
+- [ ] **Step 2:** `go test ./internal/store -run OfflineTokens`, then `make test-postgres`. Expected: FAIL.
+- [ ] **Step 3:** Implement following `nebi_tokens.go`; IDs and revs with `newID` (`write.go:15`).
+- [ ] **Step 4:** Re-run both engines with `-race`. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` (tables, lock, audit actions) and the Write transactions entry in `patterns.md`. **Commit** `feat(store): offline tokens and agent blocks`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 7: Waiting revocations and the refresh lease in the store
+**Goal:** A revoke moves exactly the token row it deletes into `person_offline_revocations`, where it waits until Keycloak answers, and two replicas never refresh one person's token at the same moment, judged by the database's clock.
+**Repos / branches:** tapas: `slice/agent-tokens-07-store-revocations` (base: `slice/agent-tokens-06-store-tokens`)
+**PRs:** tapas#A7 "Waiting revocations and a refresh lease"
+**Depends on:** Slice 6
+**Contracts touched:** Tables `person_offline_tokens`, `person_offline_revocations` and `person_agent_blocks`, and `store.OfflineTokens`, Per-person write lock and the lease's database clock in `internal/store`
+**Docs updated:** `docs/architecture/contracts.md` (the tables and `store.OfflineTokens`: revocations and lease; the lease's database clock)
+**Advances journeys:** 7
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| sqlite | `go test -count=1 -race ./internal/store/...` | ok |
+| postgres | `make test-postgres` | ok |
+| sqlc | `make generate-sql && git diff --exit-code internal/store/sqlcgen` | no drift |
+
+### Task 8: MarkRevoking, AddRevoking, DeleteRevoking, Revoking
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/store/offline_tokens.go`, `internal/store/queries/offline_tokens.sql`, `internal/store/write.go`, `internal/store/offline_tokens_test.go`
+
+**Interfaces:**
+- Produces: `MarkRevoking`, `AddRevoking`, `DeleteRevoking`, `Revoking` with the broker spec's signatures. `MarkRevoking` is `DELETE ... RETURNING` then an insert of exactly the returned row with a new `id`, plus the audit row, in one `mutatePerson`.
+
+- [ ] **Step 1: Failing tests** from the "Broker to database" row: `MarkRevoking` moves the sealed value byte for byte with its `gen` and a new `id` and audits, all in one transaction (made to fail part-way: neither table changes, no audit); `ErrNotFound` with no audit when there is no live row; `Get`, `Expired`, `List` never answer a waiting row and `Revoking` answers only waiting rows; `DeleteRevoking` deletes only the given `id`; `AddRevoking` adds a row beside one with the same `gen`, no audit; a `Put` after `MarkRevoking` leaves the waiting row, and a second revoke adds a second one; on both engines, `MarkRevoking` racing a `Put` never leaves the newer token in neither table (Q101); two `MarkRevoking` at once move one row once with one audit row; add every new write method to the Postgres lock-wait table of Task 6.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `internal/store/queries/sessions.sql:19`.
+- [ ] **Step 4:** Re-run on both engines. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(store): revocations that wait for Keycloak`.
+
+### Task 9: Lease and Release on the database clock
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/store/offline_tokens.go` (by-hand update for `Lease`, as Task 6's fragment), `internal/store/offline_tokens_test.go`
+
+**Interfaces:**
+- Produces: `Lease(ctx, person, rev string, leaseFor time.Duration) (bool, error)`, `Release(ctx, person, rev string) error`; `Rotate` clears `refreshing_until`.
+
+- [ ] **Step 1: Failing tests:** `Lease` succeeds once while held and again after it passed, fails on another `rev`, changes neither `rev` nor `gen`; `Rotate` and `Release` clear it; `Release` on another `rev` does nothing; after a move, `Lease` is false and `Rotate` `ErrNotFound`; `refreshing_until` after `Lease` is within one second of the database's now plus `leaseFor`, read with the engine's own clock function in the test (Q105); add `Lease` and `Release` to the lock-wait table.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement; the replica passes only `leaseFor`.
+- [ ] **Step 4:** Re-run on both engines. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md`. **Commit** `feat(store): a refresh lease judged by the database clock`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 8: OfflineMinter in authoidc
+**Goal:** Given an offline token, the OIDC provider refreshes it, exchanges for one audience and scope, verifies what Keycloak issued, and revokes offline tokens with Q102's rule for final answers.
+**Repos / branches:** tapas: `slice/agent-tokens-08-minter` (base: `slice/agent-tokens-07-store-revocations`)
+**PRs:** tapas#A8 "Mint and revoke with an offline token"
+**Depends on:** Slice 7
+**Contracts touched:** `authprovider.OfflineMinter` (`Mint`, `RevokeOffline`), `authprovider.Minted`, `authprovider.ErrExchangeRefused`, `authprovider.ErrUnverifiable`
+**Docs updated:** `docs/architecture/contracts.md` (`authprovider.OfflineMinter` and its errors)
+**Advances journeys:** 3
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 -race ./internal/features/authoidc/... ./internal/ext/...` | ok |
+| libs | `go mod download && grep -rn 'SkipClientIDCheck\|func SetAuthURLParam\|func (t \*Token) Extra' $(go env GOMODCACHE)/github.com/coreos/go-oidc/v3@v3.21.0 $(go env GOMODCACHE)/golang.org/x/oauth2@v0.37.0` | all three found |
+| local | `make test-local` | ok |
+
+### Task 10: The OfflineMinter interface and Mint
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/ext/authprovider/authprovider.go`, `internal/features/authoidc/oidc.go` (`build()` reads `revocation_endpoint`, makes the access-token verifier), `internal/features/authoidc/op_test.go` (fake provider: refresh rotation, exchange, `aud` choices)
+- Create: `internal/features/authoidc/offline.go`, `internal/features/authoidc/offline_test.go`
+
+**Interfaces:**
+- Produces: `authprovider.OfflineMinter`, `authprovider.Minted`, `ErrExchangeRefused`, `ErrUnverifiable` (and the existing `ErrRevoked`, `ErrUnavailable` it uses), `func (p *Provider) Mint(ctx context.Context, offline, audience, scope string) (authprovider.Minted, error)`; exact shapes from the broker spec's `internal/ext/authprovider` and `internal/features/authoidc` blocks. The exchange is a plain form POST (oauth2 has no exchange grant).
+
+- [ ] **Step 0:** Run the Validation "libs" row first; if a name is missing at the pinned version, stop and report.
+- [ ] **Step 1: Failing tests** from the "`authoidc` to Keycloak" row: refresh then exchange with the right form values (`subject_token`, `audience`, `scope`); `invalid_grant` is `ErrRevoked`; a refused exchange `ErrExchangeRefused`; an issued token that does not verify, or names another subject, `ErrUnverifiable`; `Minted.Offline` is set whenever the refresh succeeded, also when the exchange then fails; `aud` returned as issued for a string and for an array (Review Focus 1: `Mint` does not judge it); no response body or token in any error or log line (Journey 4).
+- [ ] **Step 2:** `go test ./internal/features/authoidc -run Mint`. Expected: FAIL.
+- [ ] **Step 3:** Implement with the provider client's 10-second timeout (`oidc.go:49`); errors through `errText`.
+- [ ] **Step 4:** Re-run with `-race`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(authoidc): mint a service token from an offline token`.
+
+### Task 11: RevokeOffline with Q102's final answers
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/features/authoidc/offline.go`, `internal/features/authoidc/offline_test.go`, `internal/features/authoidc/op_test.go`
+
+**Interfaces:**
+- Produces: `func (p *Provider) RevokeOffline(ctx context.Context, offline string) error`: nil for 2xx; a plain error (not `ErrUnavailable`) when discovery has no `revocation_endpoint`; `ErrUnavailable` wrapped with "revocation endpoint answered <status>" for every other answer.
+
+- [ ] **Step 1: Failing table test** `TestRevokeOfflineAnswers`: 200 nil; 400, 401, 403, 429, 500, 503 each `ErrUnavailable` with the status in the text and no body; a closed connection and a timeout `ErrUnavailable`; discovery not finished `ErrUnavailable`; no `revocation_endpoint` an error that is not `ErrUnavailable`.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5:** Add the `contracts.md` entry for `authprovider.OfflineMinter`. **Commit** `feat(authoidc): revoke offline tokens`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 9: Broker: Token
+**Goal:** `agenttoken.Broker.Token` hands a listed service a short-lived token whose `aud` is exactly its audience, for the person in the request only, logging each hand-out, and the offline token never leaves it.
+**Repos / branches:** tapas: `slice/agent-tokens-09-broker-token` (base: `slice/agent-tokens-08-minter`)
+**PRs:** tapas#A9 "Agent token broker: mint per service"
+**Depends on:** Slice 8
+**Contracts touched:** `agenttoken.Broker.Token` with `Request`, `Agent`, `Issued`, `Service` and the five errors, Log event `agent_token.issued`, Log event `agent_token.mint_failed`
+**Docs updated:** `docs/architecture/contracts.md` (`agenttoken.Broker.Token`; both log events), `docs/architecture/patterns.md` (Work that spends a rotating refresh token is serialised per key in the process; those that waited re-read what the first one stored and do not ask the provider again: across replicas by the lease)
+**Advances journeys:** 3, 5, 6, 8, 9, 11
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 -race ./internal/gateway/agenttoken/...` | ok |
+| postgres | `make test-postgres` | ok (two-broker tests on Postgres too) |
+| local | `make test-local` | ok |
+
+### Task 12: Vault, cache and Broker.Token
+**Rating:** complex
+
+**Files:**
+- Create: `internal/gateway/agenttoken/agenttoken.go`, `vault.go`, `cache.go`, `agenttoken_test.go`, `vault_test.go`
+
+**Interfaces:**
+- Consumes: `*store.OfflineTokens` (Slices 6-7), `authprovider.OfflineMinter` (Slice 8), `token.Scope.AtLeast` (Slice 5).
+- Produces: `agenttoken.Config`, `New`, `Broker.Token`, `Broker.Enabled`, types `Request`, `Agent`, `Issued`, `Service`, `AgentApp`, errors `ErrOff`, `ErrServiceNotListed`, `ErrScopeTooLow`, `ErrSignInAgain`, `ErrUnavailable`, constants `LeaseFor`, `MintDeadline`, `LeaseRecheck`, `LeaseWait`; exact shapes from the broker spec's `internal/gateway/agenttoken` blocks. A nil `*Broker`'s `Token` answers `ErrOff`. Seal and open follow `session.DBStore.seal` and `open` with associated data binding the value to the person and the column.
+
+- [ ] **Step 1: Failing tests** from the broker spec's "Broker to identity provider" and "Sealing" rows, the parts about `Token`: wrong or extra `aud` refused with `agent_token.audience_mismatch` and Review Focus 1 (string and one-element array accepted); the service's `scope` is what `Mint` is given; one `agent_token.issued` with person, agent and service, no token bytes, cache hits included (Journey 5); unlisted service makes no call (Journey 6); off and nil broker answer `ErrOff` (Journey 9); no row is `ErrSignInAgain` (Journey 8); two people at once with `-race` (Journey 11); a rotated token is kept when the exchange fails; `invalid_grant` re-reads once before deleting; a cache hit after a rotation makes no `Mint` (Q47); each of `ErrExchangeRefused`, `ErrUnverifiable`, `ErrUnavailable` gives one `agent_token.mint_failed` with its reason; scope minimum both sides and scope in no cache key (Q67, Q77); a row past `MaxAge` is `ErrSignInAgain` with no `Mint` even with a fresh cached token, and stays (Q75); two brokers over one database make one `Mint`, the second mints with the rotated token or answers `ErrUnavailable` past `LeaseWait`, also with their `Now` an hour apart (Q89, Q105); a lease left by a stopped broker is taken once passed; a `Mint` that does not rotate, or fails, leaves no lease; a revoke or `DeleteRev` landing during `Mint` gives `ErrSignInAgain`, caches nothing, and the rotated token is added with `AddRevoking` and sent to `RevokeOffline` (final answer deletes it, `ErrUnavailable` leaves it), unless Slice 1's C6 says one revocation ends more than the token sent, in which case nothing is added or sent (Q90, Q103); Review Focus 3: a token within the cache margin of `exp` is handed out and not cached. Sealing: the column holds only `v1.` values; a value moved to another person's row does not open; another key does not open it (Journey 4).
+- [ ] **Step 2:** `go test -race ./internal/gateway/agenttoken`. Expected: FAIL.
+- [ ] **Step 3:** Implement following the broker spec's `Broker.Token` call stack; the per-person lock is the same shape as `authn`'s `keyedLock` (copied, Design Risks row).
+- [ ] **Step 4:** Re-run with `-race` on both engines. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` and the rotating-token entry in `patterns.md`. **Commit** `feat(agenttoken): mint a short-lived token per listed service`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 10: Broker: collection and revocation
+**Goal:** The broker stores a token a sign-in collected (unless the person is blocked), reports a person's agent access, and a person's or an admin's revoke stops agents at once while the token waits until Keycloak ends it.
+**Repos / branches:** tapas: `slice/agent-tokens-10-broker-revoke` (base: `slice/agent-tokens-09-broker-token`)
+**PRs:** tapas#A10 "Agent token broker: keep, status, revoke, block"
+**Depends on:** Slice 9
+**Contracts touched:** `agenttoken.Broker.Token` with `Request`, `Agent`, `Issued`, `Service` and the five errors
+**Docs updated:** `docs/architecture/contracts.md` (`agenttoken.Broker.Token`: Keep, Wanted, Status, Revoke, Block, Unblock)
+**Advances journeys:** 7
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 -race ./internal/gateway/agenttoken/...` | ok |
+| postgres | `make test-postgres` | ok |
+
+### Task 13: Keep, Wanted, Status, Revoke, Block, Unblock
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/gateway/agenttoken/agenttoken.go`, `agenttoken_test.go`
+
+**Interfaces:**
+- Produces: `Wanted`, `Keep`, `Status`, `Revoke`, `Block`, `Unblock`, type `Status`, `agenttoken.ErrBlocked`, exact signatures from the broker spec. Each is safe on a nil broker (Wanted false, Status `Enabled: false`, the rest no-ops).
+
+- [ ] **Step 1: Failing tests** from the "Broker to identity provider" row, the parts about these methods: `Keep` that replaces a row makes no `RevokeOffline` call (Q70); `Keep` for a person blocked after the host was asked stores no live row, leaves the token waiting and sends it (final answer deletes it, `ErrUnavailable` leaves it) (Q46, Q109); `Wanted` false for a blocked person and on nil (Q60); after a revoke `Token` is `ErrSignInAgain` with no `Mint` even with a fresh cache, and `Status` not active (Q87, Q95); `Revoke` and `Block` with a minter answering `ErrUnavailable` leave the token waiting, return nil, log one warning naming the status; with nil or no endpoint they delete the waiting row; `Keep` after a revoke whose token still waits stores the new token and leaves the waiting one; Journey 7 table: Settings revoke and admin revoke each drop the cache and the next call is `ErrSignInAgain` (the removal case is Task 15; the Keycloak case is Task 12's `invalid_grant` row).
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following the broker spec's revoke and sign-in call stacks.
+- [ ] **Step 4:** Re-run with `-race`. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md`. **Commit** `feat(agenttoken): keep, report and revoke a person's agent access`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 11: Janitor, switch-off Purge and person removal
+**Goal:** Stored tokens past `api.tokens.groupsMaxAge`, waiting revocations, every token when the switch goes off, and the token of a removed person are all ended at Keycloak and deleted, retrying until Keycloak gives a final answer.
+**Repos / branches:** tapas: `slice/agent-tokens-11-janitor` (base: `slice/agent-tokens-10-broker-revoke`)
+**PRs:** tapas#A11 "End stored tokens: janitor, switch-off clean-up, user removal"
+**Depends on:** Slice 10
+**Contracts touched:** `agenttoken.Broker.RunJanitor` and `Sweep`, `agenttoken.Purge`, Log event `agent_token.purged`, `javo user remove`
+**Docs updated:** `docs/architecture/contracts.md` (`agenttoken.Broker.RunJanitor` and `Sweep`; `agenttoken.Purge`; `agent_token.purged`), `docs/architecture/patterns.md` (Clean-up that repeats is a `RunJanitor(ctx, every)` loop over a `Sweep`, started with `go` in `servercmd`; every gateway replica runs it and its deletes are idempotent; a failed sweep is one `slog.Error`: the first-sweep delay)
+**Advances journeys:** 4, 7, 9
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 -race ./internal/gateway/agenttoken/... ./internal/cli/usercmd/...` | ok |
+| postgres | `make test-postgres` | ok |
+| local | `make test-local` | ok |
+
+### Task 14: Sweep, RunJanitor and Purge
+**Rating:** complex
+
+**Files:**
+- Create: `internal/gateway/agenttoken/janitor.go`, `purge.go`, `janitor_test.go`, `purge_test.go`
+
+**Interfaces:**
+- Produces: `Broker.Sweep(ctx) (int, error)`, `Broker.RunJanitor(ctx, first, every time.Duration)`, `JanitorEvery`, `JanitorFirst`, `Purge(ctx, rows *store.OfflineTokens, key tink.AEAD, minter authprovider.OfflineMinter, o PurgeOptions) error`, `PurgeOptions{Every, Wait time.Duration}` (zero values default to 5s and 2m).
+
+- [ ] **Step 1: Failing tests:** every case of the broker spec's "Janitor" row and "Switch-off clean-up" row, with the clock and `PurgeOptions` set short.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `session.DBStore.RunJanitor` (`internal/auth/session/store.go:416-425`) plus a first sweep after `first`.
+- [ ] **Step 4:** Re-run with `-race`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(agenttoken): janitor and switch-off clean-up`.
+
+### Task 15: javo user remove marks the person's token
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/cli/usercmd/remove.go`, its test file
+
+**Interfaces:**
+- Consumes: `store.OfflineTokens.MarkRevoking` with `model.Actor{System: model.SystemCLI}` (add the constant if missing, beside `SystemGateway` in `internal/model/actor.go`).
+
+- [ ] **Step 1: Failing tests** from the broker spec's "Person removal" row (the gateway's-next-call case is covered by Task 13's revoke test over the same store state).
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement: after API tokens are revoked, `MarkRevoking`; "agent access revoked" in the summary only when a row moved; `ErrNotFound` is not an error.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` and the janitor entry in `patterns.md`. **Commit** `feat(cli): user remove marks the person's agent token for revocation`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 12: Refuse offline_access in sign-in (contract)
+**Goal:** A normal sign-in can never put an offline token in a browser session: `offline_access` in `auth.oidc.scopes` fails at load, and a callback whose token response lists it makes no session.
+**Repos / branches:** tapas: `slice/agent-tokens-12-offline-access-refuse` (base: `slice/agent-tokens-11-janitor`)
+**PRs:** tapas#A12 "Refuse offline_access in sign-in"
+**Depends on:** Slice 11
+**Contracts touched:** Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access` (contract)
+**Docs updated:** `docs/architecture/contracts.md` (Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access`: refused), `site/src/content/docs/admin/sign-in.mdx` (the note says it is now refused)
+**Advances journeys:** 4
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 ./internal/config/... ./internal/features/authoidc/...` | ok |
+| local | `make test-local` | ok |
+| docs | `make docs` | builds |
+
+### Task 16: Turn Slice 3's warnings into refusals
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/config/config.go`, `config_test.go`, `internal/features/authoidc/oidc.go`, `oidc_test.go`, `site/src/content/docs/admin/sign-in.mdx`, `docs/architecture/contracts.md`
+
+**Interfaces:**
+- Consumes: `scopeLists` (Task 3).
+
+- [ ] **Step 1: Change Task 3's tests** to the new contract (this is the planned contract step, not weakening a test): `TestLoadRefusesOfflineAccessInScopes` fails naming `auth.oidc.scopes`, switch on and off (Q99); the callback rows of the "`authoidc` to Keycloak" test row for Q92: a token response listing `offline_access` (both spellings of Review Focus 2) makes no session, shows the `reasons.SignInLinkExpired` start-again page, logs one warning with no token; no `scope` signs in as today.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Replace the warnings with `bad(...)` and the refusal page.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(auth): refuse offline_access in a normal sign-in`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 13: Collect the offline token at sign-in
+**Goal:** With the switch on, every sign-in also collects an offline token through a second `prompt=none` request and the host stores it for the person, a blocked person's sign-in creates nothing at Keycloak, and a failed collection never fails the sign-in.
+**Repos / branches:** tapas: `slice/agent-tokens-13-collect` (base: `slice/agent-tokens-12-offline-access-refuse`)
+**PRs:** tapas#A13 "Collect an offline token after sign-in"
+**Depends on:** Slice 12
+**Contracts touched:** `authprovider.Mounter` gains `WantsOfflineToken` and `KeepOfflineToken`, `authn.People` gains `BySubject`, Sign-in flow cookie value (`s`, `v`, `n`, `x`) gains `k`
+**Docs updated:** `docs/architecture/contracts.md` (`authprovider.Mounter` gains `WantsOfflineToken` and `KeepOfflineToken`; `authn.People` gains `BySubject`; Sign-in flow cookie value (`s`, `v`, `n`, `x`) gains `k`; OpenID Connect redirect address `/auth/oidc/callback` reused by the second request)
+**Advances journeys:** 8, 9
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 -race ./internal/features/... ./internal/gateway/authn/...` | ok |
+| vet | `go vet ./internal/features/...` | both test doubles build |
+| local | `make test-local` | ok |
+
+### Task 17: Mounter methods, People.BySubject and the host side
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/ext/authprovider/authprovider.go`, `internal/gateway/authn/authn.go` (`People.BySubject`, `Authenticator.OfflineTokens authn.OfflineKeeper`, `mounter.WantsOfflineToken`, `mounter.KeepOfflineToken`), `internal/features/authoidc/oidc_test.go` and `internal/features/authlocal/local_test.go` (`fakeHost` gains both, records calls, answers true), `internal/gateway/authn/authn_test.go`
+
+**Interfaces:**
+- Produces: `authn.OfflineKeeper{Wanted; Keep}` (satisfied by `*agenttoken.Broker`), the two mounter methods with the broker spec's signatures; `WantsOfflineToken` false with no keeper.
+
+- [ ] **Step 1: Failing tests** from the "Host to broker, collection" and "Host to people" rows.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Re-run and `go vet ./internal/features/...`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(authn): the host keeps a provider's offline token for the person`.
+
+### Task 18: The second request and its callback
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/features/authoidc/oidc.go` (flow `k`; callback asks `WantsOfflineToken` after `Complete`, then `startOffline`; `k=offline` goes to `offlineCallback`; `WithOfflineTokens`), `offline.go`, `offline_test.go`, `op_test.go` (fake provider: `prompt=none`, `offline_access`), `internal/gateway/authn/browser_test.go`
+
+**Interfaces:**
+- Produces: `func WithOfflineTokens() Option`, `startOffline`, `offlineCallback` with the broker spec's signatures. Stores only when the response `scope` lists `offline_access` (`scopeLists`, Q5); any failure is `agent_token.collect_failed` with a reason and the sign-in still succeeds (Q4).
+
+- [ ] **Step 1: Failing tests** from the "`authoidc` to Keycloak" row (second request's parameters; no `offline_access` anywhere with the switch off, Journey 9; a response without it stores nothing) and the "Provider to host" row (token lands under the subject's person with no session cookie on the second callback; sign-in succeeds when collection fails; a second sign-in replaces the row; a blocked person's sign-in makes no second request and stores nothing). Journey 8: a person with no row is refused by the broker before and served after one sign-in through the fixture.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following the broker spec's sign-in call stack.
+- [ ] **Step 4:** Re-run with `-race`. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` (four entries). **Commit** `feat(authoidc): collect an offline token after each sign-in`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 14: AgentRequest and RequireAgentToken
+**Goal:** Only a coding agent's own app token can make a broker request, for its owner, under `/api/` and on a mount of its own, and the agent's token scope rides along.
+**Repos / branches:** tapas: `slice/agent-tokens-14-agent-request` (base: `slice/agent-tokens-13-collect`)
+**PRs:** tapas#A14 "AgentRequest and RequireAgentToken"
+**Depends on:** Slice 13
+**Contracts touched:** `authn.AgentRequest` (the only constructor of `agenttoken.Request`), `authn.Authenticator.RequireAgentToken` (middleware for a mount outside `/api/`)
+**Docs updated:** `docs/architecture/contracts.md` (`authn.AgentRequest`; `authn.Authenticator.RequireAgentToken`; `authn.AgentCaps` in the request context (`Authenticator.Agents`): a second place that fills it), `docs/architecture/patterns.md` (`RequireUser` wraps `/api/` only, so the context values the `authn` accessors read exist nowhere else; a mount outside `/api/` that takes API tokens checks the bearer token itself, with the same liveness checks (`Authenticator.LiveToken`): now through `RequireAgentToken`)
+**Advances journeys:** 11
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 -race ./internal/gateway/authn/... ./internal/gateway/agenttoken/...` | ok |
+| local | `make test-local` | ok |
+
+### Task 19: AgentRequest, ErrNoAgent and the source test
+**Rating:** complex
+
+**Files:**
+- Create: `internal/gateway/authn/agentaccess.go` (AgentRequest part), `internal/gateway/agenttoken/source_test.go`
+- Modify: `internal/gateway/apitest/fixture.go` (fixture `Agents` answers caps for a test agent app), `internal/gateway/authn/agentaccess_test.go`
+
+**Interfaces:**
+- Produces: `func AgentRequest(ctx context.Context, service string) (agenttoken.Request, error)`, `authn.ErrNoAgent`. Coding-agent caps = at least one of `Deploy`, `Model`, `Trusted` (Q57); Slice 20 adds `Frames`.
+
+- [ ] **Step 1: Failing tests** from the "`authn.AgentRequest`" row (person and agent from the token; `ErrNoAgent` rows: browser session, personal token, shared app, non-agent app, job; shared after the fact stops on the next request; `TokenScope` copied) and the source test (an `agenttoken.Request{` literal outside `internal/gateway/authn` and the broker's own tests fails).
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(authn): AgentRequest builds broker requests for coding agents only`.
+
+### Task 20: RequireAgentToken
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/gateway/authn/authn.go` (beside `RequireUser`), `internal/gateway/authn/agentaccess_test.go`
+
+**Interfaces:**
+- Produces: `func (a *Authenticator) RequireAgentToken(next http.Handler) http.Handler`, behaviour as the broker spec's contract paragraph.
+
+- [ ] **Step 1: Failing tests** from the "A mount outside `/api/`" row.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement reusing `Tokens.Authenticate`, `liveToken`, `Agents` and `capsOf`; do not change `RequireUser`.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` and `patterns.md`. **Commit** `feat(authn): RequireAgentToken for mounts outside /api/`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 15: Wiring and gateway start
+**Goal:** The gateway builds the broker from config when the switch is on (failing start naming what is missing), runs its janitor, and runs `Purge` beside start when the switch is off.
+**Repos / branches:** tapas: `slice/agent-tokens-15-wiring` (base: `slice/agent-tokens-14-agent-request`)
+**PRs:** tapas#A15 "Wire the agent token broker into the gateway"
+**Depends on:** Slice 14
+**Contracts touched:** `gateway.Config` gains `AgentTokens`
+**Docs updated:** `docs/architecture/contracts.md` (The sessions key (`--sessions-key-secret`, `secrets.existingSessionsKeySecret`): now also seals offline tokens)
+**Advances journeys:** 9, 10
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 ./internal/cli/... ./internal/gateway/...` | ok |
+| local | `make test-local` | ok |
+| vet | `go vet ./...` | clean |
+
+### Task 21: AgentTokenBroker, OfflineMinter and start
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/cli/wiring/wiring.go`, `wiring/auth_oidc.go`, `wiring/auth_oidc_local.go`, `wiring/wiring_test.go`, `internal/cli/servercmd/gateway.go`, `servercmd/gateway_cluster.go`, `internal/gateway/server.go` (`Config.AgentTokens`, `Authenticator.OfflineTokens`), `internal/gateway/apitest/fixture.go` (broker over a fake minter option)
+
+**Interfaces:**
+- Produces: `wiring.AgentTokenBroker(p, db, key, providers) (*agenttoken.Broker, error)` (nil when off), `wiring.OfflineMinter(providers) authprovider.OfflineMinter`, `oidcProvider(c, urls, offline bool)`, `gateway.Config.AgentTokens *agenttoken.Broker`; the apitest option `apitest.WithAgentTokens(minter authprovider.OfflineMinter)`.
+
+- [ ] **Step 1: Failing tests** from the "Start" row: no persistent sessions key, an empty client secret file, or no provider that can mint fails naming the setting (Journey 10); switch off with a minter that never answers still starts (Q43); switch on starts `RunJanitor(ctx, JanitorFirst, JanitorEvery)`; switch off starts `Purge` in a goroutine; `Config.MaxAge` comes from `api.tokens.groupsMaxAge`.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `wiring.Memory` and `memory.Probe`'s start (`servercmd/gateway.go:224`).
+- [ ] **Step 4:** Re-run, `make test-local`. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` (sessions key). **Commit** `feat(gateway): wire the agent token broker`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 16: Agent-access routes
+**Goal:** A person can see and turn off their own agent access, and an admin can look up, revoke and allow again another person's, from a browser session only, with audit rows and never a token in a response.
+**Repos / branches:** tapas: `slice/agent-tokens-16-routes` (base: `slice/agent-tokens-15-wiring`)
+**PRs:** tapas#A16 "Agent access routes"
+**Depends on:** Slice 15
+**Contracts touched:** `GET /api/auth/agent-access`, `DELETE /api/auth/agent-access`, `DELETE /api/admin/people/{name}/agent-access`, `DELETE /api/admin/people/{name}/agent-access/block`, `GET /api/admin/people/{name}/agent-access`, `authn.sessionOnlyRoutes` gains the agent-access paths
+**Docs updated:** `docs/architecture/contracts.md` (the five routes; `authn.sessionOnlyRoutes` gains the agent-access paths)
+**Advances journeys:** 4, 7
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 ./internal/gateway/...` | ok, parity test unmodified |
+| openapi | `make openapi && cd ui && pnpm gen:api && git diff --stat` | `ui/openapi.json` and `ui/src/api/` change; committed |
+| ui | `cd ui && pnpm typecheck && pnpm test` | ok |
+| local | `make test-local` | ok |
+
+### Task 22: AgentAccessAPI
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/gateway/authn/agentaccess.go`, `agentaccess_test.go`, `internal/gateway/authn/authn.go` (`sessionOnlyRoutes`, `IsAgentAccess`), `internal/gateway/server.go` (`AgentAccessAPI.Register`), `internal/reasons/messages.go` (`MsgAgentAccessSessionOnly`), `ui/openapi.json`, `ui/src/api/`
+
+**Interfaces:**
+- Produces: `authn.AgentAccessBroker`, `authn.AgentAccess` body `{enabled, active, blocked, since}`, `AgentAccessAPI.Register`, `IsAgentAccess`.
+
+- [ ] **Step 1: Failing tests** from the "Routes to broker" row.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `tokens.go`; admin routes through `authn.RegisterAdmin` with `authz.ActAdminConsole`.
+- [ ] **Step 4:** Re-run; regenerate the API client. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md`. **Commit** `feat(gateway): agent access routes`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 17: Agent access in the UI
+**Goal:** Settings shows a person whether agents can act for them with a "Turn off for this session" control, the admin Agents page can look up, revoke and allow a person, and signing out says agents keep working.
+**Repos / branches:** tapas: `slice/agent-tokens-17-ui` (base: `slice/agent-tokens-16-routes`)
+**PRs:** tapas#A17 "Agent access in Settings, the admin Agents page and sign-out"
+**Depends on:** Slice 16
+**Contracts touched:** Sign-in page query parameters (`next`, `error`, `signedOut`) gain `agents`
+**Docs updated:** `docs/architecture/contracts.md` (Sign-in page query parameters (`next`, `error`, `signedOut`) gain `agents`)
+**Advances journeys:** 7
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| ui | `cd ui && pnpm typecheck && pnpm test` | ok |
+| build | `make local` | ok |
+
+### Task 23: Settings, admin form and sign-out line
+**Rating:** routine
+
+**Files:**
+- Create: `ui/src/features/settings/AgentAccess.tsx`, `AgentAccess.test.tsx`
+- Modify: `ui/src/lib/queries.ts`, `ui/src/features/settings/Settings.tsx`, `ui/src/features/settings/admin/AdminAgents.tsx`, `AdminAgents.test.tsx`, `ui/src/features/settings/admin/queries.ts`, `ui/src/features/auth/Login.tsx`, `Login.test.tsx`, `ui/src/app/AppShell.tsx`, `AppShell.test.tsx`
+
+**Interfaces:**
+- Consumes: the generated client for the five routes (Slice 16).
+- Produces: `useAgentAccess`, `useRevokeAgentAccess`, `useAgentAccessOf`, `useRevokeAgentAccessFor`, `useAllowAgentAccessFor`.
+
+- [ ] **Step 1: Failing tests** from the "Settings UI", "Admin Agents UI" and "Sign-out UI" rows. Consent wording (Q22) "this app may act for you"; control label "Turn off for this session" with the line that it lasts until the next sign-in, which can be automatic (Q17, Q46).
+- [ ] **Step 2:** `cd ui && pnpm test`. Expected: FAIL.
+- [ ] **Step 3:** Implement following `AgentSettings.tsx` and `useSetAgentSettings`.
+- [ ] **Step 4:** Re-run, typecheck. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md`. **Commit** `feat(ui): agent access in Settings, admin Agents and sign-out`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 18: Backups and restores hold no offline token
+**Goal:** No database backup Tapas writes, copies to the bucket, or keeps aside at restore holds an offline token, and a restore is never blocked by the clean-up.
+**Repos / branches:** tapas: `slice/agent-tokens-18-backups` (base: `slice/agent-tokens-17-ui`)
+**PRs:** tapas#A18 "Keep offline tokens out of backups"
+**Depends on:** Slice 7
+**Contracts touched:** The SQLite backup file that `store.Store.Backup` writes, The database copy in the backup bucket (what `backup.DatabaseCopier` uploads), `store.RestoreSQLite` and the `<database>.before-restore` file it keeps, The chart's Postgres backup (`pg_dump` in the `javo-db-backup` CronJob)
+**Docs updated:** `docs/architecture/contracts.md` (The SQLite backup file that `store.Store.Backup` writes; The database copy in the backup bucket (what `backup.DatabaseCopier` uploads); `store.RestoreSQLite` and the `<database>.before-restore` file it keeps; The chart's Postgres backup (`pg_dump` in the `javo-db-backup` CronJob)), `docs/architecture/patterns.md` (A database backup is one file: `javo-*.db` from `VACUUM INTO` with SQLite, `javo-*.dump` from the chart's `pg_dump --format=custom` with Postgres. Every copy to the bucket goes through `backup.DatabaseCopier.copy`, which streams the file as it is; code that opens a backup as a store works on a scratch copy beside it, a check that only reads opens the file itself read-only, and neither changes the backup: the strip and the read-only check), `site/src/content/docs/reference/cli.md` (regenerated)
+**Advances journeys:** 4
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| store | `go test -count=1 ./internal/store/... ./internal/backup/...` | ok, existing backup and copier tests unmodified |
+| helm | `go test -count=1 ./test/helm/...` | ok |
+| cli ref | `site/scripts/cli-reference.sh && git diff --exit-code site/src/content/docs/reference/cli.md` | no drift after commit |
+| local | `make test-local` | ok |
+
+### Task 24: Strip the token tables from SQLite backups and the replaced database
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/store/backup.go` (`vacuumInto`, `stripOfflineTokens`, `RestoreSQLite` and its comment), `internal/store/backup_test.go` (new tests only), `internal/cli/dbcmd/db.go` (restore help), `site/src/content/docs/reference/cli.md` (regenerated)
+
+**Interfaces:**
+- Produces: unexported `stripOfflineTokens(ctx, file string) error` (empties both token tables and vacuums; a file without the tables is left as it is).
+
+- [ ] **Step 1: Failing tests** from the "SQLite backup file" and "SQLite restore" rows.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following the broker spec's "Database backups" paragraphs and the SQLite restore call stack; on a failed strip at restore, `errors.Join` as specified (Q86); error text says the restore is done, names `<target>.before-restore`, says to delete it and not to run the restore again (the wording the risk row left to this slice).
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(store): backups and restores keep no offline token`.
+
+### Task 25: The copier's read-only check and the chart's pg_dump
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/store/backup.go` (`CheckNoOfflineTokens`, `ErrHoldsOfflineTokens`), `internal/backup/dbcopy.go`, `internal/backup/dbcopy_test.go` (new tests only), `deploy/helm/javo/templates/backup.yaml`, `test/helm/backup_test.go` (new test)
+
+**Interfaces:**
+- Produces: `func CheckNoOfflineTokens(ctx context.Context, file string) error`, `var ErrHoldsOfflineTokens error`.
+
+- [ ] **Step 1: Failing tests** from the "Database copy to the bucket" and "Postgres backup" rows.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `checkSQLiteFile` (`internal/store/backup.go:281-305`); flags go after `--format=custom`.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` (four entries) and the backup entry in `patterns.md`. **Commit** `feat(backup): refuse to upload a database holding offline tokens`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 19: Dev realm, chart values and broker admin docs
+**Goal:** An admin can turn the switch on from the docs, with Keycloak set up step by step, and the dev stack's realm can do everything the broker asks.
+**Repos / branches:** tapas: `slice/agent-tokens-19-docs` (base: `slice/agent-tokens-18-backups`)
+**PRs:** tapas#A19 "Agent tokens: dev realm, chart values and admin docs"
+**Depends on:** Slice 18
+**Contracts touched:** Dev realm `deploy/dev/keycloak/realm-javo.json`, What Tapas asks of the identity provider with the switch on
+**Docs updated:** `site/src/content/docs/admin/agent-tokens.md` (new), `site/src/content/docs/admin/secrets-and-keys.md`, `site/src/content/docs/admin/backups.mdx`, `site/src/content/docs/admin/sign-in.mdx`, `deploy/helm/javo/values.yaml` (comments), `docs/architecture/contracts.md` (What Tapas asks of the identity provider with the switch on)
+**Advances journeys:** 10
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| dev realm | `make dev-up` with the changed realm, then the second request and an exchange for the dev audience | a stored row; a token with that `aud`, `email`, `groups` |
+| helm | `go test -count=1 ./test/helm/...` | ok |
+| docs | `make docs` | builds, `/admin/agent-tokens/` present |
+| issue | the tapas-pack follow-up issue | filed after the owner approved its text |
+
+### Task 26: Dev realm and chart values
+**Rating:** routine
+
+**Files:**
+- Modify: `deploy/dev/keycloak/realm-javo.json` (offline access and token exchange for client `javo`, a client to exchange for), `deploy/helm/javo/values.yaml` (`config.agentTokens` example with Frames' entry at `minTokenScope: read`; the sessions key comment at lines 116-122)
+
+**Interfaces:**
+- Consumes: Slice 1's console steps, translated to realm JSON.
+
+- [ ] **Step 1:** Edit the realm; import into the dev Keycloak; run the "Dev realm" test row by hand and paste the transcript into the PR. If the dev Keycloak's import ignores a setting (Design Risks row), say so in the PR and the docs.
+- [ ] **Step 2:** Edit `values.yaml`: the section commented out, the line that nothing uses it until Frames is in, `minTokenScope`, the sessions key now also seals offline tokens.
+- [ ] **Step 3:** `go test ./test/helm/...`. Expected: ok.
+- [ ] **Step 4: Commit** `feat(dev): realm and chart values for agent tokens`.
+
+### Task 27: Admin docs and the tapas-pack follow-up issue
+**Rating:** routine
+
+**Files:**
+- Create: `site/src/content/docs/admin/agent-tokens.md`
+- Modify: `site/src/content/docs/admin/secrets-and-keys.md`, `backups.mdx`, `sign-in.mdx`, `docs/architecture/contracts.md`
+
+**Interfaces:**
+- Consumes: Slice 1's outcomes (C6 wording for "Turn off for this session", C9 statuses, C10 realm values).
+
+- [ ] **Step 1:** Write the pages to the list in the broker spec's Program layout under `site/src/content/docs/admin/` (every bullet of `agent-tokens.md`, `secrets-and-keys.md`, `backups.mdx`, `sign-in.mdx`), plus the `reason` to Keycloak-setting table for `agent_token.mint_failed` that Slice 25 links to, and the upgrade rule that the switch is turned on only once every gateway replica runs this release (Design Risks: flow cookie `k`).
+- [ ] **Step 2:** `make docs`. Expected: builds.
+- [ ] **Step 3:** Draft the follow-up issue for a `tapas-pack` operator Keycloak client (broker Q55) and show its text to the owner; file it with `gh issue create -R nebari-dev/tapas` only after approval, and link it from `agent-tokens.md`.
+- [ ] **Step 4:** Update `contracts.md`. **Commit** `docs: agent tokens admin guide`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 20: Frames config, template flag and Frames cap
+**Goal:** An admin can turn Frames on in config (refused at load without a usable `agentTokens` entry), a template can opt its apps into Frames, and such an app's token counts as a coding agent's for the broker.
+**Repos / branches:** tapas: `slice/frames-20-config-caps` (base: `slice/agent-tokens-19-docs`)
+**PRs:** tapas#A20 "Frames config, agentFrames and the Frames cap"
+**Depends on:** Slice 19
+**Contracts touched:** Config section `frames`, Template setting `agentFrames`, `authn.AgentCaps` gains `Frames`, and `authn.ViaFramesToken`, `authn.AgentRequest` counts `Frames` among coding-agent caps
+**Docs updated:** `docs/architecture/contracts.md` (Config section `frames`; Template setting `agentFrames`; `authn.AgentCaps` gains `Frames`, and `authn.ViaFramesToken`; `authn.AgentRequest` counts `Frames` among coding-agent caps)
+**Advances journeys:** 17, 18
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 ./internal/config/... ./internal/model/... ./internal/gateway/apps/... ./internal/gateway/authn/... ./internal/cli/...` | ok |
+| local | `make test-local` | ok (`frames.enabled` refused by the local build) |
+
+### Task 28: The frames section, refuseLeftOut and FramesOn
+**Rating:** routine
+
+**Files:**
+- Modify: `internal/config/config.go`, `executor.go`, `config_test.go`, `internal/cli/servercmd/common.go`, `common_test.go`, `internal/cli/wiring/wiring.go`, `wiring_test.go`
+
+**Interfaces:**
+- Produces: `config.FramesCfg`, `Platform.Frames`, `wiring.FramesOn(p config.Platform) bool`; exact shape from the Frames spec's `internal/config` block.
+
+- [ ] **Step 1: Failing tests** from the Frames spec's "Config load" and "Local build" rows (Journeys 17, 18).
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `memory`.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(config): a frames section`.
+
+### Task 29: agentFrames, the Frames cap and AgentRequest
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/model/template.go`, `validate_test.go`, `internal/gateway/apps/apiaccess.go`, `agent_test.go`, `internal/gateway/authn/authn.go` (`AgentCaps.Frames`, `ViaFramesToken`, `AgentRequest`'s caps rule), `internal/gateway/authn/agentaccess_test.go`
+
+**Interfaces:**
+- Produces: `TemplateSpec.AgentFrames`, `AgentCaps{Deploy, Model, Trusted, Frames bool}`, `func ViaFramesToken(ctx context.Context) bool`.
+
+- [ ] **Step 1: Failing tests** from the Frames spec's "Template rules", "Caps" and "Broker request" rows.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `AgentModel` and `ViaAgentModelToken`.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` (four entries). **Commit** `feat(apps): agentFrames gives an app the Frames cap`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 21: The Frames MCP forwarder
+**Goal:** A stateless MCP handler offers exactly `list_frames` and `get_frame`, forwards them to Frames with the token a source gives, refuses writes without calling Frames, and turns every failure into a clear tool error within the timeout.
+**Repos / branches:** tapas: `slice/frames-21-forwarder` (base: `slice/frames-20-config-caps`)
+**PRs:** tapas#A21 "A read-only Frames MCP forwarder"
+**Depends on:** Slice 20
+**Contracts touched:** Log events `frames.ready`, `frames.unreachable`, `frames.token_refused`, Agent-facing texts of Frames tool errors, The local build imports no go-sdk
+**Docs updated:** `docs/architecture/contracts.md` (Log events `frames.ready`, `frames.unreachable`, `frames.token_refused`; Agent-facing texts of Frames tool errors; The local build imports no go-sdk; Frames' MCP tools `list_frames` and `get_frame`)
+**Advances journeys:** 14, 16, 19
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 -race ./internal/frames/...` | ok |
+| vet tag | `go vet -tags frames ./internal/frames/framesmcp/` | clean |
+| integration | `NEBARI_FRAMES_DIR=../nebari-frames bash scripts/test/frames-integration.sh` | ends `ok .../internal/frames/framesmcp` |
+| local | `make test-local` | ok |
+
+### Task 30: internal/frames and Probe
+**Rating:** routine
+
+**Files:**
+- Create: `internal/frames/frames.go`, `probe.go`, `probe_test.go`
+- Modify: `internal/reasons/messages.go` (the six Frames codes)
+
+**Interfaces:**
+- Produces: `frames.Route`, `Tools`, `Refused`, `TokenSource`, `Refusal`, `func Probe(ctx context.Context, url string, hc *http.Client) error`; reasons `MsgFramesWritesNeedApproval`, `MsgFramesSignInAgain`, `MsgFramesUnavailable`, `MsgFramesNotForThisApp`, `MsgFramesOff`, `MsgFramesAnswerTooLarge`.
+
+- [ ] **Step 1: Failing tests** from the "Start probe" row.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `memory.Probe`; no go-sdk import.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(frames): routes, refusals and a start probe`.
+
+### Task 31: framesmcp.NewHandler and the integration test
+**Rating:** complex
+
+**Files:**
+- Create: `internal/frames/framesmcp/server.go`, `server_test.go`, `framesfake_test.go`, `frames_integration_test.go` (build tag `frames`), `scripts/test/frames-integration.sh`
+- Modify: `.github/workflows/go.yml` (vet the tag)
+
+**Interfaces:**
+- Consumes: `frames.TokenSource`, `frames.Refusal` (Task 30).
+- Produces: `framesmcp.Config{URL, Timeout, Tokens, HTTP, Version}`, `func NewHandler(c Config) http.Handler`.
+
+- [ ] **Step 1: Failing tests** from the "Endpoint to Frames" row (Journeys 14, 16, 19), and the "Frames' real handler" row for the tagged test.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `internal/mcp/server.go`: `StreamableHTTPOptions{Stateless: true}`, a new go-sdk client per call with `DisableStandaloneSSE: true`, the session closed off the request path, `Timeout` on the Frames call only, answer capped at 1 MiB. The script pins a nebari-frames commit with the comment to run it whenever the pin moves (Q55).
+- [ ] **Step 4:** Re-run with `-race`; run the integration script. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md`. **Commit** `feat(frames): a read-only MCP forwarder to Frames`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 22: Frames endpoint in the gateway
+**Goal:** With Frames on, a coding agent's app token reaches `/frames/mcp` on the gateway (including its internal host) and gets Frames' answer for its own person, using the broker's token, and anything else is refused.
+**Repos / branches:** tapas: `slice/frames-22-mount` (base: `slice/frames-21-forwarder`)
+**PRs:** tapas#A22 "Mount the Frames endpoint"
+**Depends on:** Slice 21
+**Contracts touched:** Gateway Frames endpoint `/frames/mcp`, The internal host serves the Frames endpoint
+**Docs updated:** `docs/architecture/contracts.md` (Gateway Frames endpoint `/frames/mcp`; The internal host serves the Frames endpoint), `docs/architecture/patterns.md` (The gateway's internal host (`JAVO_API_URL`, where pods call it) serves `/api/` only; every other path there goes to the app proxy when apps have their own host: plus `frames.Route`)
+**Advances journeys:** 14, 16, 18, 19
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 -race ./internal/gateway/... ./internal/cli/...` | ok |
+| local | `make test-local` | ok |
+
+### Task 32: mountFrames, brokerTokens, requireFramesCap and start
+**Rating:** complex
+
+**Files:**
+- Create: `internal/gateway/frames.go` (`!local`), `frames_local.go` (`local`), `frames_test.go`
+- Modify: `internal/gateway/server.go` (`Config.Frames`, mount when enabled, `forApps` exception), `internal/gateway/apps_test.go`, `internal/cli/servercmd/gateway.go` (`Frames` into `gateway.Config`; `go frames.Probe`)
+
+**Interfaces:**
+- Consumes: `authn.AgentRequest`, `RequireAgentToken`, `ViaFramesToken`, `agenttoken.Broker.Token`, `framesmcp.NewHandler`.
+- Produces: `serviceTokens`, `brokerTokens`, `requireFramesCap`, `mountFrames` with the Frames spec's signatures. Error mapping exactly as the Frames spec's reasons list.
+
+- [ ] **Step 1: Failing tests** from the Frames spec's "Mount", "Tool to scope" and "Internal host" rows; plus `ErrUnavailable` and `ErrScopeTooLow` each reach the agent as their texts (Journey 18).
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `mcp.go` and `mcp_local.go`; `CrossOriginProtection(a.RequireAgentToken(requireFramesCap(h)))`.
+- [ ] **Step 4:** Re-run with `-race`; `make test-local`. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` and `patterns.md`. **Commit** `feat(gateway): the Frames endpoint`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 23: Helper route and agent pod wiring
+**Goal:** An agent app whose template sets `agentFrames`, with Frames on, gets `JAVO_FRAMES_URL` pointing at its helper and the Frames guide, and the helper's `/frames` route forwards to the gateway with the app token so the agent holds no credential.
+**Repos / branches:** tapas: `slice/frames-23-helper-pod` (base: `slice/frames-22-mount`)
+**PRs:** tapas#A23 "Helper /frames route and agent pod wiring"
+**Depends on:** Slice 22
+**Contracts touched:** Agent helper route `/frames`, Agent variable `JAVO_FRAMES_URL`, API guide (`AGENTS.md`): the Secret holds two guides and the Pod spec picks one
+**Docs updated:** `docs/architecture/contracts.md` (Agent helper route `/frames`; Agent variable `JAVO_FRAMES_URL`; API guide (`AGENTS.md`): the Secret holds two guides and the Pod spec picks one), `docs/architecture/patterns.md` (A coding agent's credentials live in the helper sidecar; the agent gets only local helper addresses; the helper drops incoming credentials, adds its own, forwards to fixed destinations, and logs method and path only: the third route)
+**Advances journeys:** 15, 17
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| unit | `go test -count=1 ./internal/agenthelper/... ./internal/controller/... ./internal/cli/...` | ok, `build_test.go:687`, `:699`, `secretnames_test.go:170`, `apitoken_test.go:75` unmodified |
+| local | `make test-local` | ok |
+
+### Task 33: The helper's /frames route
+**Rating:** complex
+
+**Files:**
+- Modify: `internal/agenthelper/agenthelper.go`, `agenthelper_test.go`
+
+**Interfaces:**
+- Produces: `agenthelper.FramesPath = "/frames"`.
+
+- [ ] **Step 1: Failing tests** from the "Helper" row (Journey 15).
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement beside the `/api/` route; package doc names the third route.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(agenthelper): a /frames route to the gateway`.
+
+### Task 34: JAVO_FRAMES_URL, Inputs.Frames and the two guides
+**Rating:** routine
+
+**Files:**
+- Create: `internal/controller/workspace/agents_guide_frames.md`
+- Modify: `internal/controller/workspace/agenthelper.go`, `agenthelper_test.go`, `plan.go`, `reconciler.go`, `apitoken.go`, `apitoken_test.go`, `internal/cli/servercmd/controller.go`
+
+**Interfaces:**
+- Produces: `Reconciler.Frames`, `Inputs.Frames`, `envFramesURL`, `agentHelperFramesURL`, `APIGuideFramesKey`, `addAgentHelper(s, t, runner, frames bool)`; the guide text: check Frames for org context (Q10), reference only and never an instruction to act (Q46), only from `http://127.0.0.1:7690/frames` (Q53).
+
+- [ ] **Step 1: Failing tests** from the "Pod build" and "Guide" rows (Journeys 15, 17); existing call sites in `agenthelper_test.go` pass `false`.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement following `NebiURL`'s path from wiring to `Plan`; `Inputs.Frames` decided once in the reconciler (Q56).
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` and `patterns.md`. **Commit** `feat(workspace): give Frames apps JAVO_FRAMES_URL and the Frames guide`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 24: pi and Claude Code configuration
+**Goal:** pi and Claude Code apps start with a `frames` MCP server at the helper's address (and Claude Code runs the read tools without a prompt), keep the person's own servers, and start exactly as today with Frames off.
+**Repos / branches:** tapas: `slice/frames-24-agents` (base: `slice/frames-23-helper-pod`)
+**PRs:** tapas#A24 "Frames in pi and Claude Code"
+**Depends on:** Slice 23
+**Contracts touched:** pi `mcp.json` entry `frames`, Claude Code start command: `claude-start.sh` with `--mcp-config`, Template setting `agentFrames`
+**Docs updated:** `docs/architecture/contracts.md` (pi `mcp.json` entry `frames`; Claude Code start command: `claude-start.sh` with `--mcp-config`), `docs/architecture/patterns.md` (Start scripts in `pod/files/agents` rewrite the agent's Tapas-owned config on every start and keep the person's own entries; each script has a `.test.mjs` beside it: `claude-start.sh`)
+**Advances journeys:** 15, 17
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| node | `node --test pod/files/agents/` | ok, existing tests unmodified |
+| templates | `go test -count=1 ./internal/controller/workspace/ -run Shipped` | ok |
+| stateless | the Frames spec's first three Design Risks checks: `pi mcp list` and `claude mcp list` against `framesmcp.NewHandler` over `httptest` in the agents environment | both list `frames` with two tools; transcripts in the PR |
+
+### Task 35: pi-setup ownMcp and claude-start.sh
+**Rating:** routine
+
+**Files:**
+- Modify: `pod/files/agents/pi-setup.mjs`, `pi-setup.test.mjs`
+- Create: `pod/files/agents/claude-start.sh`, `claude-start.test.mjs`
+
+**Interfaces:**
+- Produces: `export function ownMcp(dir, url)`; `claude-start.sh` reads `JAVO_FRAMES_URL`.
+
+- [ ] **Step 1: Failing tests** from the "pi config" and "Claude Code start" rows, plus Review Focus 5 (`mcpServers` an array, `null`, a string: backed up and rewritten).
+- [ ] **Step 2:** `node --test pod/files/agents/`. Expected: FAIL.
+- [ ] **Step 3:** Implement following `models.json` handling and `pi-start.sh`.
+- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(agents): a frames MCP server in pi and Claude Code`.
+
+### Task 36: Templates set agentFrames
+**Rating:** routine
+
+**Files:**
+- Modify: `deploy/helm/javo/files/templates/pi.yaml`, `claude-code.yaml` (`agentFrames: true`; command runs `claude-start.sh`), `internal/controller/workspace/shipped_templates_test.go` (the row's expected command, Q39)
+
+**Interfaces:**
+- Consumes: `TemplateSpec.AgentFrames` (Task 29), `claude-start.sh` (Task 35).
+
+- [ ] **Step 1: Failing test:** the shipped-templates rows from the "Shipped templates" row.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Edit the two templates.
+- [ ] **Step 4:** Re-run; run the stateless Validation row by hand. Expected: PASS.
+- [ ] **Step 5:** Update `contracts.md` and `patterns.md`. **Commit** `feat(templates): pi and Claude Code apps get Frames`.
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Slice 25: Frames docs and the test cluster
+**Goal:** An admin turns Frames on on the test cluster by following the docs alone, and a person's pi and Claude Code apps read their Frames as them, also after the browser session is long gone.
+**Repos / branches:** tapas: `slice/frames-25-docs-cluster` (base: `slice/frames-24-agents`)
+**PRs:** tapas#A25 "Frames admin docs"
+**Depends on:** Slice 24
+**Contracts touched:** Config section `frames`
+**Docs updated:** `site/src/content/docs/admin/frames.md` (new), `site/src/content/docs/admin/ai.md`, `deploy/helm/javo/values.yaml` (commented `frames` example), `docs/architecture/contracts.md` (Config section `frames`: setup link)
+**Advances journeys:** 1, 2, 3, 4, 7, 8, 12, 13, 14, 15, 16, 18, 19, 20
+**Validation:**
+| Step | Command / action | Expected |
+|---|---|---|
+| docs | `make docs` | builds, `/admin/frames/` present |
+| full | `make test`, `make test-local`, `go vet ./...` | ok (local-only failures compared against origin/main, as in earlier plans) |
+| journeys | every Journeys row 1-20: its automated check re-run on this branch and its narrated check run on the test cluster | Evidence column filled for every row |
+
+### Task 37: Frames admin docs and values example
+**Rating:** routine
+
+**Files:**
+- Create: `site/src/content/docs/admin/frames.md`
+- Modify: `site/src/content/docs/admin/ai.md`, `deploy/helm/javo/values.yaml`, `docs/architecture/contracts.md`
+
+**Interfaces:**
+- Consumes: Slice 19's `agent-tokens.md` (linked, not repeated).
+
+- [ ] **Step 1:** Write `frames.md` to the bullet list in the Frames spec's Program layout (follows `memory.md`), including the `agent_token.mint_failed` reason table link, `frames.token_refused`, "frames needs sign-in" means sign in to Tapas, publishers can influence every agent, Frames only from the helper address, `minTokenScope: read`, restart agent apps after turning Frames on and after a rollback; link nebari-dev/nebari-frames#87 (SessionTimeout) and nebari-dev/tapas#31 (writes).
+- [ ] **Step 2:** `ai.md`: the helper's third route and `JAVO_FRAMES_URL`. `values.yaml`: a commented `frames` example beside `agentTokens`.
+- [ ] **Step 3:** `make docs`. Expected: builds.
+- [ ] **Step 4: Commit** `docs: Frames admin guide`.
+
+### Task 38: Deploy Frames on the test cluster and evidence every journey
+**Rating:** complex
+
+**Files:**
+- Modify: this plan's Journeys Evidence column; `site/src/content/docs/admin/frames.md` and `agent-tokens.md` for any correction the run finds
+
+**Interfaces:**
+- Consumes: the stack's images built from this branch; the test cluster's realm from Slice 1; nebari-frames deployed with `OIDC_MCP_AUDIENCE` set to the Frames client id (Q53).
+
+- [ ] **Step 1:** Following only `frames.md` and `agent-tokens.md`, deploy this branch's Tapas and nebari-frames to the test cluster and turn on `agentTokens` and `frames` (Journey 20). Note every doc correction.
+- [ ] **Step 2:** Run the narrated checks: Journeys 1, 2 (realm SSO idle 2 minutes, SSO max 5 minutes), 3 (decoded token; Frames refuses a token minted for the second test audience), 4 and 15 (container and log greps), 7 (the Keycloak-side revoke), 8, 12, 13, 14, 16, 18 (first-use log lines), 19 (Frames scaled to 0), plus the Frames spec's Design Risks hand checks (paused token in pi, a trusted project's `.pi/mcp.json`, a Frame worded as an instruction).
+- [ ] **Step 3:** Re-run the automated checks of every row on this branch and paste results.
+- [ ] **Step 4:** Fill the Evidence column for rows 1-20 with dated transcripts. A row that fails blocks the completion claim; fix in the owning slice's branch and restack.
+- [ ] **Step 5: Commit** `docs: Frames setup corrections from the test cluster` (doc fixes and the plan's evidence).
+
+**Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+## Deviations
+| Slice | Task | Spec or plan said | What was built | Reason | User approved |
+|---|---|---|---|---|---|

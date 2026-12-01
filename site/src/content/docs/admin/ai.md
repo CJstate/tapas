@@ -89,6 +89,12 @@ config:
 
 A template of your own sets `hidden: true` the same way, to keep it out of New app while apps can still be created from it.
 
+What chat needs from you:
+
+- **A model.** Set the agent model (`ai.agent`), or leave it to each person's own key in **Settings > Secrets > AI agent**. With neither, Home says pi needs a model and links there.
+- **Room for one chat app per person.** Each person who chats gets one app of the chat template, counted against their app limits like any other; a second is refused. Pi runs a process per conversation that is in use, at most four at once in an app.
+- **Idle stop as you like it.** The chat app stops when unused like other apps ([Stop when idle](/admin/idle-stop/)). A reply that is streaming counts as use, so it is never stopped in the middle of one, and the next message starts it again. Conversations are pi's session files in the person's home folder, so they outlast a stop, and deleting the app.
+
 ## Agents that act without asking
 
 ```yaml

@@ -7,6 +7,8 @@ sidebar:
 
 Every call an agent makes through a [connector](/admin/connectors/) is checked against your organisation's rules before Tapas forwards it. The rules are [Rego](https://www.openpolicyagent.org/docs/policy-language) files, evaluated by Open Policy Agent (OPA) inside the gateway. With connectors on, the gateway needs rules: with none loaded, every connector call is denied.
 
+Rules can only take access away. Tapas's own access check (the connector is on, the person is in one of its allowed groups, the tool is not off) runs first, and a call it refuses never reaches the rules. So an `allow` means "no rule objects", not "this person may".
+
 OPA is enforcement; Frames are context and never carry a rule that must hold.
 
 ## When a call is checked
@@ -162,7 +164,7 @@ connectorPolicy:
   configMap: tapas-connector-rules
 ```
 
-Either way the gateway mounts the ConfigMap at `/etc/javo-policy`, and the chart sets `connectors.policy.rulesDir` to it unless you set it yourself.
+Either way the gateway mounts the ConfigMap at `connectors.policy.rulesDir`, which the chart sets to `/etc/javo-policy` unless you set it yourself.
 
 Changing the rules needs no restart. Kubernetes updates the mounted files about a minute after the ConfigMap changes, and the gateway reads the directory every 10 seconds and loads what changed. A change that does not load (a syntax error, a rule breaking the contract) is logged with the reason, and the last rules that loaded stay in force. Each loaded rule set has a revision, a short hash of its files' names and contents, which the log names when rules load and each decision records.
 
@@ -182,6 +184,7 @@ Rules are refused when they load (and the last good ones stay) when:
 - a file does not parse;
 - a package is outside `tapas.rules.<name>`, `tapas.admin.<name>` and `tapas.lib`;
 - a `deny` or `require_approval` rule has no METADATA title and description, is not a partial set (`contains`), is a `default` rule, sits in `tapas.lib`, or is nested in another name (`x.deny`), where it would never be read;
+- a rule in `tapas.rules.<name>` or `tapas.admin.<name>` has a name computed when it runs (`y[k]`), which could make a `deny` that is never read;
 - no file has a `deny` or `require_approval` rule at all: rules that can decide nothing are taken for rules that did not load;
 - a rule reads an `input.` field the input document does not have;
 - a rule is not valid in strict mode;

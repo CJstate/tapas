@@ -32,7 +32,7 @@ Solid arrows are always there; dotted ones only when that feature is on.
 - **Nebi** (optional): where people keep shared pixi environments.
 - **S3 bucket** (optional): where backups go, as restic repositories.
 - **mem0** (optional): the mem0 pack, which keeps memory for people's agents. The gateway reads its key and talks to it over the cluster network.
-- **Connectors** (optional): vendors' MCP servers (Slack, GitHub and others) and their OAuth authorization servers, or MCP servers inside the cluster. The gateway signs each person in to them, keeps their tokens and forwards their agents' tool calls. See [Connectors](/admin/connectors/).
+- **Connectors** (optional): vendors' MCP servers (Slack, GitHub and others) and their OAuth authorization servers, or MCP servers inside the cluster. The gateway signs each person in to them, keeps their tokens and forwards their agents' tool calls. Each call is first checked against Rego rules read from a mounted directory (a ConfigMap in the chart) and reloaded when it changes; see [Connector policy](/admin/connector-policy/).
 - **AI model** (optional): an OpenAI-compatible server or Anthropic, for Ask AI.
 - **Git hosts**: apps can run from a repository; GitHub pull requests can get preview apps.
 

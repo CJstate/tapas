@@ -55,14 +55,14 @@ type Who struct {
 }
 
 // Agent is what made the call: the coding agent app's short and object
-// names (empty for a personal token) and the token. Scheduled is true for
-// a job's token. What the MCP client calls itself is left out: the client
-// chooses it, so no rule may rest on it.
+// names (empty for a personal token) and the token. What the MCP client
+// calls itself is left out: the client chooses it, so no rule may rest on
+// it. A job's token never reaches the policy (connectors refuse it), so
+// there is no field for one.
 type Agent struct {
-	Name      string `json:"name"`
-	App       string `json:"app"`
-	Token     string `json:"token"`
-	Scheduled bool   `json:"scheduled"`
+	Name  string `json:"name"`
+	App   string `json:"app"`
+	Token string `json:"token"`
 }
 
 // Where is the connector, its tool, and the tool's mode ("read" or "write")

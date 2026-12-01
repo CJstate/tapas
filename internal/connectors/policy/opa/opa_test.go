@@ -150,7 +150,7 @@ deny contains rego.metadata.rule() if {
 	input.phase == "propose"
 	input.who.person == "alice"
 	input.who.groups == ["recruiting"]
-	input.agent == {"name": "helper", "app": "helper-1", "token": "t-1", "scheduled": false}
+	input.agent == {"name": "helper", "app": "helper-1", "token": "t-1"}
 	input.where == {"connector": "slack", "tool": "post", "mode": "write"}
 	input.what.arguments.big == 12345678901234567890
 	input.what.arguments.text == "hi"

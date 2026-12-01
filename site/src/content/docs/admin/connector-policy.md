@@ -40,8 +40,7 @@ Each check gives the rules one input document, the same shape at every phase. Wh
   "agent": {
     "name": "helper",
     "app": "helper-1",
-    "token": "t-1",
-    "scheduled": false
+    "token": "t-1"
   },
   "where": {
     "connector": "gmail",
@@ -67,7 +66,6 @@ Each check gives the rules one input document, the same shape at every phase. Wh
 | `agent.name` | The short name of the coding agent app that made the call; empty for a personal token. Its owner chooses it, so a rule that names a kind of agent by it can be sidestepped by renaming the app. |
 | `agent.app` | The name of the app the token belongs to; empty for a personal token. Chosen by its owner too. |
 | `agent.token` | The id of the token that made the call. |
-| `agent.scheduled` | `true` when a scheduled job's token made the call. |
 | `where.connector`, `where.tool` | The connector's short name and the tool called. |
 | `where.mode` | `read` or `write`, as the admin marked the tool. |
 | `what.arguments` | The tool's arguments, a JSON object. |

@@ -274,7 +274,7 @@ const inputSchema = `{
     "who": {"type": "object", "additionalProperties": false, "properties": {
       "person": {"type": "string"}, "groups": {"type": "array", "items": {"type": "string"}}}},
     "agent": {"type": "object", "additionalProperties": false, "properties": {
-      "name": {"type": "string"}, "app": {"type": "string"}, "token": {"type": "string"}, "scheduled": {"type": "boolean"}}},
+      "name": {"type": "string"}, "app": {"type": "string"}, "token": {"type": "string"}}},
     "where": {"type": "object", "additionalProperties": false, "properties": {
       "connector": {"type": "string"}, "tool": {"type": "string"}, "mode": {"type": "string"}}},
     "what": {"type": "object", "additionalProperties": false, "properties": {

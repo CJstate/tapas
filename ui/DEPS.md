@@ -28,8 +28,12 @@ newest release at least 14 days old as of 2026-10-30; no install scripts; `pnpm 
 | @shikijs/langs | 4.5.0 | 2026-10-01 | antfu, orta, octref; GitHub Actions with provenance | shikijs/shiki |
 | anser | 2.3.5 | 2025-12-15 | ionicabizau (sole maintainer) | IonicaBizau/anser (tag 2.3.5, d300b23) |
 | cmdk | 1.1.1 | 2025-03-14 | paco, dipnpm | pacocoursey/cmdk |
-| @radix-ui/react-dialog | 1.3.1 | 2026-10-13 | hadihallak, chancestrickland, mark-workos, npm-workos; GitHub Actions with provenance | radix-ui/primitives |
-| @radix-ui/react-select | 2.4.1 | 2026-10-12 | hadihallak, chancestrickland, mark-workos, npm-workos; GitHub Actions with provenance | radix-ui/primitives |
+| @base-ui/react | 1.9.0 | 2026-10-09 | oliviertassinari, atomiks, lukastyla, janpotoms, colmtuite, mnajdova | mui/base-ui |
+| tailwindcss | 4.3.5 | 2026-11-06 | adamwathan, reinink, malfaitrobin | tailwindlabs/tailwindcss |
+| @tailwindcss/vite | 4.3.5 | 2026-11-06 | adamwathan, reinink, malfaitrobin | tailwindlabs/tailwindcss |
+| class-variance-authority | 0.7.1 | 2024-11-26 | joebell93 (sole maintainer) | joe-bell/cva |
+| clsx | 2.1.1 | 2024-04-23 | lukeed (sole maintainer) | lukeed/clsx |
+| tailwind-merge | 3.7.0 | 2026-09-12 | dcas (sole maintainer) | dcastil/tailwind-merge |
 | @codemirror/state | 6.7.6 | 2026-09-22 | marijn (sole maintainer and publisher) | code.haverbeke.berlin/codemirror/state |
 | @codemirror/view | 6.43.15 | 2026-10-19 | marijn (sole maintainer and publisher) | code.haverbeke.berlin/codemirror/view |
 | @codemirror/commands | 6.11.1 | 2026-09-15 | marijn (sole maintainer and publisher) | code.haverbeke.berlin/codemirror/commands |
@@ -95,6 +99,35 @@ Notes
   no new maintainer. No install scripts (none in any manifest; `pnpm add --save-exact --ignore-scripts`; lockfile has no
   `requiresBuild`). OSV batch over all 14: 0 with vulnerabilities. `pnpm audit --audit-level=low`: no known
   vulnerabilities. Names match the upstream repos (radix-ui/primitives, floating-ui/floating-ui).
+- Base UI in place of Radix (2026-11-30): @base-ui/react 1.9.0 (newest release, 52 days old, the primitives shadcn's
+  Base UI style is built on) now gives the dropdowns (Select) and the palette's modal dialog, so the app has one primitive
+  library. `@radix-ui/react-dialog` and `@radix-ui/react-select` are no longer direct dependencies. cmdk still depends
+  on `@radix-ui/react-dialog` 1.3.1 and its helpers, so those stay in the lockfile through cmdk; the 10 packages only
+  Select used (react-select, popper, collection, direction, arrow, use-rect, use-size, visually-hidden, number, rect) are
+  gone. It adds 4 packages: `@base-ui/utils` 0.5.0 (same repository, maintainers and release day as @base-ui/react),
+  reselect 5.3.0 (2026-08-22, reduxjs maintainers), use-sync-external-store 1.7.0 (2026-09-09, react-bot); floating-ui
+  and @babel/runtime were already installed. Each is its newest release and at least 14 days old; Base UI's last 10
+  releases are monthly, with no new maintainer. No install scripts (`pnpm add --ignore-scripts`; lockfile has no
+  `requiresBuild`). OSV batch over all 4: 0 with vulnerabilities. `pnpm audit --audit-level=low`: no known
+  vulnerabilities. Names match the upstream repos.
+- Tailwind and shadcn (2026-11-30): tailwindcss 4.3.5 and @tailwindcss/vite 4.3.5 (dev dependencies, build time only;
+  newest release, 24 days old) generate the utilities of the shadcn components in `src/components/ui`. Only Tailwind's
+  theme and utilities layers are imported (`src/styles/tailwind.css`), never its reset, so the existing pages do not
+  change. class-variance-authority 0.7.1, clsx 2.1.1 and tailwind-merge 3.7.0 are what shadcn's components and `cn`
+  (`src/lib/utils.ts`) import. tailwind-merge 3.7.1 (2026-11-19, 11 days old) is skipped. They add 20 transitive
+  packages: `@tailwindcss/node` and `@tailwindcss/oxide` 4.3.5 with oxide's 12 prebuilt platform binaries (optional
+  dependencies, one installed per machine, same three maintainers), enhanced-resolve 5.27.0 and tapable 2.3.4 (webpack
+  maintainers, 18 and 17 days old; enhanced-resolve 5.27.1 from 2026-11-30 is skipped), graceful-fs 4.2.12 (isaacs,
+  2026-11-12, the first release since 4.2.11 in 2023), jiti 2.7.0 (pi0), `@jridgewell/gen-mapping` 0.3.13 and
+  `@jridgewell/remapping` 2.3.5. lightningcss and magic-string were already installed through vite. Each is at least 14
+  days old. No install scripts: oxide ships prebuilt binaries as optional dependencies and has no postinstall
+  (`--ignore-scripts`; lockfile has no `requiresBuild`). OSV batch over all 25 new packages: 0 with vulnerabilities.
+  `pnpm audit --audit-level=low`: no known vulnerabilities. Names match the upstream repos.
+  The shadcn CLI is run with `pnpm dlx shadcn@4.23.0` (4.23.1 is under 14 days old) and is not a dependency. Its
+  components now import `cn` from shadcn's own `cn` package. That package is not used: the npm name dates from 2013
+  and passed to shadcn in 2026, with 12 releases in the two months before this review. `src/lib/utils.ts` keeps the
+  long-standing clsx and tailwind-merge `cn`, so after `shadcn add`, point `from "cn"` at `@/lib/utils` and leave `cn`
+  out of package.json.
 - File editor (added 2026-11-03): CodeMirror 6 used directly (no React wrapper): `@codemirror/state` 6.7.6, `view` 6.43.15,
   `commands` 6.11.1, `language` 6.13.1, `legacy-modes` 6.5.5 (only the shell mode is imported), `lang-python` 6.2.1,
   `lang-markdown` 6.5.2, `lang-json` 6.0.2, `lang-yaml` 6.1.3, `lang-javascript` 6.2.5, `lang-html` 6.4.12, `lang-css` 6.3.1,

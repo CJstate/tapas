@@ -1,0 +1,659 @@
+package chatbridge
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const convID = "11111111-2222-4333-8444-555555555555"
+
+// fakePi plays pi in RPC mode from the recordings: a prompt replays a
+// recorded reply, abort ends it as pi did, get_messages answers with a
+// recorded history. On its first prompt it saves a session file, as pi
+// does.
+type fakePi struct {
+	t        *testing.T
+	sessions string
+	// reply is the events a prompt replays, up to agent_settled.
+	reply [][]byte
+	// holdAt, when not zero, pauses the reply after that many events until
+	// abort; aborted is what pi sends then (the stopped message's end and
+	// agent_settled).
+	holdAt  int
+	aborted [][]byte
+	// exitAt, when not zero, exits after that many events.
+	exitAt   int
+	messages []json.RawMessage
+	// dialog, when set, is sent before the reply: an extension's dialog.
+	dialog string
+	// exitHold, when set, keeps pi from exiting after its input closes
+	// until it is closed: a pi slow to stop.
+	exitHold chan struct{}
+
+	mu      sync.Mutex
+	starts  []string
+	answers []string // extension_ui_response lines
+}
+
+func (f *fakePi) start(_ context.Context, id string) (Process, error) {
+	f.mu.Lock()
+	f.starts = append(f.starts, id)
+	f.mu.Unlock()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	p := &fakeProcess{in: inW, out: outR, done: make(chan struct{})}
+	go f.serve(id, inR, outW, p)
+	return p, nil
+}
+
+func (f *fakePi) startCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.starts)
+}
+
+type fakeProcess struct {
+	in   *io.PipeWriter
+	out  *io.PipeReader
+	done chan struct{}
+	once sync.Once
+}
+
+func (p *fakeProcess) Stdin() io.WriteCloser { return p.in }
+func (p *fakeProcess) Stdout() io.Reader     { return p.out }
+func (p *fakeProcess) Wait() error           { <-p.done; return nil }
+func (p *fakeProcess) Kill()                 { p.once.Do(func() { close(p.done) }); p.out.Close() }
+
+func (f *fakePi) serve(id string, in *io.PipeReader, out *io.PipeWriter, p *fakeProcess) {
+	var wmu sync.Mutex
+	write := func(line []byte) {
+		wmu.Lock()
+		defer wmu.Unlock()
+		_, _ = out.Write(append(line, '\n'))
+	}
+	respond := func(id, cmd string, ok bool, data any, errText string) {
+		r := map[string]any{"type": "response", "id": id, "command": cmd, "success": ok}
+		if data != nil {
+			r["data"] = data
+		}
+		if errText != "" {
+			r["error"] = errText
+		}
+		b, _ := json.Marshal(r)
+		write(b)
+	}
+	defer func() {
+		p.once.Do(func() { close(p.done) })
+		out.Close()
+	}()
+	var streaming bool
+	var smu sync.Mutex
+	abort := make(chan struct{}, 1)
+	settled := make(chan struct{}, 1)
+	sc := bufio.NewScanner(in)
+	sc.Buffer(nil, maxLine)
+	for sc.Scan() {
+		var cmd struct {
+			ID      string `json:"id"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &cmd) != nil {
+			respond("", "parse", false, nil, "Failed to parse command")
+			continue
+		}
+		switch cmd.Type {
+		case "prompt":
+			smu.Lock()
+			busy := streaming
+			streaming = !busy
+			smu.Unlock()
+			if busy {
+				respond(cmd.ID, "prompt", false, nil, "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")
+				continue
+			}
+			f.save(id, cmd.Message)
+			respond(cmd.ID, "prompt", true, map[string]string{"disposition": "started"}, "")
+			go func() {
+				defer func() {
+					smu.Lock()
+					streaming = false
+					smu.Unlock()
+					settled <- struct{}{}
+				}()
+				if f.dialog != "" {
+					write([]byte(f.dialog))
+				}
+				for i, ev := range f.reply {
+					if f.exitAt > 0 && i == f.exitAt {
+						in.CloseWithError(io.EOF)
+						return
+					}
+					if f.holdAt > 0 && i == f.holdAt {
+						<-abort
+						for _, a := range f.aborted {
+							write(a)
+						}
+						return
+					}
+					write(ev)
+				}
+			}()
+		case "abort":
+			abort <- struct{}{}
+			<-settled
+			respond(cmd.ID, "abort", true, nil, "")
+		case "get_messages":
+			respond(cmd.ID, "get_messages", true, map[string]any{"messages": f.messages}, "")
+		case "extension_ui_response":
+			f.mu.Lock()
+			f.answers = append(f.answers, sc.Text())
+			f.mu.Unlock()
+		default:
+			respond(cmd.ID, cmd.Type, false, nil, "Unknown command: "+cmd.Type)
+		}
+	}
+	if f.exitHold != nil {
+		<-f.exitHold
+	}
+}
+
+// save writes a session file for id with its first message, as pi does on
+// a conversation's first prompt.
+func (f *fakePi) save(id, message string) {
+	if _, ok := sessionFile(f.sessions, id); ok {
+		return
+	}
+	header := `{"type":"session","version":3,"id":"` + id + `","timestamp":"2026-11-28T15:57:47.856Z","cwd":"/home/user"}`
+	msg, _ := json.Marshal(map[string]any{"type": "message", "id": "a1", "message": map[string]any{"role": "user", "content": message}})
+	name := filepath.Join(f.sessions, "2026-11-28T15-57-47-856Z_"+id+".jsonl")
+	if err := os.WriteFile(name, []byte(header+"\n"+string(msg)+"\n"), 0o600); err != nil {
+		f.t.Error(err)
+	}
+}
+
+// recordedReply is the events of the first reply in a recording, from
+// agent_start to agent_settled.
+func recordedReply(t *testing.T, name string) [][]byte {
+	t.Helper()
+	var out [][]byte
+	for _, l := range lines(t, name) {
+		var e struct{ Type string }
+		_ = json.Unmarshal(l, &e)
+		if e.Type == "response" {
+			continue
+		}
+		out = append(out, l)
+		if e.Type == "agent_settled" {
+			return out
+		}
+	}
+	t.Fatal("no agent_settled")
+	return nil
+}
+
+func newBridge(t *testing.T, f *fakePi, log io.Writer) (*Bridge, *httptest.Server) {
+	t.Helper()
+	if log == nil {
+		log = io.Discard
+	}
+	b := New(Config{Start: f.start, Sessions: f.sessions, Wait: 5 * time.Second, Log: slog.New(slog.NewTextHandler(log, nil))})
+	srv := httptest.NewServer(b.Handler())
+	t.Cleanup(func() { srv.Close(); b.Close() })
+	return b, srv
+}
+
+func post(t *testing.T, url, body string) *http.Response {
+	t.Helper()
+	resp, err := http.Post(url, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+// readStream reads a UI message stream: its chunks, and whether it ended
+// with [DONE].
+func readStream(t *testing.T, r io.Reader) ([]Chunk, bool) {
+	t.Helper()
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chunks []Chunk
+	done := false
+	for ev := range strings.SplitSeq(string(b), "\n\n") {
+		if ev == "" {
+			continue
+		}
+		data, ok := strings.CutPrefix(ev, "data: ")
+		if !ok || strings.Contains(data, "\n") {
+			t.Fatalf("not one server-sent event of data: %q", ev)
+		}
+		if data == "[DONE]" {
+			done = true
+			continue
+		}
+		if done {
+			t.Fatal("data after [DONE]")
+		}
+		var c Chunk
+		if err := json.Unmarshal([]byte(data), &c); err != nil {
+			t.Fatalf("event is not JSON: %v", err)
+		}
+		chunks = append(chunks, c)
+	}
+	return chunks, done
+}
+
+// normalize re-reads chunks the way checkStream expects Go values: numbers
+// and objects as JSON decoding gives them.
+func checkDecodedStream(t *testing.T, chunks []Chunk) {
+	t.Helper()
+	for _, c := range chunks {
+		if m, ok := c["messageMetadata"].(map[string]any); ok {
+			b, _ := json.Marshal(m)
+			var md Metadata
+			_ = json.Unmarshal(b, &md)
+			c["messageMetadata"] = md
+		}
+	}
+	checkStream(t, chunks)
+}
+
+func TestSendStreamsAReply(t *testing.T) {
+	var logs bytes.Buffer
+	f := &fakePi{t: t, sessions: t.TempDir(), reply: recordedReply(t, "reply-with-tool.jsonl")}
+	_, srv := newBridge(t, f, &logs)
+
+	const prompt = "Write a file hello.py and run it (marker-7f3a)"
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":`+fmt.Sprintf("%q", prompt)+`}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Errorf("content type %q", got)
+	}
+	if got := resp.Header.Get("X-Vercel-Ai-Ui-Message-Stream"); got != "v1" {
+		t.Errorf("stream header %q, want v1", got)
+	}
+	chunks, done := readStream(t, resp.Body)
+	if !done {
+		t.Error("the stream did not end with [DONE]")
+	}
+	checkDecodedStream(t, chunks)
+	if !strings.Contains(deltas(chunks, "text-delta"), "It printed `hello`") {
+		t.Error("the reply's text is missing")
+	}
+	if got := f.starts; len(got) != 1 || got[0] != convID {
+		t.Errorf("pi started for %v", got)
+	}
+	if strings.Contains(logs.String(), "marker-7f3a") || strings.Contains(logs.String(), "hello.py") {
+		t.Errorf("the log has the prompt or the reply:\n%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), convID) {
+		t.Errorf("the log does not name the conversation:\n%s", logs.String())
+	}
+}
+
+func TestStopEndsTheReply(t *testing.T) {
+	events := recordedReply(t, "stopped-reply.jsonl")
+	// Hold the reply in the middle of its text, until abort; then pi sends
+	// the stopped message's end and agent_settled.
+	hold := 100
+	var aborted [][]byte
+	for _, e := range events[hold:] {
+		if bytes.Contains(e, []byte(`"type":"message_end"`)) || bytes.Contains(e, []byte(`"type":"turn_end"`)) ||
+			bytes.Contains(e, []byte(`"type":"agent_settled"`)) {
+			aborted = append(aborted, e)
+		}
+	}
+	f := &fakePi{t: t, sessions: t.TempDir(), reply: events, holdAt: hold, aborted: aborted}
+	_, srv := newBridge(t, f, nil)
+
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"Write a 600 word essay"}`)
+	defer resp.Body.Close()
+	type result struct {
+		chunks []Chunk
+		done   bool
+	}
+	got := make(chan result, 1)
+	go func() {
+		c, d := readStream(t, resp.Body)
+		got <- result{c, d}
+	}()
+
+	// A second message while the first streams is refused.
+	waitFor(t, func() bool { return f.startCount() == 1 })
+	again := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"second"}`)
+	if again.StatusCode != http.StatusConflict || errorCode(t, again) != CodeBusy {
+		t.Errorf("a second message while streaming: status %d", again.StatusCode)
+	}
+
+	stop := post(t, srv.URL+"/v1/conversations/"+convID+"/stop", "")
+	stop.Body.Close()
+	if stop.StatusCode != http.StatusNoContent {
+		t.Fatalf("stop: status %d", stop.StatusCode)
+	}
+	select {
+	case r := <-got:
+		if !r.done {
+			t.Error("the stopped stream did not end with [DONE]")
+		}
+		checkDecodedStream(t, r.chunks)
+		if reason := r.chunks[len(r.chunks)-1]["finishReason"]; reason != "interrupted" {
+			t.Errorf("finish reason %v, want interrupted", reason)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream did not end after stop")
+	}
+
+	// The conversation takes a message again.
+	f.holdAt = 0
+	next := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"Reply with the single word: ready"}`)
+	defer next.Body.Close()
+	if next.StatusCode != http.StatusOK {
+		t.Fatalf("message after stop: status %d", next.StatusCode)
+	}
+	if _, done := readStream(t, next.Body); !done {
+		t.Error("the next reply did not finish")
+	}
+}
+
+func TestStopWithNothingReplying(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir()}
+	_, srv := newBridge(t, f, nil)
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/stop", "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent || f.startCount() != 0 {
+		t.Errorf("status %d, %d pi started", resp.StatusCode, f.startCount())
+	}
+}
+
+func errorCode(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	var e Error
+	if err := json.NewDecoder(resp.Body).Decode(&e); err != nil {
+		t.Fatalf("error body: %v", err)
+	}
+	return e.Code
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func get(t *testing.T, url string, v any) int {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if v != nil && resp.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resp.StatusCode
+}
+
+func TestConversationsSurviveARestart(t *testing.T) {
+	dir := t.TempDir()
+	f := &fakePi{t: t, sessions: dir, reply: recordedReply(t, "stopped-reply.jsonl"), messages: getMessages(t, "reopen.jsonl")}
+	b, srv := newBridge(t, f, nil)
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"Write a 600 word essay about tapas, the Spanish food.\nDo not use tools."}`)
+	_, _ = readStream(t, resp.Body)
+	resp.Body.Close()
+	srv.Close()
+	b.Close()
+
+	// A new bridge over the same folder lists the conversation and loads
+	// it from pi, started anew for it.
+	_, srv2 := newBridge(t, f, nil)
+	var list ConversationList
+	if code := get(t, srv2.URL+"/v1/conversations", &list); code != http.StatusOK {
+		t.Fatalf("list: status %d", code)
+	}
+	if len(list.Items) != 1 || list.Items[0].ID != convID || list.Items[0].Title != "Write a 600 word essay about tapas, the Spanish food." {
+		t.Fatalf("list %+v", list.Items)
+	}
+	if list.Items[0].CreatedAt.IsZero() || list.Items[0].UpdatedAt.IsZero() {
+		t.Errorf("times %+v", list.Items[0])
+	}
+	var h History
+	if code := get(t, srv2.URL+"/v1/conversations/"+convID, &h); code != http.StatusOK {
+		t.Fatalf("get: status %d", code)
+	}
+	if h.ID != convID || len(h.Messages) != 4 || h.Messages[0].Role != "user" {
+		t.Fatalf("history %d messages", len(h.Messages))
+	}
+	b2, _ := json.Marshal(h)
+	if strings.Contains(string(b2), systemPromptText) {
+		t.Error("the history carries the system prompt")
+	}
+	if got := f.startCount(); got != 2 {
+		t.Errorf("pi started %d times, want 2 (once per bridge)", got)
+	}
+}
+
+func TestUnknownConversation(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir()}
+	_, srv := newBridge(t, f, nil)
+	for _, id := range []string{convID, "not-a-uuid", "..%2Fetc"} {
+		if code := get(t, srv.URL+"/v1/conversations/"+id, nil); code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", id, code)
+		}
+	}
+	resp := post(t, srv.URL+"/v1/conversations/NOT-A-UUID/messages", `{"text":"hi"}`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("message to a bad id: status %d", resp.StatusCode)
+	}
+	if f.startCount() != 0 {
+		t.Error("pi started for a conversation that does not exist")
+	}
+	var list ConversationList
+	if code := get(t, srv.URL+"/v1/conversations", &list); code != http.StatusOK || len(list.Items) != 0 {
+		t.Errorf("empty list: status %d, %v", code, list.Items)
+	}
+}
+
+func TestBadMessages(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir()}
+	_, srv := newBridge(t, f, nil)
+	for _, body := range []string{``, `not json`, `{"text":""}`, `{"text":"  "}`, `{"text":"` + strings.Repeat("a", MaxMessage+1) + `"}`} {
+		resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", body)
+		if resp.StatusCode != http.StatusBadRequest || errorCode(t, resp) != CodeBadRequest {
+			t.Errorf("body %.20q: status %d", body, resp.StatusCode)
+		}
+	}
+	if f.startCount() != 0 {
+		t.Error("pi started for a message that was refused")
+	}
+}
+
+func TestRefusesTheAppProxy(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir()}
+	_, srv := newBridge(t, f, nil)
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/conversations", nil)
+	req.Header.Set(ViaAppProxyHeader, "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusForbidden || errorCode(t, resp) != CodeRefused {
+		t.Errorf("status %d through the app proxy, want 403", resp.StatusCode)
+	}
+}
+
+func TestDialogsAreCanceled(t *testing.T) {
+	f := &fakePi{
+		t: t, sessions: t.TempDir(), reply: recordedReply(t, "stopped-reply.jsonl"),
+		dialog: `{"type":"extension_ui_request","id":"uuid-2","method":"confirm","title":"Clear session?"}`,
+	}
+	_, srv := newBridge(t, f, nil)
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"hi"}`)
+	chunks, done := readStream(t, resp.Body)
+	resp.Body.Close()
+	if !done {
+		t.Fatal("no [DONE]")
+	}
+	checkDecodedStream(t, chunks)
+	waitFor(t, func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.answers) == 1 })
+	var a map[string]any
+	_ = json.Unmarshal([]byte(f.answers[0]), &a)
+	if a["type"] != "extension_ui_response" || a["id"] != "uuid-2" || a["cancelled"] != true {
+		t.Errorf("answer %v", a)
+	}
+}
+
+func TestPiExitingMidReply(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir(), reply: recordedReply(t, "reply-with-tool.jsonl"), exitAt: 150}
+	_, srv := newBridge(t, f, nil)
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"hi"}`)
+	chunks, done := readStream(t, resp.Body)
+	resp.Body.Close()
+	if !done {
+		t.Fatal("no [DONE]")
+	}
+	checkDecodedStream(t, chunks)
+	if errs := ofType(chunks, "error"); len(errs) != 1 {
+		t.Errorf("errors %v", errs)
+	}
+	// The next message starts pi again.
+	f.exitAt = 0
+	resp = post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"again"}`)
+	_, done = readStream(t, resp.Body)
+	resp.Body.Close()
+	if !done || f.startCount() != 2 {
+		t.Errorf("after pi exited: done %v, %d starts", done, f.startCount())
+	}
+}
+
+func TestIdleAndExtraPiAreStopped(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	f := &fakePi{t: t, sessions: dir, reply: recordedReply(t, "stopped-reply.jsonl"), messages: getMessages(t, "reopen.jsonl")}
+	b := New(Config{Start: f.start, Sessions: dir, Max: 2, Idle: time.Minute, Wait: 5 * time.Second,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now }})
+	defer b.Close()
+	ids := []string{
+		"aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002", "aaaaaaaa-0000-4000-8000-000000000003",
+	}
+	for i, id := range ids {
+		now = now.Add(time.Second)
+		c, err := b.acquire(context.Background(), id, true)
+		if err != nil {
+			t.Fatalf("conversation %d: %v", i, err)
+		}
+		b.release(c)
+	}
+	b.mu.Lock()
+	_, first := b.convs[ids[0]]
+	n := len(b.convs)
+	b.mu.Unlock()
+	if n != 2 || first {
+		t.Errorf("%d pi running, the oldest still among them: %v; want the 2 newest", n, first)
+	}
+	now = now.Add(2 * time.Minute)
+	b.Reap()
+	b.mu.Lock()
+	n = len(b.convs)
+	b.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d pi running after the idle time", n)
+	}
+}
+
+// A pi a request holds is not stopped to make room, nor for being idle: the
+// request would be left with a pi that is gone.
+func TestAHeldPiIsNotStopped(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	f := &fakePi{t: t, sessions: dir}
+	b := New(Config{Start: f.start, Sessions: dir, Max: 1, Idle: time.Minute, Wait: 5 * time.Second,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now }})
+	defer b.Close()
+	held, err := b.acquire(context.Background(), "aaaaaaaa-0000-4000-8000-000000000001", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.acquire(context.Background(), "aaaaaaaa-0000-4000-8000-000000000002", true); !errors.Is(err, errTooMany) {
+		t.Fatalf("a second conversation while the first is held: %v, want too many", err)
+	}
+	now = now.Add(2 * time.Minute)
+	b.Reap()
+	if !held.pi.running() {
+		t.Fatal("the held pi was stopped")
+	}
+	b.release(held)
+	if _, err := b.acquire(context.Background(), "aaaaaaaa-0000-4000-8000-000000000002", true); err != nil {
+		t.Fatalf("after release: %v", err)
+	}
+}
+
+// A conversation whose pi is still stopping gets a new pi only once the old
+// one has exited: two pi never write one session file.
+func TestANewPiWaitsForTheOldToExit(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	f := &fakePi{t: t, sessions: dir, exitHold: make(chan struct{})}
+	b := New(Config{Start: f.start, Sessions: dir, Idle: time.Minute, Wait: 5 * time.Second,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now }})
+	defer b.Close()
+	c, err := b.acquire(context.Background(), convID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.release(c)
+	now = now.Add(2 * time.Minute)
+	b.Reap()
+
+	got := make(chan error, 1)
+	go func() {
+		c, err := b.acquire(context.Background(), convID, true)
+		if err == nil {
+			b.release(c)
+		}
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("acquired while the old pi was still stopping: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if n := f.startCount(); n != 1 {
+		t.Fatalf("%d pi started while the old one was stopping", n)
+	}
+	close(f.exitHold)
+	if err := <-got; err != nil {
+		t.Fatal(err)
+	}
+	if n := f.startCount(); n != 2 {
+		t.Fatalf("%d starts, want 2", n)
+	}
+}

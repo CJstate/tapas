@@ -1,0 +1,462 @@
+package chatbridge
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The testdata files are pi 1.4.0's output in RPC mode, recorded in a pi
+// app's pod with the model behind the agent helper (spike #26):
+//
+//   - reply-with-tool.jsonl: one prompt whose reply wrote a file and ran
+//     commands (four tool calls in three model calls, the first with two),
+//     then get_messages and get_state.
+//   - stopped-reply.jsonl: a prompt stopped with abort, a second prompt,
+//     and a third refused because the second was still streaming.
+//   - reopen.jsonl: the stopped conversation reopened in a new process
+//     (get_state, get_messages), then an unknown command and a line that
+//     is not JSON.
+
+// systemPromptText is in pi's system prompt and in no reply.
+const systemPromptText = "You are an expert coding assistant"
+
+func lines(t *testing.T, name string) [][]byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out [][]byte
+	for l := range bytes.SplitSeq(b, []byte("\n")) {
+		if len(l) > 0 {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// reply translates lines up to the first agent_settled and returns the
+// chunks and the lines left.
+func reply(t *testing.T, tr *Translator, in [][]byte) ([]Chunk, [][]byte) {
+	t.Helper()
+	var out []Chunk
+	for i, l := range in {
+		out = append(out, tr.Event(l)...)
+		if tr.Done() {
+			return out, in[i+1:]
+		}
+	}
+	t.Fatal("no agent_settled in the lines")
+	return nil, nil
+}
+
+// chunkFields are the fields each chunk type may and must have in the AI
+// SDK's UI message stream (ai 7, uiMessageChunkSchema), for the types the
+// bridge sends.
+var chunkFields = map[string]struct{ required, optional []string }{
+	"start":                 {nil, []string{"messageId", "messageMetadata"}},
+	"start-step":            {},
+	"finish-step":           {},
+	"text-start":            {[]string{"id"}, nil},
+	"text-delta":            {[]string{"id", "delta"}, nil},
+	"text-end":              {[]string{"id"}, nil},
+	"reasoning-start":       {[]string{"id"}, nil},
+	"reasoning-delta":       {[]string{"id", "delta"}, nil},
+	"reasoning-end":         {[]string{"id"}, nil},
+	"tool-input-start":      {[]string{"toolCallId", "toolName"}, []string{"dynamic"}},
+	"tool-input-delta":      {[]string{"toolCallId", "inputTextDelta"}, nil},
+	"tool-input-available":  {[]string{"toolCallId", "toolName", "input"}, []string{"dynamic"}},
+	"tool-output-available": {[]string{"toolCallId", "output"}, []string{"dynamic"}},
+	"tool-output-error":     {[]string{"toolCallId", "errorText"}, []string{"dynamic"}},
+	"error":                 {[]string{"errorText"}, nil},
+	"finish":                {nil, []string{"finishReason", "messageMetadata"}},
+}
+
+// checkStream fails t unless chunks are one valid reply: start first and
+// finish last, every chunk of a known type with the fields it needs, every
+// part opened before it is written to and closed before the finish, every
+// tool's input before its output, and part ids never reused.
+func checkStream(t *testing.T, chunks []Chunk) {
+	t.Helper()
+	if len(chunks) < 2 || chunks[0]["type"] != "start" || chunks[len(chunks)-1]["type"] != "finish" {
+		t.Fatalf("the stream must open with start and end with finish: %v ... %v", chunks[0], chunks[len(chunks)-1])
+	}
+	open := map[string]string{}
+	used := map[string]bool{}
+	inputs := map[string]bool{}
+	outputs := map[string]bool{}
+	for i, c := range chunks {
+		typ, _ := c["type"].(string)
+		f, ok := chunkFields[typ]
+		if !ok {
+			t.Fatalf("chunk %d: unknown type %q", i, typ)
+		}
+		for _, k := range f.required {
+			if _, ok := c[k]; !ok {
+				t.Fatalf("chunk %d (%s) has no %s: %v", i, typ, k, c)
+			}
+		}
+		for k := range c {
+			if k != "type" && !slices.Contains(f.required, k) && !slices.Contains(f.optional, k) {
+				t.Fatalf("chunk %d (%s) has field %s the stream does not define", i, typ, k)
+			}
+		}
+		if (typ == "start" || typ == "finish") && i != 0 && i != len(chunks)-1 {
+			t.Fatalf("chunk %d: %s in the middle of the stream", i, typ)
+		}
+		id, _ := c["id"].(string)
+		tool, _ := c["toolCallId"].(string)
+		switch typ {
+		case "text-start", "reasoning-start":
+			if used[id] {
+				t.Fatalf("chunk %d: part id %s used twice", i, id)
+			}
+			used[id], open[id] = true, strings.TrimSuffix(typ, "-start")
+		case "text-delta", "reasoning-delta", "text-end", "reasoning-end":
+			kind := strings.TrimSuffix(strings.TrimSuffix(typ, "-delta"), "-end")
+			if open[id] != kind {
+				t.Fatalf("chunk %d: %s for part %s, which is not an open %s part", i, typ, id, kind)
+			}
+			if strings.HasSuffix(typ, "-end") {
+				delete(open, id)
+			}
+		case "tool-input-start":
+			if used[tool] {
+				t.Fatalf("chunk %d: tool call id %s used twice", i, tool)
+			}
+			used[tool] = true
+		case "tool-input-delta":
+			if !used[tool] || inputs[tool] {
+				t.Fatalf("chunk %d: input delta for tool call %s, not started or already complete", i, tool)
+			}
+		case "tool-input-available":
+			used[tool], inputs[tool] = true, true
+		case "tool-output-available", "tool-output-error":
+			if !inputs[tool] || outputs[tool] {
+				t.Fatalf("chunk %d: output for tool call %s without its input, or twice", i, tool)
+			}
+			outputs[tool] = true
+		}
+	}
+	if len(open) > 0 {
+		t.Fatalf("parts never closed: %v", open)
+	}
+}
+
+func encode(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func ofType(chunks []Chunk, typ string) []Chunk {
+	var out []Chunk
+	for _, c := range chunks {
+		if c["type"] == typ {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func deltas(chunks []Chunk, typ string) string {
+	var b strings.Builder
+	for _, c := range ofType(chunks, typ) {
+		b.WriteString(c["delta"].(string))
+	}
+	return b.String()
+}
+
+func TestReplyWithToolCalls(t *testing.T) {
+	in := lines(t, "reply-with-tool.jsonl")
+	chunks, _ := reply(t, NewTranslator("r1"), in)
+	checkStream(t, chunks)
+
+	if got := chunks[0]["messageId"]; got != "r1" {
+		t.Errorf("start names message %v, want r1", got)
+	}
+	text := deltas(chunks, "text-delta")
+	if !strings.Contains(text, "It printed `hello`") || !strings.HasPrefix(text, "I'll write the file") {
+		t.Errorf("the reply's text is not all there: %q", text)
+	}
+	if !strings.Contains(deltas(chunks, "reasoning-delta"), "The user wants me to write a file hello.py") {
+		t.Error("the reasoning is missing")
+	}
+	if got := len(ofType(chunks, "start-step")); got != 4 {
+		t.Errorf("%d steps, want 4 (one per model call)", got)
+	}
+	if got := len(ofType(chunks, "finish-step")); got != 4 {
+		t.Errorf("%d finished steps, want 4", got)
+	}
+
+	outs := ofType(chunks, "tool-output-available")
+	if len(outs) != 4 {
+		t.Fatalf("%d tool outputs, want 4", len(outs))
+	}
+	if got := encode(t, outs[len(outs)-1]["output"]); got != `{"content":[{"type":"text","text":"hello\n"}]}` {
+		t.Errorf("the last tool call's output is %s", got)
+	}
+	for _, c := range append(ofType(chunks, "tool-input-start"), ofType(chunks, "tool-input-available")...) {
+		if c["dynamic"] != true {
+			t.Errorf("tool chunk without dynamic: %v", c)
+		}
+	}
+	finish := chunks[len(chunks)-1]
+	if finish["finishReason"] != "stop" {
+		t.Errorf("finish reason %v, want stop", finish["finishReason"])
+	}
+	// The four model calls' totals from the recording.
+	if got := finish["messageMetadata"].(Metadata).Usage; got.Total != 5931+6243+6389+6467 || got.Input == 0 || got.Output == 0 {
+		t.Errorf("usage %+v", got)
+	}
+	if strings.Contains(encode(t, chunks), "cost") {
+		t.Error("the stream carries a cost, which pi does not know behind the helper")
+	}
+}
+
+func TestTwoToolCallsInOneMessage(t *testing.T) {
+	chunks, _ := reply(t, NewTranslator("r1"), lines(t, "reply-with-tool.jsonl"))
+	// The first model call asked for write and bash together; both inputs
+	// are complete before either runs.
+	var order []string
+	for _, c := range chunks {
+		switch c["type"] {
+		case "tool-input-available", "tool-output-available":
+			order = append(order, c["type"].(string)+" "+c["toolCallId"].(string))
+		}
+	}
+	want := []string{
+		"tool-input-available r1-1-write_0", "tool-input-available r1-1-bash_1",
+		"tool-output-available r1-1-bash_1", "tool-output-available r1-1-write_0",
+	}
+	if !slices.Equal(order[:4], want) {
+		t.Errorf("first message's tool calls:\n got %v\nwant %v", order[:4], want)
+	}
+}
+
+func TestTextEndingAfterAToolCallStarts(t *testing.T) {
+	chunks, _ := reply(t, NewTranslator("r1"), lines(t, "reply-with-tool.jsonl"))
+	// Pi sends text_end and thinking_end after the tool call deltas of the
+	// same message: the parts stay open, by content index, until then.
+	at := func(typ, id string) int {
+		return slices.IndexFunc(chunks, func(c Chunk) bool {
+			return c["type"] == typ && (c["id"] == id || c["toolCallId"] == id)
+		})
+	}
+	toolStart, textEnd := at("tool-input-start", "r1-1-write_0"), at("text-end", "r1-1-text1")
+	if toolStart < 0 || textEnd < 0 || textEnd < toolStart {
+		t.Fatalf("want the first text part to end after the first tool call starts: tool start at %d, text end at %d", toolStart, textEnd)
+	}
+	if d := at("text-delta", "r1-1-text1"); d > toolStart {
+		t.Errorf("text delta after the tool call started, at %d", d)
+	}
+}
+
+func TestFailedToolCall(t *testing.T) {
+	in := lines(t, "reply-with-tool.jsonl")
+	// The recording has no failed tool call: mark bash_1's result as an
+	// error, as pi does for a command that failed.
+	for i, l := range in {
+		if bytes.Contains(l, []byte(`"type":"tool_execution_end","toolCallId":"bash_1"`)) {
+			in[i] = bytes.Replace(l, []byte(`"isError":false`), []byte(`"isError":true`), 1)
+		}
+	}
+	chunks, _ := reply(t, NewTranslator("r1"), in)
+	checkStream(t, chunks)
+	errs := ofType(chunks, "tool-output-error")
+	if len(errs) != 1 || errs[0]["toolCallId"] != "r1-1-bash_1" || errs[0]["errorText"] != "(no output)" || errs[0]["dynamic"] != true {
+		t.Fatalf("tool errors: %v", errs)
+	}
+	if got := len(ofType(chunks, "tool-output-available")); got != 3 {
+		t.Errorf("%d tool outputs besides the error, want 3", got)
+	}
+}
+
+func TestStoppedReply(t *testing.T) {
+	chunks, rest := reply(t, NewTranslator("r1"), lines(t, "stopped-reply.jsonl"))
+	checkStream(t, chunks)
+	if got := chunks[len(chunks)-1]["finishReason"]; got != "interrupted" {
+		t.Errorf("a stopped reply finishes with %v, want interrupted", got)
+	}
+	if text := deltas(chunks, "text-delta"); !strings.Contains(text, "Tapas") {
+		t.Errorf("the text before the stop is missing: %q", text)
+	}
+
+	// The next prompt in the same process is a reply of its own.
+	next, _ := reply(t, NewTranslator("r2"), rest)
+	checkStream(t, next)
+	if got := deltas(next, "text-delta"); got != "ready" {
+		t.Errorf("second reply %q, want ready", got)
+	}
+	if got := next[len(next)-1]["finishReason"]; got != "stop" {
+		t.Errorf("second reply finishes with %v", got)
+	}
+}
+
+func TestStreamIsSmallAndHasNoSystemPrompt(t *testing.T) {
+	for _, name := range []string{"reply-with-tool.jsonl", "stopped-reply.jsonl"} {
+		in := lines(t, name)
+		chunks, _ := reply(t, NewTranslator("r1"), in)
+		out := encode(t, chunks)
+		if strings.Contains(out, systemPromptText) {
+			t.Errorf("%s: the stream carries the system prompt", name)
+		}
+		if raw := len(bytes.Join(in, nil)); len(out)*5 > raw {
+			t.Errorf("%s: %d bytes of chunks for %d bytes of pi output; the usage blocks are not dropped", name, len(out), raw)
+		}
+	}
+}
+
+func TestFailEndsAnUnfinishedReply(t *testing.T) {
+	in := lines(t, "reply-with-tool.jsonl")
+	tr := NewTranslator("r1")
+	var chunks []Chunk
+	// Up to the middle of the first message's text.
+	for _, l := range in[:200] {
+		chunks = append(chunks, tr.Event(l)...)
+	}
+	chunks = append(chunks, tr.Fail("pi stopped")...)
+	checkStream(t, chunks)
+	if errs := ofType(chunks, "error"); len(errs) != 1 || errs[0]["errorText"] != "pi stopped" {
+		t.Errorf("errors: %v", errs)
+	}
+	if tr.Fail("again") != nil || tr.Event(in[200]) != nil {
+		t.Error("a finished reply gave more chunks")
+	}
+}
+
+func TestModelErrorIsAnErrorChunk(t *testing.T) {
+	tr := NewTranslator("r1")
+	var chunks []Chunk
+	for _, l := range []string{
+		`{"type":"agent_start"}`,
+		`{"type":"turn_start"}`,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"402 Payment Required"}}`,
+		`{"type":"turn_end","message":{"role":"assistant"}}`,
+		`{"type":"agent_settled","aborted":false}`,
+	} {
+		chunks = append(chunks, tr.Event([]byte(l))...)
+	}
+	checkStream(t, chunks)
+	if errs := ofType(chunks, "error"); len(errs) != 1 || errs[0]["errorText"] != "402 Payment Required" {
+		t.Errorf("errors: %v", errs)
+	}
+	if got := chunks[len(chunks)-1]["finishReason"]; got != "error" {
+		t.Errorf("finish reason %v", got)
+	}
+}
+
+// getMessages is the messages of the get_messages answer in a recording.
+func getMessages(t *testing.T, name string) []json.RawMessage {
+	t.Helper()
+	for _, l := range lines(t, name) {
+		var r struct {
+			Command string `json:"command"`
+			Data    struct {
+				Messages []json.RawMessage `json:"messages"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(l, &r) == nil && r.Command == "get_messages" {
+			return r.Data.Messages
+		}
+	}
+	t.Fatalf("%s has no get_messages answer", name)
+	return nil
+}
+
+func TestHistoryOfAReopenedConversation(t *testing.T) {
+	msgs := Messages(getMessages(t, "reopen.jsonl"))
+	var roles []string
+	for _, m := range msgs {
+		roles = append(roles, m.Role)
+	}
+	if !slices.Equal(roles, []string{"user", "assistant", "user", "assistant"}) {
+		t.Fatalf("roles %v: the system prompt must be left out", roles)
+	}
+	if strings.Contains(encode(t, msgs), systemPromptText) {
+		t.Error("the history carries the system prompt")
+	}
+	if got := msgs[0].Parts; len(got) != 1 || got[0]["text"] != "Write a 600 word essay about tapas, the Spanish food. Do not use tools." {
+		t.Errorf("first message %v", got)
+	}
+	last := msgs[3]
+	var text string
+	for _, p := range last.Parts {
+		if p["type"] == "text" {
+			text += p["text"].(string)
+		}
+	}
+	if text != "ready" {
+		t.Errorf("last reply %q", text)
+	}
+	if last.Metadata == nil || last.Metadata.Usage.Total == 0 {
+		t.Errorf("last reply has no token counts: %+v", last.Metadata)
+	}
+}
+
+func TestHistoryWithToolCalls(t *testing.T) {
+	msgs := Messages(getMessages(t, "reply-with-tool.jsonl"))
+	if len(msgs) != 2 || msgs[0].Role != "user" || msgs[1].Role != "assistant" {
+		t.Fatalf("want the prompt and one reply, got %d messages", len(msgs))
+	}
+	var steps, tools, done int
+	ids := map[string]bool{}
+	for _, p := range msgs[1].Parts {
+		switch p["type"] {
+		case "step-start":
+			steps++
+		case "dynamic-tool":
+			tools++
+			id := p["toolCallId"].(string)
+			if ids[id] {
+				t.Errorf("tool call id %s twice", id)
+			}
+			ids[id] = true
+			if p["state"] == "output-available" {
+				done++
+			}
+		}
+	}
+	if steps != 4 || tools != 4 || done != 4 {
+		t.Errorf("%d steps, %d tool calls, %d with output: want 4 of each", steps, tools, done)
+	}
+	// The same output as the stream's for the same call.
+	streamed, _ := reply(t, NewTranslator("x"), lines(t, "reply-with-tool.jsonl"))
+	outs := ofType(streamed, "tool-output-available")
+	var last Part
+	for _, p := range msgs[1].Parts {
+		if p["type"] == "dynamic-tool" {
+			last = p
+		}
+	}
+	if encode(t, last["output"]) != encode(t, outs[len(outs)-1]["output"]) {
+		t.Errorf("history output %s, stream output %s", encode(t, last["output"]), encode(t, outs[len(outs)-1]["output"]))
+	}
+}
+
+func TestHistoryWithAFailedToolCall(t *testing.T) {
+	msgs := Messages([]json.RawMessage{
+		json.RawMessage(`{"role":"user","content":"run it"}`),
+		json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall","id":"bash_0","name":"bash","arguments":{"command":"false"}}],"stopReason":"toolUse"}`),
+		json.RawMessage(`{"role":"toolResult","toolCallId":"bash_0","toolName":"bash","content":[{"type":"text","text":"exit status 1"}],"isError":true}`),
+		json.RawMessage(`{"role":"custom","content":"an extension's note"}`),
+	})
+	if len(msgs) != 2 {
+		t.Fatalf("%d messages, want 2: a role it does not know is left out", len(msgs))
+	}
+	if msgs[0].Parts[0]["text"] != "run it" {
+		t.Errorf("a message whose content is a string: %v", msgs[0].Parts)
+	}
+	p := msgs[1].Parts[1]
+	if p["state"] != "output-error" || p["errorText"] != "exit status 1" {
+		t.Errorf("failed tool call %v", p)
+	}
+}

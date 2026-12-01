@@ -1,0 +1,88 @@
+/*
+ * Tailwind for the shadcn components (src/components/ui). Only its theme and
+ * utilities layers: its reset (preflight) is left out so the existing pages
+ * do not shift. The Tapas sheets are unlayered, so a Tapas rule always wins
+ * over a utility of the same element.
+ *
+ * Colors, radii and fonts come from the Tapas tokens in theme.css, light and
+ * dark, so there is one source of truth. Tapas and shadcn both use --accent,
+ * --border and --radius with other meanings, so only Tailwind's own names
+ * (--color-*, --radius-*, --font-*) are mapped here, and shadcn's variables of
+ * those names are never defined.
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+
+/* Utilities are made from class names found in src only. */
+@source '../';
+
+/* Tailwind's default colors, fonts and radii are dropped: only the Tapas ones below exist. */
+@theme {
+  --color-*: initial;
+  --font-*: initial;
+  --radius-*: initial;
+}
+
+/*
+ * `reference` makes the utilities point at the Tapas variables without
+ * defining any: --font-sans, --font-mono, --radius-sm and --shadow-lg are
+ * Tapas tokens already, and redefining them would refer to themselves.
+ */
+@theme inline reference {
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--text);
+  --color-primary: var(--ink);
+  --color-primary-foreground: var(--on-ink);
+  --color-secondary: var(--surface-2);
+  --color-secondary-foreground: var(--text);
+  --color-muted: var(--surface-2);
+  --color-muted-foreground: var(--text-2);
+  /* shadcn's accent is the hover and highlight ground, not the Tapas brand color. */
+  --color-accent: var(--surface-2);
+  --color-accent-foreground: var(--text);
+  --color-destructive: var(--err);
+  --color-border: var(--border);
+  --color-input: var(--border-strong);
+  --color-ring: var(--accent);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --radius-sm: calc(var(--radius-sm) - 4px);
+  --radius-md: calc(var(--radius-sm) - 2px);
+  --radius-lg: var(--radius-sm);
+  --radius-xl: var(--radius);
+  --radius-2xl: calc(var(--radius) + 4px);
+
+  --shadow-lg: var(--shadow-lg);
+}
+
+/*
+ * The part of Tailwind's reset that shadcn's classes assume (a border style to
+ * give width to, no browser button colors), for shadcn's parts only: each
+ * carries data-slot. Without it a ghost button keeps the browser's gray
+ * background and dark text in the dark theme.
+ */
+@layer base {
+  :where([data-slot], [data-slot] *),
+  :where([data-slot], [data-slot] *)::before,
+  :where([data-slot], [data-slot] *)::after {
+    box-sizing: border-box;
+    border: 0 solid;
+    margin: 0;
+    padding: 0;
+  }
+  :where([data-slot], [data-slot] *):is(button, input, select, textarea) {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background-color: transparent;
+    border-radius: 0;
+    opacity: 1;
+  }
+}

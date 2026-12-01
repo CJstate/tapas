@@ -27,6 +27,8 @@ import (
 	"github.com/nebari-dev/javo/internal/backup/restic"
 	"github.com/nebari-dev/javo/internal/buildinfo"
 	"github.com/nebari-dev/javo/internal/config"
+	connreg "github.com/nebari-dev/javo/internal/connectors/registry"
+	"github.com/nebari-dev/javo/internal/connectors/vault"
 	"github.com/nebari-dev/javo/internal/controller/jobs"
 	"github.com/nebari-dev/javo/internal/core/registry"
 	"github.com/nebari-dev/javo/internal/diagnose"
@@ -47,6 +49,7 @@ import (
 	storageperuser "github.com/nebari-dev/javo/internal/features/storage/peruser"
 	storageshared "github.com/nebari-dev/javo/internal/features/storage/shared"
 	"github.com/nebari-dev/javo/internal/gateway/admin"
+	gwconnectors "github.com/nebari-dev/javo/internal/gateway/connectors"
 	"github.com/nebari-dev/javo/internal/gateway/nebi"
 	"github.com/nebari-dev/javo/internal/identity"
 	"github.com/nebari-dev/javo/internal/jobs/engine"
@@ -57,6 +60,7 @@ import (
 	"github.com/nebari-dev/javo/internal/jobs/engines/quarto"
 	"github.com/nebari-dev/javo/internal/memory"
 	"github.com/nebari-dev/javo/internal/model"
+	"github.com/nebari-dev/javo/internal/policy/detect"
 	"github.com/nebari-dev/javo/internal/secrets"
 	"github.com/nebari-dev/javo/internal/storage/ids"
 	"github.com/nebari-dev/javo/internal/storage/podstorage"
@@ -141,17 +145,34 @@ func CodeHosts(p config.Platform) *registry.Registry[codehost.Host] {
 	return r
 }
 
+// extractionInstructions tell mem0 what to keep from a conversation: lasting
+// facts about the person, nothing about the task at hand.
+const extractionInstructions = "Extract only lasting facts about the person themself that would help an assistant in future, unrelated conversations: their name, role, team, skills, tools and languages they prefer, how they like answers or code written, and standing instructions. Ignore the task at hand, code, file contents, errors, command output and anything the assistant suggested or did. If there is no such fact, extract nothing."
+
+// ssnCheck refuses a memory write when any message holds a US Social Security
+// number. The error names the kind of data, never the number.
+func ssnCheck(_ context.Context, _, _ string, msgs []memory.Message) error {
+	for _, m := range msgs {
+		if len(detect.SSN().Find(m.Text)) > 0 {
+			return fmt.Errorf("%w: ssn", memory.ErrWriteRefused)
+		}
+	}
+	return nil
+}
+
 // Memory is the memory service over the mem0 pack when memory.enabled, or nil
 // when it is off: then nothing talks to mem0. key is mem0's admin key; adding
 // memories gets its own, longer timeout because mem0 asks a model to extract
-// them.
+// them. Writes holding an SSN are refused, and adds carry Tapas's extraction
+// instructions.
 func Memory(c config.MemoryCfg, key string) *memory.Service {
 	if !c.Enabled {
 		return nil
 	}
 	client := memory.NewMem0(c.URL, key, &http.Client{Timeout: c.Timeout.Duration},
-		memory.WithAddClient(&http.Client{Timeout: c.AddTimeout.Duration}))
-	return memory.NewService(client, nil)
+		memory.WithAddClient(&http.Client{Timeout: c.AddTimeout.Duration}),
+		memory.WithInstructions(extractionInstructions))
+	return memory.NewService(client, ssnCheck)
 }
 
 // EnvironmentSource is the environment manager apps and jobs may pick a
@@ -207,6 +228,41 @@ func DiagnoseEngine() *diagnose.Engine { return diagnose.NewEngine(diagnose.Defa
 // and key seals its identity provider tokens.
 func Sessions(p config.Platform, db *store.Store, key tink.AEAD) *session.DBStore {
 	return &session.DBStore{Sessions: db.Sessions(), Key: key, TTL: p.Sessions.TTL.Duration}
+}
+
+// ConnectorParts is what connectors run on: the connectors admins add,
+// the vault of connected accounts (also the token source of connector
+// calls) and the sign-in at vendors. All are nil while connectors are off;
+// SignIn is nil in a binary built with the tag local too.
+type ConnectorParts struct {
+	Registry *connreg.Registry
+	Vault    *vault.Vault
+	SignIn   gwconnectors.SignIn
+}
+
+// Connectors builds the connector parts, sealed with the gateway's
+// sessions key; none while connectors.enabled is false. lasting says
+// whether that key survives a restart (read from a Secret or a file): one
+// made at start would lose every stored client secret and token on the
+// next one, so connectors are refused with it. publicURL is the base of
+// the OAuth redirect address.
+func Connectors(c config.ConnectorsCfg, db *store.Store, seal tink.AEAD, lasting bool, publicURL string) (ConnectorParts, error) {
+	if !c.Enabled {
+		return ConnectorParts{}, nil
+	}
+	if !lasting {
+		return ConnectorParts{}, errors.New("connectors.enabled needs a sessions key that survives restarts (--sessions-key-secret): connectors' client secrets and tokens are sealed with it")
+	}
+	// The sign-in reads clients from a registry, the vault refreshes and
+	// revokes through the sign-in, and the registry the API uses drops
+	// connections through the vault.
+	clients := connreg.New(connreg.Config{DB: db, Seal: seal, InternalHosts: c.InternalHosts})
+	var p ConnectorParts
+	var oauth vault.OAuth
+	p.SignIn, oauth = signIn(c, db, seal, clients, publicURL)
+	p.Vault = vault.New(vault.Config{DB: db, Seal: seal, OAuth: oauth})
+	p.Registry = connreg.New(connreg.Config{DB: db, Seal: seal, InternalHosts: c.InternalHosts, Connections: p.Vault})
+	return p, nil
 }
 
 // AISettings is the AI settings in force (the config's, with what a

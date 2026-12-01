@@ -142,6 +142,37 @@ func TestLoadKeepsExplicitMemoryValues(t *testing.T) {
 	}
 }
 
+func TestMemoryRecallTimeoutDefaultsAndMustBePositive(t *testing.T) {
+	cases := []struct {
+		name    string
+		extra   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{"unset defaults to 2s", "", 2 * time.Second, false},
+		{"explicit value is kept", "  recallTimeout: 500ms\n", 500 * time.Millisecond, false},
+		{"explicit zero means the default", "  recallTimeout: 0s\n", 2 * time.Second, false},
+		{"negative is rejected", "  recallTimeout: -1s\n", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := load(t, "auth:\n  local:\n    enabled: true\nexecutor: kubernetes\n"+memoryOn+tc.extra)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "memory.recallTimeout") {
+					t.Fatalf("err = %v, want it to name memory.recallTimeout", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.Memory.RecallTimeout.Duration; got != tc.want {
+				t.Fatalf("recallTimeout = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMemoryIsOffByDefault(t *testing.T) {
 	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
 	if err != nil {
@@ -673,5 +704,37 @@ func TestDeviceLoginDefaultsToOn(t *testing.T) {
 	}
 	if p.Auth.DeviceLogin.IsEnabled() {
 		t.Fatal("auth.deviceLogin.enabled false leaves device login on")
+	}
+}
+
+func TestConnectorsAreOffByDefaultAndNeedAPublicURLAndMCP(t *testing.T) {
+	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Connectors.Enabled || len(p.Connectors.InternalHosts) != 0 {
+		t.Fatalf("connectors = %+v", p.Connectors)
+	}
+	p, err = load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nmcp:\n  enabled: true\nconnectors:\n  enabled: true\n  internalHosts: [mcp-slack.tapas.svc]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Connectors.Enabled || p.Connectors.InternalHosts[0] != "mcp-slack.tapas.svc" {
+		t.Fatalf("connectors = %+v", p.Connectors)
+	}
+	// The OAuth redirect address is built from the public URL, never from a
+	// request's Host header.
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "mcp.publicURL") {
+		t.Fatalf("connectors without a public URL: %v", err)
+	}
+	// Agents reach connectors only through the MCP endpoint.
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nconnectors:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "mcp.enabled") {
+		t.Fatalf("connectors without the MCP endpoint: %v", err)
+	}
+	for _, host := range []string{`""`, "http://mcp.tapas.svc", "mcp.tapas.svc:8080", "mcp.tapas.svc/mcp", `"two words"`} {
+		_, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  internalHosts: ["+host+"]\n")
+		if err == nil || !strings.Contains(err.Error(), "connectors.internalHosts") {
+			t.Errorf("internal host %s: %v", host, err)
+		}
 	}
 }

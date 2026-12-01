@@ -32,6 +32,7 @@ Solid arrows are always there; dotted ones only when that feature is on.
 - **Nebi** (optional): where people keep shared pixi environments.
 - **S3 bucket** (optional): where backups go, as restic repositories.
 - **mem0** (optional): the mem0 pack, which keeps memory for people's agents. The gateway reads its key and talks to it over the cluster network.
+- **Connectors** (optional): vendors' MCP servers (Slack, GitHub and others) and their OAuth authorization servers, or MCP servers inside the cluster. The gateway signs each person in to them, keeps their tokens and forwards their agents' tool calls. See [Connectors](/admin/connectors/).
 - **AI model** (optional): an OpenAI-compatible server or Anthropic, for Ask AI.
 - **Git hosts**: apps can run from a repository; GitHub pull requests can get preview apps.
 
@@ -45,6 +46,19 @@ Solid arrows are always there; dotted ones only when that feature is on.
 Apps have no login of their own. The NetworkPolicy the controller keeps in every apps namespace lets in only the gateway's pods, so the proxy is the only way in. Every 6 hours (and at start) the controller starts two small probe pods to check that the cluster really enforces it.
 
 A second policy, `limit-egress`, lets app and job pods reach the public internet but, inside the cluster, only DNS, the gateway's HTTP port and their own namespace: not other namespaces' pods, private or reserved addresses, the nodes' own addresses or the cloud metadata addresses (and, if `networkPolicy.egress.allowCIDRs` is set, nothing not listed). ValidatingAdmissionPolicies (Kubernetes 1.30+, required) let the controller's account create, bind roles in and change labels of only the namespaces it manages (see [Configuration](/admin/configuration/#security-defaults-to-keep)).
+
+## How chat reaches pi
+
+Chat with pi runs in the person's own chat app, an app of the `chat` template (kind `chat`, private, never shared).
+
+1. The browser, or anything with the person's own API token, calls `/api/chat`. The gateway refuses an app's or a job's token.
+2. The gateway finds the caller's running chat app among their own apps. The request names a conversation, never an app or an owner, so it cannot reach another person's chat.
+3. It calls the app's server, `javo chat-bridge`, at the app's address. The app proxy sets a header on what it forwards to the app's own address (`/u/<owner>/<app>/`), and the bridge refuses those, so the gateway's API is the only way in.
+4. The bridge starts pi in RPC mode (`pi --mode rpc`) for each conversation in use, at most four at once, and stops one unused for 10 minutes. A conversation is a pi session, so the browser sends only the new message and history is read back from pi.
+5. The bridge turns pi's events into the AI SDK's UI message stream: text, reasoning, tool calls and their results, steps, and a finish with the token counts. Pi's system prompt and the usage block it repeats on every event are left out.
+6. The gateway passes the stream on one event at a time, each a JSON object of a known type, with its own content type. The app runs code as its owner, so nothing else it sends reaches the browser.
+
+The model setup is the pi template's: the key stays in the helper sidecar, and pi's container has none. The bridge logs a request's route and conversation, never a prompt or a reply. Pi's dialogs (an extension asking a question) are answered as canceled, and a message sent while a reply streams is refused.
 
 ## How an app is created
 

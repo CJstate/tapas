@@ -55,6 +55,8 @@ type Platform struct {
 	AI AICfg `json:"ai"`
 	// MCP configures the agent endpoint at /mcp.
 	MCP MCPCfg `json:"mcp"`
+	// Connectors lets agents reach vendors' MCP servers through Tapas.
+	Connectors ConnectorsCfg `json:"connectors"`
 	// Agents configures what coding-agent apps may be allowed to do.
 	Agents AgentsCfg `json:"agents"`
 	// Plans configures proposed changes waiting for approval.
@@ -250,6 +252,9 @@ type MemoryCfg struct {
 	// AddTimeout bounds add calls, which are slower because mem0 runs model
 	// extraction inline; default 120s.
 	AddTimeout metav1.Duration `json:"addTimeout"`
+	// RecallTimeout bounds the memory search before an agent's model call;
+	// default 2s.
+	RecallTimeout metav1.Duration `json:"recallTimeout"`
 	// APIKeySecret is where mem0's admin key lives.
 	APIKeySecret SecretKeyRef `json:"apiKeySecret"`
 }
@@ -342,6 +347,19 @@ type MCPCfg struct {
 	// address the request came to. Default: urls.scheme://urls.uiHost when
 	// uiHost is set.
 	PublicURL string `json:"publicURL"`
+}
+
+// ConnectorsCfg configures connectors: MCP servers of vendors (Slack,
+// GitHub and so on) that platform admins add and people connect their own
+// accounts to. Off by default. On, the gateway needs a sessions key that
+// survives restarts (the connectors' secrets are sealed with it) and
+// mcp.publicURL (the OAuth redirect address is built from it).
+type ConnectorsCfg struct {
+	Enabled bool `json:"enabled"`
+	// InternalHosts are host names (no scheme or port) a connector may be
+	// reached at over plain http and at a private address: in-cluster MCP
+	// servers. Every other connector address must be https and public.
+	InternalHosts []string `json:"internalHosts,omitempty"`
 }
 
 // AgentsCfg configures coding-agent apps (templates of category agents).
@@ -850,6 +868,7 @@ func (p *Platform) applyDefaults() {
 	setDur(&p.AI.Timeout, 60*time.Second)
 	setDur(&p.Memory.Timeout, 10*time.Second)
 	setDur(&p.Memory.AddTimeout, 120*time.Second)
+	setDur(&p.Memory.RecallTimeout, 2*time.Second)
 	setStr(&p.Memory.APIKeySecret.Name, "mem0-admin-key")
 	setStr(&p.Memory.APIKeySecret.Key, "api-key")
 	setDur(&p.Plans.TTL, 10*time.Minute)
@@ -939,6 +958,17 @@ func (p Platform) Validate() error {
 	} else if is.DefaultMinutes != 0 && (is.DefaultMinutes < is.MinMinutes || is.DefaultMinutes > is.MaxMinutes) {
 		bad("idleStop.defaultMinutes", "%d is outside %d to %d (0 is Off)", is.DefaultMinutes, is.MinMinutes, is.MaxMinutes)
 	}
+	if p.Connectors.Enabled && p.MCP.PublicURL == "" {
+		bad("connectors", "enabled needs mcp.publicURL (or urls.uiHost): the OAuth redirect address is built from it")
+	}
+	if p.Connectors.Enabled && !p.MCP.Enabled {
+		bad("connectors", "enabled needs mcp.enabled: agents reach connectors only through the MCP endpoint")
+	}
+	for i, h := range p.Connectors.InternalHosts {
+		if h == "" || strings.ContainsAny(h, ":/@?# \t") {
+			bad(fmt.Sprintf("connectors.internalHosts[%d]", i), "%q is not a host name such as mcp-slack.tapas.svc (no scheme, port or path)", h)
+		}
+	}
 	if p.AI.Enabled && (p.AI.Provider == "" || p.AI.Model == "") {
 		bad("ai", "enabled needs ai.provider and ai.model")
 	}
@@ -964,6 +994,7 @@ func (p Platform) Validate() error {
 		}
 		positive("memory.timeout", m.Timeout)
 		positive("memory.addTimeout", m.AddTimeout)
+		positive("memory.recallTimeout", m.RecallTimeout)
 		if n := m.APIKeySecret.Name; n != "" {
 			if msgs := validation.IsDNS1123Subdomain(n); len(msgs) > 0 {
 				bad("memory.apiKeySecret.name", "%q is not a valid Secret name: %s", n, strings.Join(msgs, "; "))

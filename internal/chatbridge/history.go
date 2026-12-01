@@ -1,0 +1,96 @@
+package chatbridge
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+// Message is a message of a conversation as the browser's useChat keeps it
+// (an AI SDK UIMessage): the person's, or the assistant's whole reply.
+type Message struct {
+	ID       string    `json:"id"`
+	Role     string    `json:"role"`
+	Parts    []Part    `json:"parts"`
+	Metadata *Metadata `json:"metadata,omitempty"`
+}
+
+// Part is one part of a Message: text, reasoning, a step's start or a tool
+// call (type "dynamic-tool").
+type Part map[string]any
+
+// Messages turns pi's get_messages answer into the conversation the
+// browser shows. The system prompt is left out, and so is any message that
+// is not the person's, the assistant's or a tool's result. A reply's model
+// calls and tool results become one assistant message, as in the stream.
+func Messages(pi []json.RawMessage) []Message {
+	var out []Message
+	var reply *Message
+	tools := map[string]int{} // pi's tool call id to its part in reply
+	n := 0                    // assistant messages in reply
+	for i, raw := range pi {
+		var m piMessage
+		if json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		switch m.Role {
+		case "user":
+			reply = nil
+			var parts []Part
+			for _, b := range blocks(m.Content) {
+				if b.Type == "text" {
+					parts = append(parts, Part{"type": "text", "text": b.Text})
+				}
+			}
+			if parts == nil {
+				parts = []Part{}
+			}
+			out = append(out, Message{ID: fmt.Sprintf("m%d", i), Role: "user", Parts: parts})
+		case "assistant":
+			if reply == nil {
+				out = append(out, Message{ID: fmt.Sprintf("m%d", i), Role: "assistant", Parts: []Part{}, Metadata: &Metadata{}})
+				reply = &out[len(out)-1]
+				clear(tools)
+				n = 0
+			}
+			n++
+			reply.Metadata.Usage.add(m.Usage)
+			reply.Parts = append(reply.Parts, Part{"type": "step-start"})
+			for _, b := range blocks(m.Content) {
+				switch b.Type {
+				case "text":
+					reply.Parts = append(reply.Parts, Part{"type": "text", "text": b.Text, "state": "done"})
+				case "thinking":
+					reply.Parts = append(reply.Parts, Part{"type": "reasoning", "text": b.Thinking, "state": "done"})
+				case "toolCall":
+					tools[b.ID] = len(reply.Parts)
+					reply.Parts = append(reply.Parts, Part{
+						"type": "dynamic-tool", "toolCallId": fmt.Sprintf("%s-%d-%s", reply.ID, n, b.ID), "toolName": b.Name,
+						"state": "input-available", "input": arguments(b.Arguments),
+					})
+				}
+			}
+		case "toolResult":
+			if reply == nil {
+				continue
+			}
+			at, ok := tools[m.ToolCallID]
+			if !ok {
+				continue
+			}
+			p := reply.Parts[at]
+			content := m.Content
+			if len(content) == 0 {
+				content = json.RawMessage("[]")
+			}
+			if m.IsError {
+				p["state"], p["errorText"] = "output-error", errorText(content)
+			} else {
+				p["state"], p["output"] = "output-available", toolOutput{Content: content}
+			}
+		}
+	}
+	if out == nil {
+		out = []Message{}
+	}
+	return out
+}

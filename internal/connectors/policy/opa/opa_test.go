@@ -227,6 +227,9 @@ func TestNoRulesDeniesEverything(t *testing.T) {
 func TestRulesThatCannotBeLoaded(t *testing.T) {
 	t.Parallel()
 	meta := "# METADATA\n# title: T\n# description: D.\n"
+	// valid is a rule set that loads but for what each case adds, so the
+	// case is refused for that and nothing else.
+	valid := "package tapas.rules.x\n\n" + meta + "deny contains rego.metadata.rule() if false\n\n"
 	for name, src := range map[string]string{
 		"syntax error":               "package tapas.rules.x\n\ndeny contains if {",
 		"outside tapas":              "package other\n\nx := 1\n",
@@ -240,16 +243,16 @@ func TestRulesThatCannotBeLoaded(t *testing.T) {
 		"deny under another name":    "package tapas.rules.x\n\n" + meta + "y.deny contains rego.metadata.rule() if true\n",
 		"approval under a name":      "package tapas.rules.x\n\n" + meta + "y.require_approval contains rego.metadata.rule() if true\n",
 		"deny deeper in the lib":     "package tapas.lib\n\n" + meta + "x.deny contains rego.metadata.rule() if true\n",
-		"json schema by URL":         "package tapas.rules.x\n\nx := json.match_schema({}, {\"$ref\": \"http://127.0.0.1:1/s.json\"})\n",
-		"json schema from a file":    "package tapas.rules.x\n\nx := json.verify_schema({\"$ref\": \"file:///etc/passwd\"})\n",
+		"json schema by URL":         valid + "x := json.match_schema({}, {\"$ref\": \"http://127.0.0.1:1/s.json\"})\n",
+		"json schema from a file":    valid + "x := json.verify_schema({\"$ref\": \"file:///etc/passwd\"})\n",
 		"a misspelt input field":     "package tapas.rules.x\n\n" + meta + "deny contains rego.metadata.rule() if input.where.conector == \"slack\"\n",
 		"a field not in the input":   "package tapas.rules.x\n\n" + meta + "deny contains rego.metadata.rule() if input.agent.client == \"x\"\n",
 		"no deny or approval rule":   "package tapas.rules.x\n\nsend := {\"send_email\"}\n",
 		"deny under a computed name": "package tapas.rules.x\n\n" + meta + "deny contains rego.metadata.rule() if false\n\n" + meta + "y[k] contains rego.metadata.rule() if { k := \"deny\"; input.where.connector == \"slack\" }\n",
-		"http.send":                  "package tapas.rules.x\n\nx := http.send({\"method\": \"get\", \"url\": \"https://example.com\"})\n",
-		"net.lookup_ip_addr":         "package tapas.rules.x\n\nx := net.lookup_ip_addr(\"example.com\")\n",
-		"opa.runtime":                "package tapas.rules.x\n\nx := opa.runtime()\n",
-		"unknown function":           "package tapas.rules.x\n\nx := nope(1)\n",
+		"http.send":                  valid + "x := http.send({\"method\": \"get\", \"url\": \"https://example.com\"})\n",
+		"net.lookup_ip_addr":         valid + "x := net.lookup_ip_addr(\"example.com\")\n",
+		"opa.runtime":                valid + "x := opa.runtime()\n",
+		"unknown function":           valid + "x := nope(1)\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := opa.New(opa.Config{Dir: write(t, map[string]string{"x.rego": src})})

@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AgentStatus, ChatStatus } from '../../api'
 import { location, mockApi, renderApp, type Reply } from '../../test/api'
 import { allReady, me, stepsAt, templates, ws } from '../../test/fixtures'
 import { greeting } from './ChatHome'
+import { ownAddress } from './ChatSession'
 import { titleOf } from './shell'
 
 const CONV = '11111111-2222-4333-8444-555555555555'
@@ -258,6 +259,48 @@ describe('Home is the chat', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Build with Pi' }))
     await waitFor(() => expect(location()).toBe('/apps/pi-1'))
     expect(calls.calls.find((c) => c.path === '/api/ai/agent/build')?.body).toEqual({ request: 'A sales dashboard' })
+  })
+})
+
+describe('links in a reply', () => {
+  it('opens a link into Tapas at once, and asks before any other', async () => {
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    const app = `${window.location.origin}/u/alice/sales/`
+    api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
+      {
+        [`GET /api/chat/conversations/${CONV}`]: {
+          body: {
+            id: CONV,
+            messages: [
+              { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Build it' }] },
+              { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: `Open [Sales](${app}) or read [the docs](https://example.com/docs).`, state: 'done' }] },
+            ],
+          },
+        },
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    await userEvent.click(await (await log()).findByRole('button', { name: 'Sales' }))
+    await waitFor(() => expect(opened).toHaveBeenCalledWith(app, '_blank', 'noreferrer'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+
+    opened.mockClear()
+    await userEvent.click((await log()).getByRole('button', { name: 'the docs' }))
+    const ask = await screen.findByRole('alertdialog', { name: 'Open this link?' })
+    expect(within(ask).getByText('https://example.com/docs')).toBeTruthy()
+    expect(opened).not.toHaveBeenCalled()
+    await userEvent.click(within(ask).getByRole('button', { name: 'Open link' }))
+    expect(opened).toHaveBeenCalledWith('https://example.com/docs', '_blank', 'noreferrer')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    opened.mockRestore()
+  })
+
+  it('counts only this address as Tapas', () => {
+    expect(ownAddress('/u/alice/sales/')).toBe(true)
+    expect(ownAddress(`${window.location.origin}/u/alice/sales/`)).toBe(true)
+    expect(ownAddress('https://example.com/u/alice/sales/')).toBe(false)
+    expect(ownAddress('javascript:alert(1)')).toBe(false)
   })
 })
 

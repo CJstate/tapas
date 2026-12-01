@@ -6,7 +6,9 @@ import { useChat } from '@ai-sdk/react'
 import { useQuery } from '@tanstack/react-query'
 import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router'
+import type { LinkSafetyModalProps } from 'streamdown'
 import { getChatConversation, stopChatReply } from '../../api'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message'
@@ -15,6 +17,7 @@ import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/componen
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Banner } from '../../components/Banner'
 import { Card } from '../../components/Card'
+import { Confirm } from '../../components/Confirm'
 import { ApiError, problemText } from '../../lib/http'
 import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
@@ -55,6 +58,40 @@ function errorWords(err: Error): string {
   }
 }
 
+/**
+ * Whether a link in a reply goes to Tapas itself, such as an app pi just
+ * started. Those open at once, in a new tab; any other address asks first.
+ */
+export function ownAddress(href: string): boolean {
+  try {
+    return new URL(href, window.location.href).origin === window.location.origin
+  } catch {
+    return false
+  }
+}
+
+/** Any other address asks first, in the app's own confirmation, which names where it goes. */
+function LinkConfirm({ isOpen, url, onConfirm, onClose }: LinkSafetyModalProps) {
+  if (!isOpen) return null
+  return (
+    <Confirm
+      title="Open this link?"
+      body="It goes outside this platform, in a new tab."
+      details={<code className="break-all">{url}</code>}
+      confirm="Open link"
+      icon={ExternalLink}
+      busy={false}
+      onConfirm={() => {
+        onConfirm()
+        onClose()
+      }}
+      onCancel={onClose}
+    />
+  )
+}
+
+const LINKS = { enabled: true, onLinkCheck: ownAddress, renderModal: (p: LinkSafetyModalProps) => <LinkConfirm {...p} /> }
+
 /** A tool call's result as pi gave it to the model: its text blocks, else the whole value. */
 function outputOf(p: DynamicToolUIPart): unknown {
   if (p.state !== 'output-available') return undefined
@@ -78,7 +115,7 @@ function Parts({ message, streaming }: { message: UIMessage; streaming: boolean 
                 {p.text}
               </p>
             ) : (
-              <MessageResponse key={key} plugins={{ code: tapasCode }}>
+              <MessageResponse key={key} plugins={{ code: tapasCode }} linkSafety={LINKS}>
                 {p.text}
               </MessageResponse>
             )

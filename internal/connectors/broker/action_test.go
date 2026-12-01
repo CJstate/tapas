@@ -224,6 +224,16 @@ func TestApplyingAnUnreadableProposerDenies(t *testing.T) {
 	}
 }
 
+// A plan asked for through the API whose audit row cannot be written is
+// not made: the row is the decision's only record.
+func TestPlanningWithoutAnAuditRowIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, options{audit: brokenAudit{}})
+	if _, err := as(f, writer()).Plan(ctx, proposal(`{}`)); kind(t, err) != broker.RefusedUnavailable {
+		t.Fatalf("planned: %v", err)
+	}
+}
+
 // planThenApply is the row of an apply, the newest of exactly two: the
 // plan's row, then the apply's.
 func planThenApply(t *testing.T, db *store.Store) store.AuditEvent {

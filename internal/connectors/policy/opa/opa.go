@@ -41,6 +41,7 @@ import (
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
+	"github.com/open-policy-agent/opa/v1/topdown"
 	"github.com/open-policy-agent/opa/v1/util"
 
 	"github.com/nebari-dev/javo/internal/connectors/policy"
@@ -165,7 +166,9 @@ func (e *Engine) load(ctx context.Context) error {
 	}
 	q, err := compile(ctx, files)
 	if err != nil {
-		e.failed, e.failedErr = rev, err
+		if ctx.Err() == nil { // the files' fault, not a load cut short
+			e.failed, e.failedErr = rev, err
+		}
 		return err
 	}
 	e.failed, e.failedErr = "", nil
@@ -338,6 +341,11 @@ func checkModule(name string, m *ast.Module) (int, error) {
 	}
 	n := 0
 	for _, r := range m.Rules {
+		// A name computed at run time (y[k]) could be deny without being
+		// read where deny is: in the rules' packages names are fixed.
+		if collected && !r.Head.Ref().IsGround() {
+			return 0, fmt.Errorf("%s:%d: %v: a rule's name may not be computed in tapas.rules or tapas.admin", name, r.Location.Row, r.Head.Ref())
+		}
 		rule, ok := effectIn(r.Head.Ref())
 		if !ok {
 			continue
@@ -398,7 +406,7 @@ func (e *Engine) Check(ctx context.Context, in policy.Input) (policy.Decision, e
 	defer cancel()
 	rs2, err := rs.query.Eval(ctx, rego.EvalParsedInput(doc))
 	if err != nil {
-		return policy.Decision{}, fmt.Errorf("evaluate the rules (revision %s): %w", rs.revision, err)
+		return policy.Decision{}, fmt.Errorf("evaluate the rules (revision %s): %s", rs.revision, evalFailure(err))
 	}
 	d, err := decide(rs2)
 	if err != nil {
@@ -406,6 +414,22 @@ func (e *Engine) Check(ctx context.Context, in policy.Input) (policy.Decision, e
 	}
 	d.Revision = rs.revision
 	return d, nil
+}
+
+// evalFailure says what went wrong evaluating, by its kind and where in
+// the rules, never by OPA's own message, which can quote values the rules
+// read (an argument a built-in could not parse, say).
+func evalFailure(err error) string {
+	var te *topdown.Error
+	switch {
+	case errors.As(err, &te) && te.Location != nil:
+		return fmt.Sprintf("%s at %s:%d", te.Code, te.Location.File, te.Location.Row)
+	case errors.As(err, &te):
+		return te.Code
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		return "cancelled: " + err.Error()
+	}
+	return fmt.Sprintf("%T", err)
 }
 
 // inputValue is in as Rego reads it, numbers kept exact.

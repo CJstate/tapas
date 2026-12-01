@@ -20,7 +20,7 @@ func TestNewExecutorRefuses(t *testing.T) {
 			reply(w, http.StatusOK, map[string]any{"Runtimes": map[string]any{"runc": nil}})
 		case strings.HasSuffix(r.URL.Path, "/containers/gw/json"):
 			reply(w, http.StatusOK, map[string]string{"Id": "gw"})
-		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+		case strings.HasSuffix(r.URL.Path, "/containers/json"), strings.HasSuffix(r.URL.Path, "/networks"):
 			reply(w, http.StatusOK, []any{})
 		default:
 			fail(w, http.StatusNotFound, "No such container")

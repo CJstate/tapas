@@ -20,6 +20,7 @@ import (
 	"github.com/nebari-dev/javo/internal/connectors/policy"
 	"github.com/nebari-dev/javo/internal/connectors/registry"
 	"github.com/nebari-dev/javo/internal/reasons"
+	"github.com/nebari-dev/javo/internal/store"
 )
 
 // as is the connector-call action acting for c.
@@ -136,11 +137,11 @@ func TestApplyingSendsTheStoredArgumentsOnce(t *testing.T) {
 	if len(calls) != 1 || calls[0].Tool != "post" || calls[0].Bearer != bearer || string(calls[0].Arguments) != pl.Params["arguments"] {
 		t.Fatalf("calls %+v", calls)
 	}
-	rows := callRows(t, f.db)
+	r := planThenApply(t, f.db)
 	var d map[string]any
-	if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != "ok" || d["mode"] != "write" || d["policy"] != "allow" ||
-		rows[0].Actor != "alice" || !rows[0].Allowed {
-		t.Fatalf("rows %+v", rows)
+	if json.Unmarshal(r.Detail, &d) != nil || d["outcome"] != "ok" || d["mode"] != "write" || d["policy"] != "allow" ||
+		r.Actor != "alice" || !r.Allowed {
+		t.Fatalf("row %+v", r)
 	}
 }
 
@@ -211,13 +212,55 @@ func TestApplyingAnUnreadableProposerDenies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pl.Params["agent"] = "{not json"
-	if err := as(f, owner()).Apply(ctx, pl.Proposal); err == nil || len(f.fake.Calls()) != 0 {
-		t.Fatalf("applied: %v, calls %v", err, f.fake.Calls())
+	for _, agent := range []string{"{not json", ""} {
+		pl.Params["agent"] = agent
+		if err := as(f, owner()).Apply(ctx, pl.Proposal); err == nil || len(f.fake.Calls()) != 0 {
+			t.Fatalf("agent %q applied: %v, calls %v", agent, err, f.fake.Calls())
+		}
+		var d map[string]any
+		if r := callRows(t, f.db)[0]; json.Unmarshal(r.Detail, &d) != nil || d["outcome"] != "denied_policy" || r.Allowed {
+			t.Fatalf("agent %q row %+v", agent, r)
+		}
 	}
+}
+
+// planThenApply is the row of an apply, the newest of exactly two: the
+// plan's row, then the apply's.
+func planThenApply(t *testing.T, db *store.Store) store.AuditEvent {
+	t.Helper()
+	rows := callRows(t, db)
 	var d map[string]any
-	if rows := callRows(t, f.db); len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != "denied_policy" || rows[0].Allowed {
+	if len(rows) != 2 || json.Unmarshal(rows[1].Detail, &d) != nil || d["outcome"] != "proposed" {
 		t.Fatalf("rows %+v", rows)
+	}
+	return rows[0]
+}
+
+// A plan asked for through the API, not through /mcp, is audited with the
+// policy's decision too: allowed or denied.
+func TestPlanningThroughTheAPIIsAudited(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		policy  policy.Checker
+		outcome string
+		effect  string
+		allowed bool
+	}{
+		{"allowed", decided{policy.Decision{Effect: policy.Allow, Revision: "rev-1"}}, "proposed", "allow", true},
+		{"held", decided{policy.Decision{Effect: policy.RequireApproval, Rules: []string{"Held"}, Revision: "rev-1"}}, "proposed", "require_approval", true},
+		{"denied", decided{policy.Decision{Effect: policy.Deny, Reason: "No.", Rules: []string{"Never"}, Revision: "rev-1"}}, "denied_policy", "deny", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, options{policy: tc.policy})
+			_, _ = as(f, writer()).Plan(ctx, proposal(`{}`))
+			rows := callRows(t, f.db)
+			var d map[string]any
+			if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != tc.outcome || d["policy"] != tc.effect ||
+				d["policyRevision"] != "rev-1" || rows[0].Allowed != tc.allowed || rows[0].Actor != "alice" {
+				t.Fatalf("rows %+v", rows)
+			}
+		})
 	}
 }
 
@@ -287,8 +330,8 @@ func TestApplyingChecksAgain(t *testing.T) {
 			t.Fatalf("applied: %v, calls %v", err, f.fake.Calls())
 		}
 		var d map[string]any
-		if rows := callRows(t, f.db); len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != "denied_policy" {
-			t.Fatalf("rows %+v", rows)
+		if r := planThenApply(t, f.db); json.Unmarshal(r.Detail, &d) != nil || d["outcome"] != "denied_policy" {
+			t.Fatalf("row %+v", r)
 		}
 	})
 	t.Run("approval is not enough", func(t *testing.T) {
@@ -356,8 +399,8 @@ func TestAnApprovedCallWithNoAnswerMayHaveActed(t *testing.T) {
 				t.Fatalf("applied: %v", err)
 			}
 			var d map[string]any
-			if rows := callRows(t, f.db); len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != tc.outcome {
-				t.Fatalf("rows %+v", rows)
+			if r := planThenApply(t, f.db); json.Unmarshal(r.Detail, &d) != nil || d["outcome"] != tc.outcome {
+				t.Fatalf("row %+v", r)
 			}
 		})
 	}

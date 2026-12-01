@@ -76,8 +76,16 @@ func (a *CallAction) Plan(ctx context.Context, p actions.Proposal) (actions.Plan
 			res = errorResult(c, outcomeToolError, reasons.Msg(reasons.MsgConnectorArgumentsInvalid))
 		}
 	}
+	if res == nil {
+		c.outcome = outcomeProposed
+	}
 	if r, ok := ctx.Value(planReportKey{}).(*planReport); ok {
 		r.outcome, r.decision = c.outcome, c.decision
+	} else if err := a.b.appendRow(ctx, c); err != nil {
+		// Asked through the plans API, not through /mcp (where propose
+		// writes the row): this is the decision's only record, so no plan
+		// is made without it.
+		return actions.Planned{}, &Refusal{Kind: RefusedUnavailable, Message: serverError}
 	}
 	if res != nil {
 		return actions.Planned{}, refusal(c, res)

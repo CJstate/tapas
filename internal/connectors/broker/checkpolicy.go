@@ -44,7 +44,7 @@ func (b *Broker) checkPolicy(ctx context.Context, c *call) *sdk.CallToolResult {
 }
 
 // policyInput is c as the policy sees it; false when an approved call's
-// record of who proposed it cannot be read.
+// record of who proposed it is missing or cannot be read.
 func (c *call) policyInput() (policy.Input, bool) {
 	in := policy.Input{
 		Checkpoint: policy.CheckpointToolCall,
@@ -56,9 +56,10 @@ func (c *call) policyInput() (policy.Input, bool) {
 	}
 	if c.phase == phaseApply {
 		// The owner approves in the browser: the agent is the one that
-		// proposed the call, as recorded when it was planned.
+		// proposed the call, as recorded when it was planned. A plan with
+		// no such record (made before it was kept) is not applied.
 		in.Agent = policy.Agent{}
-		if c.proposer != "" && json.Unmarshal([]byte(c.proposer), &in.Agent) != nil {
+		if json.Unmarshal([]byte(c.proposer), &in.Agent) != nil {
 			return policy.Input{}, false
 		}
 		in.Approval = &policy.Approval{Plan: c.plan, By: c.caller.Principal.ID}

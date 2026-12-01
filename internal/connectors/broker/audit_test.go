@@ -110,6 +110,8 @@ func TestEachOutcomeWritesOneRow(t *testing.T) {
 			detail: map[string]any{"tool": "post", "mode": "write", "outcome": "proposed", "policy": "require_approval", "policyRules": []any{"Held"}, "policyRevision": "rev-3", "plan": plans.StoredID("h-1")}},
 		{name: "rules denying a plan", o: options{policy: decided{policy.Decision{Effect: policy.Deny, Reason: "No.", Rules: []string{"Never"}, Revision: "rev-4"}}}, caller: proposing(writer()), tool: "fake__post", args: `{}`, allowed: false,
 			detail: map[string]any{"tool": "post", "mode": "write", "outcome": "denied_policy", "policy": "deny", "policyRules": []any{"Never"}, "policyRevision": "rev-4"}},
+		{name: "read held for approval", o: options{policy: decidedAt{policy.PhaseRead: {Effect: policy.RequireApproval, Rules: []string{"Held reads"}, Revision: "rev-5"}}}, caller: proposing(writer()), tool: "fake__echo", args: `{}`, allowed: true,
+			detail: map[string]any{"tool": "echo", "mode": "write", "outcome": "proposed", "policy": "require_approval", "policyRules": []any{"Held reads"}, "policyRevision": "rev-5", "plan": plans.StoredID("h-1")}},
 		{name: "denied_policy", o: options{policy: denyAll{&seen}}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: false,
 			detail: map[string]any{"tool": "echo", "mode": "read", "outcome": "denied_policy", "policy": "deny"}},
 		{name: "not_connected", o: options{tokens: connectorstest.StaticToken("")}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: true,
@@ -162,6 +164,16 @@ func TestEachOutcomeWritesOneRow(t *testing.T) {
 type decided struct{ d policy.Decision }
 
 func (c decided) Check(context.Context, policy.Input) (policy.Decision, error) { return c.d, nil }
+
+// decidedAt answers the decision of a call's phase, and allow in the others.
+type decidedAt map[policy.Phase]policy.Decision
+
+func (c decidedAt) Check(_ context.Context, in policy.Input) (policy.Decision, error) {
+	if d, ok := c[in.Phase]; ok {
+		return d, nil
+	}
+	return policy.Decision{Effect: policy.Allow}, nil
+}
 
 // Listing tools records nothing.
 func TestListingWritesNoRow(t *testing.T) {

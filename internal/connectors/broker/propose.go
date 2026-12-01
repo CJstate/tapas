@@ -37,7 +37,9 @@ func (b *Broker) propose(ctx context.Context, c *call) *sdk.CallToolResult {
 	p, err := c.caller.Propose(context.WithValue(ctx, planReportKey{}, planned), actions.Proposal{
 		Action: actions.ConnectorCall, Target: c.name, Params: map[string]string{argumentsParam: string(c.args)},
 	})
-	if planned.decision.Effect != "" {
+	// The read phase's decision stays when it is what made the call a
+	// plan, unless planning denied it.
+	if c.decision.Effect == "" || planned.decision.Effect == policy.Deny {
 		c.decision = planned.decision
 	}
 	var refused *connectors.ProposalRefused

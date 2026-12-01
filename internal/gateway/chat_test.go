@@ -221,6 +221,10 @@ func TestChatWithoutARunningChatApp(t *testing.T) {
 	if w.Code != http.StatusConflict || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgChatNotRunning) {
 		t.Errorf("a stopped chat app: %d %s", w.Code, w.Body)
 	}
+	// The reason tells it from a reply still streaming, also a 409.
+	if got := apitest.Decode[map[string]any](t, w)["reason"]; got != string(reasons.MsgChatNotRunning) {
+		t.Errorf("reason %v", got)
+	}
 }
 
 func TestChatStreamPassesOnlyKnownChunks(t *testing.T) {

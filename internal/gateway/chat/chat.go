@@ -250,6 +250,15 @@ func (a *API) Register(api huma.API) {
 	}, a.stop)
 }
 
+// chatProblem is a chat problem whose reason is its message code
+// (ChatNotRunning, ChatBusy and so on), so a client can tell apart answers
+// that share a status without reading the title.
+func chatProblem(status int, code reasons.MessageCode) *problem.Details {
+	p := problem.New(status, reasons.Msg(code))
+	p.Reason = string(code)
+	return p
+}
+
 // target is the caller's chat app and where its bridge listens.
 type target struct {
 	app  model.App
@@ -295,10 +304,10 @@ func (a *API) findApp(ctx context.Context) (*model.App, *model.Template, error) 
 // comes while chat is off; nil otherwise.
 func (a *API) refuse(ctx context.Context) error {
 	if authn.ViaAppToken(ctx) {
-		return problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgChatNotForAppTokens))
+		return chatProblem(http.StatusForbidden, reasons.MsgChatNotForAppTokens)
 	}
 	if a.Off {
-		return problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatOff))
+		return chatProblem(http.StatusNotFound, reasons.MsgChatOff)
 	}
 	return nil
 }
@@ -317,14 +326,14 @@ func (a *API) chatApp(ctx context.Context) (target, error) {
 	}
 	switch {
 	case found == nil:
-		return target{}, problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatNoApp))
+		return target{}, chatProblem(http.StatusNotFound, reasons.MsgChatNoApp)
 	case found.Status.Phase != "Running":
-		return target{}, problem.New(http.StatusConflict, reasons.Msg(reasons.MsgChatNotRunning))
+		return target{}, chatProblem(http.StatusConflict, reasons.MsgChatNotRunning)
 	}
 	addr, err := a.Addr(ctx, workspace.RefOf(found), workspace.AppPortOf(found, tpl))
 	if err != nil {
 		a.Log.Warn("chat app address", "app", found.ID, "error", err)
-		return target{}, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return target{}, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	if a.Activity != nil {
 		a.Activity.Touch(found.ID)
@@ -335,7 +344,7 @@ func (a *API) chatApp(ctx context.Context) (target, error) {
 func (a *API) status(ctx context.Context, _ *struct{}) (*statusOutput, error) {
 	out := &statusOutput{CacheControl: "no-store"}
 	if authn.ViaAppToken(ctx) {
-		return nil, problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgChatNotForAppTokens))
+		return nil, chatProblem(http.StatusForbidden, reasons.MsgChatNotForAppTokens)
 	}
 	if a.Off {
 		return out, nil
@@ -389,7 +398,7 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 		if ctx.Err() == nil {
 			a.Log.Warn("chat app did not answer", "app", t.app.ID, "error", err)
 		}
-		return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return nil, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	if resp.StatusCode < 300 {
 		return resp, nil
@@ -399,23 +408,23 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
 	switch e.Code {
 	case chatbridge.CodeNotFound:
-		return nil, problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatNotFound))
+		return nil, chatProblem(http.StatusNotFound, reasons.MsgChatNotFound)
 	case chatbridge.CodeBusy:
-		return nil, problem.New(http.StatusConflict, reasons.Msg(reasons.MsgChatBusy))
+		return nil, chatProblem(http.StatusConflict, reasons.MsgChatBusy)
 	case chatbridge.CodeTooMany:
-		return nil, problem.New(http.StatusTooManyRequests, reasons.Msg(reasons.MsgChatTooMany))
+		return nil, chatProblem(http.StatusTooManyRequests, reasons.MsgChatTooMany)
 	case chatbridge.CodeBadRequest:
 		return nil, problem.FieldError("body.text", reasons.MsgChatMessageInvalid, chatbridge.MaxMessage)
 	}
 	a.Log.Warn("chat app refused", "app", t.app.ID, "status", resp.StatusCode, "code", e.Code)
-	return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+	return nil, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 }
 
 // decode reads a JSON answer of the chat app into v.
 func decode(resp *http.Response, v any) error {
 	defer resp.Body.Close()
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(v); err != nil {
-		return problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	return nil
 }
@@ -543,7 +552,7 @@ func (a *API) relayed(t target, resp *http.Response) (*huma.StreamResponse, erro
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		resp.Body.Close()
 		a.Log.Warn("chat app answered without a stream", "app", t.app.ID)
-		return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return nil, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	return &huma.StreamResponse{Body: func(hc huma.Context) {
 		defer resp.Body.Close()

@@ -82,10 +82,10 @@ The patterns this codebase follows, confirmed against the code. Reviews check ch
 
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
 
-### Write transactions: SQLite takes the write lock when the transaction begins (`_txlock=immediate`), so its writes are serialised; Postgres runs at the driver's default isolation, READ COMMITTED (`BeginTx(ctx, nil)`); no store write takes an advisory lock, and every time a query compares with is passed in from Go (`now()`), so no query reads the database's clock
-`internal/store/open.go:134-144`, `:169`, `internal/store/write.go:45-58`
+### Write transactions: SQLite takes the write lock when the transaction begins (`_txlock=immediate`), so its writes are serialised; Postgres runs at the driver's default isolation, READ COMMITTED (`BeginTx(ctx, nil)`); a write for one person (`mutatePerson`, every write of `store.OfflineTokens`) takes that person's advisory lock first, `pg_advisory_xact_lock` on Postgres as the transaction's first statement and nothing on SQLite, and no other store write takes one; every time a query compares with is passed in from Go (`now()`), so no query reads the database's clock
+`internal/store/open.go:151-160`, `:188`, `internal/store/write.go:51-103`
 
-**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+**Confirmed:** 2026-12-01 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
 
 ### A database backup is one file: `javo-*.db` from `VACUUM INTO` with SQLite, `javo-*.dump` from the chart's `pg_dump --format=custom` with Postgres. Every copy to the bucket goes through `backup.DatabaseCopier.copy`, which streams the file as it is; code that opens a backup as a store works on a scratch copy beside it, a check that only reads opens the file itself read-only, and neither changes the backup
 `internal/store/backup.go:31-52`, `:132-160`, `:281-305`, `internal/backup/dbcopy.go:107-127`, `deploy/helm/javo/templates/backup.yaml:84-88`

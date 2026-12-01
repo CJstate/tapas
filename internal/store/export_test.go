@@ -3,6 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"github.com/nebari-dev/javo/internal/model"
+	"github.com/nebari-dev/javo/internal/store/sqlcgen"
 )
 
 // DB gives the engine-parity tests the raw handle; no non-test code outside
@@ -33,4 +36,33 @@ func ForceNextIDs(t interface{ Cleanup(func()) }, ids ...string) {
 		return id
 	}
 	t.Cleanup(func() { newID = orig })
+}
+
+// MigrateDownTo rolls the schema back to version, for tests of a
+// migration's Down.
+func (s *Store) MigrateDownTo(ctx context.Context, version int64) error {
+	p, err := s.provider()
+	if err != nil {
+		return err
+	}
+	_, err = p.DownTo(ctx, version)
+	return err
+}
+
+// PersonLockKey is the advisory lock key of a person's writes.
+var PersonLockKey = personLockKey
+
+// MutatePerson runs fn as a write for person with no audit row, for tests
+// of the per-person lock.
+func (s *Store) MutatePerson(ctx context.Context, person string, fn func() error) error {
+	return s.mutatePerson(ctx, model.Actor{System: "test"}, person, func(*sqlcgen.Queries) (effect, error) {
+		return effect{}, fn()
+	})
+}
+
+// DBNowMillis reads the database's clock through the lease-clock fragment.
+func (s *Store) DBNowMillis(ctx context.Context) (int64, error) {
+	var ms int64
+	err := s.db.QueryRowContext(ctx, "SELECT "+s.nowMillisSQL).Scan(&ms)
+	return ms, err
 }

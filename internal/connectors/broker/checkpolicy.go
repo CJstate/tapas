@@ -68,7 +68,7 @@ func (c *call) policyInput() (policy.Input, bool) {
 
 // agentOf is what made a call for caller.
 func agentOf(caller connectors.Caller) policy.Agent {
-	a := policy.Agent{Name: caller.Agent, Token: caller.Token.ID, Client: caller.Client, Scheduled: caller.Token.Job != ""}
+	a := policy.Agent{Name: caller.Agent, Token: caller.Token.ID, Scheduled: caller.Token.Job != ""}
 	if app := caller.Token.App; app != nil {
 		a.App = app.Name
 	}

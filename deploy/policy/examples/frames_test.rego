@@ -6,7 +6,7 @@ update := {
 	"checkpoint": "tool_call",
 	"phase": "propose",
 	"who": {"person": "alice@example.com", "groups": []},
-	"agent": {"name": "helper", "app": "helper-1", "token": "t-1", "client": "pi", "scheduled": false},
+	"agent": {"name": "helper", "app": "helper-1", "token": "t-1", "scheduled": false},
 	"where": {"connector": "frames", "tool": "update_frame", "mode": "write"},
 	"what": {"arguments": {"id": "f-1", "body": "Use the Oxford comma."}},
 	"findings": [],

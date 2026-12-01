@@ -53,14 +53,14 @@ type Who struct {
 	Groups []string `json:"groups"`
 }
 
-// Agent is what made the call: the coding agent app (empty for a personal
-// token), the token, and what the MCP client calls itself (display only,
-// the client chooses it). Scheduled is true for a job's token.
+// Agent is what made the call: the coding agent app's short and object
+// names (empty for a personal token) and the token. Scheduled is true for
+// a job's token. What the MCP client calls itself is left out: the client
+// chooses it, so no rule may rest on it.
 type Agent struct {
 	Name      string `json:"name"`
 	App       string `json:"app"`
 	Token     string `json:"token"`
-	Client    string `json:"client"`
 	Scheduled bool   `json:"scheduled"`
 }
 

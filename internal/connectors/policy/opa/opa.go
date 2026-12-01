@@ -113,7 +113,12 @@ func (e *Engine) Start(ctx context.Context, every time.Duration) {
 }
 
 func (e *Engine) reloadLogged(ctx context.Context) {
-	if err := e.load(ctx); err != nil && !errors.Is(err, errUnchanged) {
+	err := e.load(ctx)
+	switch {
+	case err == nil || errors.Is(err, errUnchanged):
+	case e.Revision() == "":
+		slog.Error("connector policy rules not loaded; every connector call is denied until they load", "dir", e.dir, "err", err)
+	default:
 		slog.Error("connector policy rules not loaded; the last rules that loaded stay", "dir", e.dir, "revision", e.Revision(), "err", err)
 	}
 }

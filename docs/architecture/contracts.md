@@ -2,6 +2,11 @@
 
 What each promoted component contract promises today, in the code as it is now. Each entry names its owner, its consumers and the command that finds them, and what it promises. A change to a contract updates its entry in the same PR. Where a spec plans a change, the entry says so in a `Planned change` line until the slice that makes it lands.
 
+### `token.Scope` gains `AtLeast`
+**Owner:** `internal/auth/token` · **Consumers:** none yet; the agent token broker will compare a token's scope with a service's `minTokenScope` (verified: `grep -rn '\.AtLeast(' --include='*.go' internal`)
+**Promises:** `Scope` is `read`, `propose`, `read-write` or `admin`; `Valid()`, `Allows(method, path)` and `Elevated()` exist. `AtLeast(min)` reports whether the scope is `min` or above in the order read, propose, read-write, admin, and is false when either side is not one of the four.
+**Since:** 2026-12-01 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
 ### `authprovider.Mounter` gains `WantsOfflineToken` and `KeepOfflineToken`
 **Owner:** `internal/ext/authprovider` · **Consumers:** `authlocal.Provider`, `authoidc.Provider`, `apitest.RedirectProvider` call it; implemented by `authn.mounter` and by two test doubles, `fakeHost` in `internal/features/authoidc/oidc_test.go` and in `internal/features/authlocal/local_test.go` (verified: `grep -rn 'func (.*) LimitLogin(' --include='*.go' internal` for implementers, `grep -rn 'authprovider\.Mounter' --include='*.go' internal` for callers)
 **Promises:** The host's side of a provider's `Mount`: `API()` (huma API for JSON routes), `Handle(pattern, h)` (browser routes), `LimitLogin(ctx, username)` (counts a sign-in attempt, returns a 429 error or a `done(right bool)` func), `Reject(status, code)`, `Complete(ctx, claims, session)` (finds or creates the Identity, ends the browser's old session, returns the cookie) and `Now()`. It has no method about offline tokens.

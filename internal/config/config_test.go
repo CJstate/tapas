@@ -716,3 +716,68 @@ func TestLoadWarnsAboutOfflineAccessInScopes(t *testing.T) {
 		}
 	}
 }
+
+// oidcWithSecret is an OIDC platform that holds a client secret file, which
+// agentTokens needs once it is on.
+const oidcWithSecret = oidcOn + "    clientSecretFile: /run/secrets/sekrit-value\n"
+
+func TestAgentTokensAreOffByDefault(t *testing.T) {
+	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.AgentTokens.Enabled || len(p.AgentTokens.Services) != 0 {
+		t.Fatalf("agentTokens = %+v, want off and empty", p.AgentTokens)
+	}
+}
+
+func TestLoadAgentTokensFillsServiceDefaults(t *testing.T) {
+	p, err := load(t, oidcWithSecret+"agentTokens:\n  enabled: true\n  services:\n    - {name: frames, audience: frames-mcp}\n    - {name: other, audience: o, scope: 'openid email o-audience', minTokenScope: read}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := p.AgentTokens.Services
+	if len(got) != 2 {
+		t.Fatalf("services = %+v", got)
+	}
+	if got[0].Scope != "openid email" || got[0].MinTokenScope != "read-write" {
+		t.Errorf("defaults = %+v, want scope %q and minTokenScope read-write", got[0], "openid email")
+	}
+	if got[1].Scope != "openid email o-audience" || got[1].MinTokenScope != "read" {
+		t.Errorf("explicit values changed: %+v", got[1])
+	}
+}
+
+func TestLoadRejectsBadAgentTokens(t *testing.T) {
+	svc := "    - {name: frames, audience: frames-mcp}\n"
+	on := "agentTokens:\n  enabled: true\n  services:\n"
+	cases := []struct{ name, yaml, key string }{
+		{"enabled without oidc", "auth:\n  local:\n    enabled: true\nagentTokens:\n  enabled: true\n  services:\n" + svc, "auth.oidc"},
+		{"enabled without a client secret file", oidcOn + on + svc, "auth.oidc.clientSecretFile"},
+		{"enabled without services", oidcWithSecret + "agentTokens:\n  enabled: true\n", "agentTokens.services"},
+		{"empty name", oidcWithSecret + on + "    - {audience: a}\n", "agentTokens.services[0].name"},
+		{"repeated name", oidcWithSecret + on + svc + svc, "agentTokens.services[1].name"},
+		{"empty audience", oidcWithSecret + on + "    - {name: frames}\n", "agentTokens.services[0].audience"},
+		{"admin minTokenScope", oidcWithSecret + on + "    - {name: frames, audience: a, minTokenScope: admin}\n", "agentTokens.services[0].minTokenScope"},
+		{"unknown minTokenScope", oidcWithSecret + on + "    - {name: frames, audience: a, minTokenScope: root}\n", "agentTokens.services[0].minTokenScope"},
+		{"malformed service while off", "auth:\n  local:\n    enabled: true\nagentTokens:\n  enabled: false\n  services:\n    - {name: frames}\n", "agentTokens.services[0].audience"},
+		{"bad minTokenScope while off", "auth:\n  local:\n    enabled: true\nagentTokens:\n  services:\n    - {name: frames, audience: a, minTokenScope: admin}\n", "agentTokens.services[0].minTokenScope"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := load(t, tc.yaml)
+			if err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("err = %v, want it to name %q", err, tc.key)
+			}
+			if strings.Contains(err.Error(), "sekrit-value") {
+				t.Fatalf("err prints the secret file path: %v", err)
+			}
+		})
+	}
+}
+
+func TestAgentTokensOffNeedsNothingElse(t *testing.T) {
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nagentTokens:\n  enabled: false\n  services:\n    - {name: frames, audience: a}\n"); err != nil {
+		t.Fatalf("a well-formed list with the switch off needs no oidc: %v", err)
+	}
+}

@@ -67,7 +67,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 1 | Keycloak checks on the test cluster | tapas | #39 | - | none (rationale: check-only; confirms the realm can do what the design assumes before code is written) |
 | 2 | Architecture registries | tapas | #41 | Slice 1 | none (rationale: docs scaffolding of promoted patterns and contracts) |
 | 3 | Warn about offline_access in sign-in (expand) | tapas | #42 | Slice 2 | none (rationale: compat step of a breaking contract; operators see the warning before the refusal ships) |
-| 4 | Upgrade notes for offline_access (migrate) | tapas | tapas#A4 | Slice 3 | none (rationale: docs that move installs off the old form) |
+| 4 | Upgrade notes for offline_access (migrate) | tapas | #43 | Slice 3 | none (rationale: docs that move installs off the old form) |
 | 5 | agentTokens config and scope order | tapas | tapas#A5 | Slice 4 | 9, 10 |
 | 6 | Offline token tables and the per-person lock | tapas | tapas#A6 | Slice 5 | 4, 11 |
 | 7 | Waiting revocations and the refresh lease in the store | tapas | tapas#A7 | Slice 6 | 7 |
@@ -211,7 +211,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 4: Upgrade notes for offline_access (migrate)
 **Goal:** Admins know before the refusal ships to take `offline_access` out of `auth.oidc.scopes` and keep it an optional (not default) scope of Tapas's client, and the test cluster is already in that state.
 **Repos / branches:** tapas: `slice/agent-tokens-04-offline-access-notes` (base: `slice/agent-tokens-03-offline-access-warn`)
-**PRs:** tapas#A4 "Upgrade notes: offline_access in sign-in"
+**PRs:** #43 "Upgrade notes: offline_access in sign-in"
 **Depends on:** Slice 3
 **Contracts touched:** Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access` (migrate)
 **Docs updated:** `site/src/content/docs/admin/sign-in.mdx` (offline_access must not be in `auth.oidc.scopes` and must stay optional on the client), `docs/architecture/contracts.md` (Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access`: the migration step)
@@ -255,6 +255,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | unit | `go test -count=1 ./internal/config/... ./internal/auth/token/...` | ok |
 | local | `make test-local` | ok |
 | vet | `go vet ./...` | clean |
+
+**Evidence (2026-12-01, working tree on a686225):** `go test -count=1 ./internal/config/... ./internal/auth/token/...`: ok, ok; `make test-local`: exit 0; `go vet ./...`: exit 0. Task review approved (every rule of the spec's Config `agentTokens` paragraph has a code path and a test row; no error echoes a value; the new `config` to `auth/token` import is acyclic).
 
 ### Task 5: Scope.AtLeast and the agentTokens section
 **Rating:** routine

@@ -478,20 +478,30 @@ func relay(w io.Writer, from io.Reader) {
 var errEventTooLarge = errors.New("event too large")
 
 // readEvent reads one server-sent event and returns its data, the data
-// lines joined by line feeds. Comments and other fields are skipped.
+// lines joined by line feeds. Comments and other fields are skipped. An
+// event over maxEvent bytes is refused before more of it is read: the chat
+// app is not trusted to end its lines.
 func readEvent(r *bufio.Reader) (string, error) {
 	var data []string
 	size := 0
 	for {
-		line, err := r.ReadString('\n')
-		size += len(line)
-		if size > maxEvent {
-			return "", errEventTooLarge
-		}
-		if err != nil {
+		var raw []byte
+		for {
+			chunk, err := r.ReadSlice('\n')
+			size += len(chunk)
+			if size > maxEvent {
+				return "", errEventTooLarge
+			}
+			raw = append(raw, chunk...)
+			if err == nil {
+				break
+			}
+			if errors.Is(err, bufio.ErrBufferFull) {
+				continue
+			}
 			return "", err
 		}
-		line = strings.TrimRight(line, "\r\n")
+		line := strings.TrimRight(string(raw), "\r\n")
 		if line == "" {
 			if data == nil {
 				continue

@@ -30,7 +30,9 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/nebari-dev/javo/internal/activity"
+	"github.com/nebari-dev/javo/internal/authz"
 	"github.com/nebari-dev/javo/internal/chatbridge"
+	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/controller/workspace"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/problem"
@@ -50,6 +52,12 @@ const Kind = "chat"
 // API serves the chat routes.
 type API struct {
 	DB *store.Store
+	// Off is chat turned off (chat.enabled false): the status says so and
+	// every other route answers 404.
+	Off bool
+	// Roles binds groups to roles, for whether a person may use a chat
+	// template.
+	Roles config.Roles
 	// Addr is the host:port where an app's server listens (the executor's).
 	// Nil answers every chat request with 503.
 	Addr func(ctx context.Context, ref workload.Ref, port int32) (string, error)
@@ -62,6 +70,30 @@ type API struct {
 	// Client calls the chat app. Nil is a client of its own.
 	Client *http.Client
 	Log    *slog.Logger
+}
+
+// ChatStatus is whether the person may chat, and the state of their chat
+// app. The UI opens Home on the chat when Enabled, and creates or starts
+// the app on the first message.
+type ChatStatus struct {
+	Enabled bool `json:"enabled" doc:"Chat is on and the person may use a chat template"`
+	// Template is the chat template to create the person's chat app from;
+	// empty when Enabled is false.
+	Template string `json:"template,omitempty"`
+	// App is the person's chat app, the running one first; absent when they
+	// have none.
+	App *ChatAppState `json:"app,omitempty"`
+}
+
+// ChatAppState is the person's chat app.
+type ChatAppState struct {
+	Name  string `json:"name" doc:"The app's short name, as in /api/workspaces/{name}"`
+	Phase string `json:"phase"`
+}
+
+type statusOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         ChatStatus
 }
 
 // ChatConversation is a saved conversation.
@@ -155,6 +187,13 @@ func (a *API) Register(api huma.API) {
 	}
 	tags := []string{"chat"}
 	huma.Register(api, huma.Operation{
+		OperationID: "getChatStatus", Method: http.MethodGet, Path: Route + "/status",
+		Summary: "Whether you may chat with pi, and your chat app", Tags: tags,
+		Description: "Enabled is false when an admin turned chat off or you may use no chat template. " +
+			"The app is absent until it is created.",
+		Errors: []int{http.StatusForbidden},
+	}, a.status)
+	huma.Register(api, huma.Operation{
 		OperationID: "listChatConversations", Method: http.MethodGet, Path: Route + "/conversations",
 		Summary: "Your saved conversations with pi, the most recent first", Tags: tags,
 		Errors: []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
@@ -196,19 +235,14 @@ type target struct {
 	base string
 }
 
-// chatApp finds the caller's chat app: their own app of a chat template,
-// the running one first. It never looks at anyone else's apps.
-func (a *API) chatApp(ctx context.Context) (target, error) {
-	if authn.ViaAppToken(ctx) {
-		return target{}, problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgChatNotForAppTokens))
-	}
-	if a.Addr == nil {
-		return target{}, problem.Unavailable()
-	}
+// findApp finds the caller's chat app: their own app of a chat template,
+// the running one first. It never looks at anyone else's apps. Nil when
+// they have none.
+func (a *API) findApp(ctx context.Context) (*model.App, *model.Template, error) {
 	owner := authn.User(ctx).ID
 	apps, err := a.DB.Apps().List(ctx, owner, false)
 	if err != nil {
-		return target{}, problem.Internal("listing apps", err)
+		return nil, nil, problem.Internal("listing apps", err)
 	}
 	kinds := map[string]*model.Template{}
 	var found *model.App
@@ -233,6 +267,33 @@ func (a *API) chatApp(ctx context.Context) (target, error) {
 			found, tpl = app, t
 		}
 	}
+	return found, tpl, nil
+}
+
+// refuse is the refusal of a chat request that is not the person's own, or
+// comes while chat is off; nil otherwise.
+func (a *API) refuse(ctx context.Context) error {
+	if authn.ViaAppToken(ctx) {
+		return problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgChatNotForAppTokens))
+	}
+	if a.Off {
+		return problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatOff))
+	}
+	return nil
+}
+
+// chatApp is the caller's running chat app and where its bridge listens.
+func (a *API) chatApp(ctx context.Context) (target, error) {
+	if err := a.refuse(ctx); err != nil {
+		return target{}, err
+	}
+	if a.Addr == nil {
+		return target{}, problem.Unavailable()
+	}
+	found, tpl, err := a.findApp(ctx)
+	if err != nil {
+		return target{}, err
+	}
 	switch {
 	case found == nil:
 		return target{}, problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatNoApp))
@@ -248,6 +309,40 @@ func (a *API) chatApp(ctx context.Context) (target, error) {
 		a.Activity.Touch(found.ID)
 	}
 	return target{app: *found, base: "http://" + addr}, nil
+}
+
+func (a *API) status(ctx context.Context, _ *struct{}) (*statusOutput, error) {
+	out := &statusOutput{CacheControl: "no-store"}
+	if authn.ViaAppToken(ctx) {
+		return nil, problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgChatNotForAppTokens))
+	}
+	if a.Off {
+		return out, nil
+	}
+	tpls, err := a.DB.Templates().List(ctx)
+	if err != nil {
+		return nil, problem.Internal("listing templates", err)
+	}
+	u := authn.User(ctx)
+	roles := authz.RolesOf(u, a.Roles)
+	for i := range tpls {
+		t := &tpls[i]
+		if t.Spec.Kind == Kind && authz.Decide(u, roles, authz.ActUseTemplate, authz.Object{Template: t}).Allowed {
+			out.Body.Enabled, out.Body.Template = true, t.Name
+			break
+		}
+	}
+	if !out.Body.Enabled {
+		return out, nil
+	}
+	app, _, err := a.findApp(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if app != nil {
+		out.Body.App = &ChatAppState{Name: app.Name, Phase: app.Status.Phase}
+	}
+	return out, nil
 }
 
 // call sends a request to the chat app's bridge. An answer that is not

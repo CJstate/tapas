@@ -328,3 +328,65 @@ func TestChatHistoryLeavesOutWhatTheBrowserDoesNotShow(t *testing.T) {
 		t.Errorf("history %+v", h.Messages)
 	}
 }
+
+func chatStatus(t *testing.T, f *apitest.Fixture, c *http.Cookie) map[string]any {
+	t.Helper()
+	w := f.Do("GET", "/api/chat/status", "", c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status: %d %s", w.Code, w.Body)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("status Cache-Control %q", cc)
+	}
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return out
+}
+
+func TestChatStatus(t *testing.T) {
+	f := apitest.New(t, apitest.Options{}, chatTemplate(), chatApp("bob-1", "chat", "Stopped"))
+	got := chatStatus(t, f, f.LoginAlice())
+	if got["enabled"] != true || got["template"] != "chat" || got["app"] != nil {
+		t.Errorf("alice, with no chat app: %v", got)
+	}
+	got = chatStatus(t, f, f.Session("bob-1"))
+	app, _ := got["app"].(map[string]any)
+	if got["enabled"] != true || app["name"] != "chat" || app["phase"] != "Stopped" {
+		t.Errorf("bob, with a stopped chat app: %v", got)
+	}
+}
+
+func TestChatStatusWithoutAChatTemplateToUse(t *testing.T) {
+	tpl := chatTemplate()
+	tpl.Spec.AllowedUsers = []string{"bob-1"}
+	f := apitest.New(t, apitest.Options{}, tpl)
+	if got := chatStatus(t, f, f.Session("carol-1")); got["enabled"] != false || got["template"] != nil {
+		t.Errorf("carol may not use the chat template: %v", got)
+	}
+	if got := chatStatus(t, f, f.Session("bob-1")); got["enabled"] != true {
+		t.Errorf("bob may: %v", got)
+	}
+}
+
+func TestChatTurnedOff(t *testing.T) {
+	f := apitest.New(t, apitest.Options{ChatOff: true, AppAddr: func(context.Context, workload.Ref, int32) (string, error) { return "127.0.0.1:1", nil }},
+		chatTemplate(), chatApp(apitest.LocalAlice(), "chat", "Running"))
+	c := f.LoginAlice()
+	if got := chatStatus(t, f, c); got["enabled"] != false || got["app"] != nil {
+		t.Errorf("status with chat off: %v", got)
+	}
+	w := f.Do("GET", "/api/chat/conversations", "", c)
+	if w.Code != http.StatusNotFound || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgChatOff) {
+		t.Errorf("list with chat off: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestHiddenTemplateIsListedAsHidden(t *testing.T) {
+	tpl := chatTemplate()
+	tpl.Spec.Hidden = true
+	f := apitest.New(t, apitest.Options{}, tpl)
+	w := f.Do("GET", "/api/templates", "", f.LoginAlice())
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"hidden":true`) {
+		t.Errorf("templates: %d %s", w.Code, w.Body)
+	}
+}

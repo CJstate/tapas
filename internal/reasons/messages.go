@@ -288,6 +288,7 @@ const (
 	MsgWorkloadTokenReadOnly  MessageCode = "WorkloadTokenReadOnly"
 	MsgFilesNotForAppTokens   MessageCode = "FilesNotForAppTokens"
 	MsgChatNotForAppTokens    MessageCode = "ChatNotForAppTokens"
+	MsgChatOff                MessageCode = "ChatOff"
 	MsgChatNoApp              MessageCode = "ChatNoApp"
 	MsgChatNotRunning         MessageCode = "ChatNotRunning"
 	MsgChatUnavailable        MessageCode = "ChatUnavailable"
@@ -685,6 +686,7 @@ var messages = map[MessageCode]string{
 	MsgAgentNeedsPerson:       "A coding agent cannot do this itself: the app or job holds a secret, an API token or a Nebi token, belongs to someone else, or the change would give it one. Ask the person to do it in the browser, or propose it as a plan (POST /api/plans) for them to approve.",
 	MsgFilesNotForAppTokens:   "An app's or job's own API token cannot read or change files through the API. The app or job reads and writes its owner's home folder directly, as far as it is let into it.",
 	MsgChatNotForAppTokens:    "An app's or job's own API token cannot use chat. Chat is for the person, in the browser or with a personal API token.",
+	MsgChatOff:                "Chat is turned off on this platform.",
 	MsgChatNoApp:              "You have no chat app. Create one from the pi chat template, then try again.",
 	MsgChatNotRunning:         "Your chat app is not running. Start it, then try again.",
 	MsgChatUnavailable:        "Your chat app did not answer. Try again in a moment.",

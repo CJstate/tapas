@@ -463,6 +463,14 @@ export type Change = {
     to: string;
 };
 
+export type ChatAppState = {
+    /**
+     * The app's short name, as in /api/workspaces/{name}
+     */
+    name: string;
+    phase: string;
+};
+
 export type ChatConversation = {
     createdAt: string;
     /**
@@ -495,6 +503,15 @@ export type ChatMessage = {
 
 export type ChatMessageMetadata = {
     usage: ChatUsage;
+};
+
+export type ChatStatus = {
+    app?: ChatAppState;
+    /**
+     * Chat is on and the person may use a chat template
+     */
+    enabled: boolean;
+    template?: string;
 };
 
 export type ChatUsage = {
@@ -2169,6 +2186,7 @@ export type Template = {
     displayName: string;
     fileExtensions: Array<string> | null;
     fromRepo: 'None' | 'Optional' | 'Required';
+    hidden?: boolean;
     jobOnly?: boolean;
     jobs?: TemplateJobs;
     kind: string;
@@ -4719,6 +4737,35 @@ export type StopChatReplyResponses = {
 };
 
 export type StopChatReplyResponse = StopChatReplyResponses[keyof StopChatReplyResponses];
+
+export type GetChatStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/chat/status';
+};
+
+export type GetChatStatusErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type GetChatStatusError = GetChatStatusErrors[keyof GetChatStatusErrors];
+
+export type GetChatStatusResponses = {
+    /**
+     * OK
+     */
+    200: ChatStatus;
+};
+
+export type GetChatStatusResponse = GetChatStatusResponses[keyof GetChatStatusResponses];
 
 export type ListConnectorsData = {
     body?: never;

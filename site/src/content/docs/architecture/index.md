@@ -49,7 +49,7 @@ A second policy, `limit-egress`, lets app and job pods reach the public internet
 
 ## How chat reaches pi
 
-Chat with pi runs in the person's own chat app, an app of the `chat` template (kind `chat`, private, never shared).
+Chat with pi runs in the person's own chat app, an app of the `chat` template (kind `chat`, private, never shared, hidden from New app). Home in the web UI creates the app, or starts it, on the person's first message; the gateway never does. `GET /api/chat/status` tells the UI whether the person may chat (`chat.enabled` and the template's allowed users and groups) and the state of their chat app.
 
 1. The browser, or anything with the person's own API token, calls `/api/chat`. The gateway refuses an app's or a job's token.
 2. The gateway finds the caller's running chat app among their own apps. The request names a conversation, never an app or an owner, so it cannot reach another person's chat.

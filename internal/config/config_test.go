@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -752,6 +754,45 @@ func TestConnectorsAreOffByDefaultAndNeedAPublicURLAndMCP(t *testing.T) {
 		_, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  internalHosts: ["+host+"]\n")
 		if err == nil || !strings.Contains(err.Error(), "connectors.internalHosts") {
 			t.Errorf("internal host %s: %v", host, err)
+		}
+	}
+}
+
+// offline_access in auth.oidc.scopes still loads until a later release
+// refuses it; the operator is warned once, naming the setting.
+func TestLoadWarnsAboutOfflineAccessInScopes(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	for _, tc := range []struct {
+		name, scopes string
+		warns        bool
+	}{
+		{"offline_access with openid", "[openid, offline_access]", true},
+		{"offline_access alone", "[offline_access]", true},
+		{"offline_access inside one space-separated item", `["openid offline_access"]`, true},
+		{"no offline_access", "[openid, email]", false},
+	} {
+		buf.Reset()
+		_, err := load(t, "urls:\n  uiHost: javo.example.com\nauth:\n  oidc:\n    issuer: https://idp.example.com\n    clientID: javo\n    scopes: "+tc.scopes+"\n")
+		if err != nil {
+			t.Errorf("%s: load failed: %v", tc.name, err)
+			continue
+		}
+		logs := buf.String()
+		want := 0
+		if tc.warns {
+			want = 1
+		}
+		if n := strings.Count(logs, "config.deprecated_scope"); n != want {
+			t.Errorf("%s: %d warnings, want %d:\n%s", tc.name, n, want, logs)
+			continue
+		}
+		if tc.warns && (!strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "key=auth.oidc.scopes") ||
+			!strings.Contains(logs, "offline_access will be refused in a later release")) {
+			t.Errorf("%s: the warning does not name the setting and the change:\n%s", tc.name, logs)
 		}
 	}
 }

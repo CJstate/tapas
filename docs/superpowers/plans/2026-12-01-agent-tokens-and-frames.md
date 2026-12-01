@@ -66,7 +66,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 |---|---|---|---|---|---|
 | 1 | Keycloak checks on the test cluster | tapas | #39 | - | none (rationale: check-only; confirms the realm can do what the design assumes before code is written) |
 | 2 | Architecture registries | tapas | #41 | Slice 1 | none (rationale: docs scaffolding of promoted patterns and contracts) |
-| 3 | Warn about offline_access in sign-in (expand) | tapas | tapas#A3 | Slice 2 | none (rationale: compat step of a breaking contract; operators see the warning before the refusal ships) |
+| 3 | Warn about offline_access in sign-in (expand) | tapas | #42 | Slice 2 | none (rationale: compat step of a breaking contract; operators see the warning before the refusal ships) |
 | 4 | Upgrade notes for offline_access (migrate) | tapas | tapas#A4 | Slice 3 | none (rationale: docs that move installs off the old form) |
 | 5 | agentTokens config and scope order | tapas | tapas#A5 | Slice 4 | 9, 10 |
 | 6 | Offline token tables and the per-person lock | tapas | tapas#A6 | Slice 5 | 4, 11 |
@@ -175,7 +175,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 3: Warn about offline_access in sign-in (expand)
 **Goal:** An install whose `auth.oidc.scopes`, or whose realm, puts `offline_access` on a normal sign-in still signs in, and the operator sees a warning naming the setting that will be refused.
 **Repos / branches:** tapas: `slice/agent-tokens-03-offline-access-warn` (base: `slice/agent-tokens-02-registries`)
-**PRs:** tapas#A3 "Warn when a sign-in asks for or gets offline_access"
+**PRs:** #42 "Warn when a sign-in asks for or gets offline_access"
 **Depends on:** Slice 2
 **Contracts touched:** Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access` (expand)
 **Docs updated:** `docs/architecture/contracts.md` (Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access`: deprecated form and the warning)
@@ -222,6 +222,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | repo | `grep -rn -i 'offline_access' --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=superpowers deploy site/src internal --include='*.yaml' --include='*.json' --include='*.md' --include='*.mdx'` | only the new doc text |
 | cluster | the test cluster's Tapas config and Slice 1's C8 | no `offline_access` in `auth.oidc.scopes`; normal sign-in does not list it |
 | docs | `make docs` | builds |
+
+**Evidence (2026-12-01, working tree on ba7ac1b):** repo grep: hits only in `site/src/content/docs/admin/sign-in.mdx` (the upgrade note, 7 lines). Cluster: int-hub-test's `auth.oidc.scopes` is `[profile, email]`; Slice 1's C8 shows a normal sign-in's `scope` without `offline_access`, and `offline_access` is an optional client scope of `javo-javo`. Docs: `make docs` not run (local Node v22.23.1 is below Astro's >=22.23.4); CI's Docs build is the check. Task review: one fix round (the contracts Consumers line), then approved. Open: the note's Keycloak console path is checked during Slice 25's docs walk-through.
 
 ### Task 4: Write the upgrade note
 **Rating:** routine

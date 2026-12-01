@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
+	"hash/fnv"
 
 	"github.com/google/uuid"
 
@@ -35,7 +38,10 @@ type auditRow struct {
 // and sync results, repository token hand-offs, Nebi token renewals, RecordRun,
 // MarkRunNotified, API token last-use times and the expiry sweep, device login starts, polls,
 // spends and sweep, usage intervals and cluster facts (the controller's own
-// bookkeeping at high volume). Sign-in and sign-out (ui session create and
+// bookkeeping at high volume), offline token collection at sign-in
+// (OfflineTokens.Put, including a collection a block refused and the waiting
+// row it adds), rotation (OfflineTokens.Rotate) and deletion of a token
+// Keycloak refused (OfflineTokens.DeleteRev). Sign-in and sign-out (ui session create and
 // delete), sign-out everywhere (Sessions.DeleteFor), gid allocation
 // (Groups.Ensure), token creation and revocation and run history deletion (Jobs.PruneRuns) are audited.
 
@@ -43,7 +49,49 @@ type auditRow struct {
 // the same transaction, so the write and its audit row commit together or
 // not at all; the changes are announced after the commit.
 func (s *Store) mutate(ctx context.Context, actor model.Actor, fn func(*sqlcgen.Queries) (effect, error)) error {
-	return s.inTxAnnounce(ctx, func(q *sqlcgen.Queries) ([]Change, error) {
+	return s.mutateFirst(ctx, actor, nil, fn)
+}
+
+// mutatePerson is mutate for a write that names a person: it takes that
+// person's write lock as the transaction's first statement, so no two writes
+// for one person interleave on either engine (lockPerson).
+func (s *Store) mutatePerson(ctx context.Context, actor model.Actor, person string, fn func(*sqlcgen.Queries) (effect, error)) error {
+	return s.mutateFirst(ctx, actor, func(tx *sql.Tx) error { return s.lockPerson(ctx, tx, person) }, fn)
+}
+
+// personLockPrefix keeps the person lock's keys apart from any other user of
+// Postgres advisory locks.
+const personLockPrefix = "javo person offline tokens"
+
+// personLockKey is the advisory lock key of a person's writes: FNV-1a over
+// personLockPrefix and the name. Two names whose keys collide only wait for
+// each other.
+func personLockKey(person string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(personLockPrefix))
+	_, _ = h.Write([]byte(person))
+	return int64(h.Sum64())
+}
+
+// lockPerson takes person's write lock on tx until it commits or rolls back.
+// On Postgres it is pg_advisory_xact_lock on the person's key, run by hand
+// as pg_notify is (notify_postgres.go). On SQLite it is no statement: the
+// write transaction took the database's write lock when it began
+// (_txlock=immediate, open.go).
+func (s *Store) lockPerson(ctx context.Context, tx *sql.Tx, person string) error {
+	if s.personLockSQL == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, s.personLockSQL, personLockKey(person)); err != nil {
+		return fmt.Errorf("lock person: %w", err)
+	}
+	return nil
+}
+
+// mutateFirst is mutate that runs first on the transaction before fn, when
+// it is not nil.
+func (s *Store) mutateFirst(ctx context.Context, actor model.Actor, first func(*sql.Tx) error, fn func(*sqlcgen.Queries) (effect, error)) error {
+	return s.inTxFirst(ctx, first, func(q *sqlcgen.Queries) ([]Change, error) {
 		eff, err := fn(q)
 		if err != nil {
 			return nil, err

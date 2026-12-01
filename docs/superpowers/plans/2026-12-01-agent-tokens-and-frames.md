@@ -68,7 +68,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 2 | Architecture registries | tapas | #41 | Slice 1 | none (rationale: docs scaffolding of promoted patterns and contracts) |
 | 3 | Warn about offline_access in sign-in (expand) | tapas | #42 | Slice 2 | none (rationale: compat step of a breaking contract; operators see the warning before the refusal ships) |
 | 4 | Upgrade notes for offline_access (migrate) | tapas | #43 | Slice 3 | none (rationale: docs that move installs off the old form) |
-| 5 | agentTokens config and scope order | tapas | tapas#A5 | Slice 4 | 9, 10 |
+| 5 | agentTokens config and scope order | tapas | #44 | Slice 4 | 9, 10 |
 | 6 | Offline token tables and the per-person lock | tapas | tapas#A6 | Slice 5 | 4, 11 |
 | 7 | Waiting revocations and the refresh lease in the store | tapas | tapas#A7 | Slice 6 | 7 |
 | 8 | OfflineMinter in authoidc | tapas | tapas#A8 | Slice 7 | 3 |
@@ -90,7 +90,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 24 | pi and Claude Code configuration | tapas | tapas#A24 | Slice 23 | 15, 17 |
 | 25 | Frames docs and the test cluster | tapas | tapas#A25 | Slice 24 | 1, 2, 3, 4, 7, 8, 12, 13, 14, 15, 16, 18, 19, 20 |
 
-Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR carries both specs and this plan) -> A1 -> A2 -> ... -> A25. Every slice stacks on the one before it (one linear stack), including Slice 18, which needs only Slice 7 but stays in line so the stack has one order. The switch (`agentTokens.enabled`) is safe to merge off from Slice 5 on and does nothing useful until Slice 22 (Q52).
+Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR carries both specs and this plan) -> A1 -> A2 -> ... -> A25. Every slice stacks on the one before it (one linear stack), including Slice 18, which needs only Slice 7 but stays in line so the stack has one order. The switch (`agentTokens.enabled`) is safe to merge off from Slice 5 on and does nothing useful until Slice 22 (Q52). Do not turn the switch on in any install running a build that has Slice 13 but not Slice 18: until Slice 18, database backups copy stored offline tokens as they are (Slice 6 checkpoint C3).
 
 ## Slice 1: Keycloak checks on the test cluster
 **Goal:** Every Keycloak assumption the broker design rests on is checked against the test cluster's realm with `curl`, and the outcomes are written into the broker spec before any code depends on them.
@@ -244,7 +244,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 5: agentTokens config and scope order
 **Goal:** An admin can write an `agentTokens` section; it is off by default, and turning it on without what it needs fails at load naming the setting.
 **Repos / branches:** tapas: `slice/agent-tokens-05-config` (base: `slice/agent-tokens-04-offline-access-notes`)
-**PRs:** tapas#A5 "agentTokens config section"
+**PRs:** #44 "agentTokens config section"
 **Depends on:** Slice 4
 **Contracts touched:** Platform config file: new top-level `agentTokens` section, `token.Scope.AtLeast`
 **Docs updated:** `docs/architecture/contracts.md` (`token.Scope.AtLeast`)
@@ -290,6 +290,10 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | postgres | `make test-postgres` | ok, including the Postgres-only lock tests |
 | sqlc | `make generate-sql && git diff --exit-code internal/store/sqlcgen` | no drift |
 | local | `make test-local` | ok |
+
+**Evidence (2026-12-01, working tree on 8263862):** `go test -count=1 -race ./internal/store/...`: ok; `make test-postgres` (store and backup on Postgres, Docker): exit 0, all ok, including the Postgres-only Put/Block race (200 rounds) and the lock-first test over every write method; sqlc drift: generated files staged, `make generate-sql` (with a `shasum` shim, the host lacks it), then `git diff --exit-code internal/store/sqlcgen`: exit 0; `make test-local`: exit 0; `go vet ./...`: exit 0. Task reviews: Task 6 and Task 7 approved first time, minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-01) no blocking findings. C1 minor: the first evidence ran a narrower Postgres command and a substituted sqlc check; both re-run as written above. C2 minor: Review Focus 4's test cannot name the last commit's `gen` because `Put` returns none; the single-statement upsert under the person lock makes a mixed row impossible today (in Deviations). C3 minor, plan-level: from Slice 13 on tokens can be stored, and backups strip them only from Slice 18 (merge-order note added to the Slice Map).
 
 ### Task 6: Migration 00028 and the per-person lock statement
 **Rating:** complex
@@ -1133,3 +1137,9 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 3 | 3 | Files list does not name `op_test.go` | The fake provider gains `tokenScope` and records the access token in `issued` | Needed to script `scope` in token responses; the no-token log checks now cover access tokens too | yes (2026-12-01) |
 | 3 | 3 | Step 3: callback check "after the token response is decoded at `oidc.go:461`, before the session is made" | The check sits after ID token verification and claim checks, directly before `host.Complete` | A sign-in that fails verification never warns; still before the session is made | yes (2026-12-01) |
 | 3 | 3 | Step 1 table: whole list items only | The config check also matches a word inside one item (`["openid offline_access"]`), with a test row | oauth2 joins the items with spaces into the request's `scope`, so that word reaches Keycloak (review fix round 1) | yes (2026-12-01) |
+| 6 | 6 | `mutatePerson(ctx, actor, person string, fn func(tx) error) error` | `fn func(*sqlcgen.Queries) (effect, error)`, the same shape as `mutate` | The controller's dispatch said to mirror `mutate`; the audit row rides on the returned effect | yes (2026-12-01) |
+| 6 | 6 | Files: `open.go`, `sqlcgen/`; `write.go` only in Task 7 | `mutatePerson`, `lockPerson`, `personLockKey` and `mutateFirst` in `write.go`; `mutate` routes through `mutateFirst` | The lock has to run on `mutate`'s transaction before `fn` | yes (2026-12-01) |
+| 6 | 6 | No change to `inTxAnnounce` named | New `inTxFirst`; `inTxAnnounce` delegates to it with a nil first statement | Same reason; behaviour for every existing write unchanged (task review checked) | yes (2026-12-01) |
+| 6 | 6 | Files list does not name `sqlc.yaml` | `collected_at`, `requested_at`, `blocked_at` mapped to `dbtime.Time` | `TestTimeColumnsUseDBTime` requires it, as for every other `*_at` column | yes (2026-12-01) |
+| 6 | 6 | Files list does not name `export_test.go`; `queries/offline_tokens.sql` to be created | Test exports added (`MigrateDownTo`, `PersonLockKey`, `MutatePerson`, `DBNowMillis`); the query file created in Task 7, where its queries are | The repo's way to test unexported store helpers; Task 6 needed no query | yes (2026-12-01) |
+| 6 | 7 | Review Focus 4: the surviving row has the last commit's `gen` | The test checks one complete row holding one of the two values; it cannot name the last commit's `gen` | `Put` returns no `gen` (spec signature); one upsert under the person lock writes `sealed`, `rev` and `gen` together | yes (2026-12-01) |

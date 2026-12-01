@@ -276,6 +276,30 @@ type Person struct {
 	ProviderRoles string
 }
 
+type PersonAgentBlock struct {
+	Person    string
+	BlockedBy string
+	BlockedAt dbtime.Time
+}
+
+type PersonOfflineRevocation struct {
+	ID          string
+	Gen         string
+	Person      string
+	Sealed      string
+	RequestedAt dbtime.Time
+}
+
+type PersonOfflineToken struct {
+	Person          string
+	Sealed          string
+	Rev             string
+	Gen             string
+	CollectedAt     dbtime.Time
+	UpdatedAt       dbtime.Time
+	RefreshingUntil int64
+}
+
 type PersonSubject struct {
 	PersonID string
 	Issuer   string

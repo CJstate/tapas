@@ -71,6 +71,16 @@ type Store struct {
 	// backup is chosen once in Open for the engine (backup.go).
 	backup backuper
 
+	// personLockSQL takes a person's write lock inside a transaction, given
+	// the key (lockPerson); "" for SQLite, whose write transactions already
+	// hold the database's write lock from their first statement.
+	personLockSQL string
+
+	// nowMillisSQL is the database's clock as Unix milliseconds, an SQL
+	// expression for the refresh lease: the time of the statement, not of
+	// the transaction's start.
+	nowMillisSQL string
+
 	// limits are the per-person caps (SetLimits); nil is none.
 	limits atomic.Pointer[Limits]
 
@@ -95,11 +105,14 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		s.dialect = goose.DialectSQLite3
 		s.notify = localNotifier{emit: s.emit}
 		s.backup = s.vacuumInto
+		s.nowMillisSQL = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"
 		s.db, err = openSQLite(cfg)
 	case EnginePostgres:
 		s.dialect = goose.DialectPostgres
 		s.notify = newPostgresNotifier(cfg.DSN, s.emit)
 		s.backup = backupPostgres
+		s.personLockSQL = "SELECT pg_advisory_xact_lock($1)"
+		s.nowMillisSQL = "CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000 AS BIGINT)"
 		s.locker, err = lock.NewPostgresSessionLocker()
 		if err == nil {
 			s.db, err = openPostgres(cfg)
@@ -166,11 +179,22 @@ func (s *Store) inTx(ctx context.Context, fn func(*sqlcgen.Queries) error) error
 // them, they go out with pg_notify inside the transaction (Postgres) and are
 // published after the commit (SQLite).
 func (s *Store) inTxAnnounce(ctx context.Context, fn func(*sqlcgen.Queries) ([]Change, error)) error {
+	return s.inTxFirst(ctx, nil, fn)
+}
+
+// inTxFirst is inTxAnnounce that runs first on the transaction before fn,
+// when it is not nil: a statement sqlc does not write, such as a lock.
+func (s *Store) inTxFirst(ctx context.Context, first func(*sql.Tx) error, fn func(*sqlcgen.Queries) ([]Change, error)) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if first != nil {
+		if err := first(tx); err != nil {
+			return err
+		}
+	}
 	changes, err := fn(s.q.WithTx(tx))
 	if err != nil {
 		return err

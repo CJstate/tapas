@@ -171,6 +171,9 @@ func (p *Proxy) chat(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(body["messages"], &msgs) == nil && msgs != nil {
 			text, typed = lastUserText(msgs)
 			skipLearning = housekeeping(msgs, text)
+			if skipLearning && typed && !summarization(msgs) {
+				slog.Info("memory.learn_skipped", "user", person, "reason", "too_long")
+			}
 			if text != "" && !skipLearning {
 				if mems := p.recall(r.Context(), person, text); len(mems) > 0 {
 					if with := withNote(msgs, mems); len(with) != len(msgs) || !sameFirst(with, msgs) {

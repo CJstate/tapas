@@ -103,10 +103,17 @@ type Bridge struct {
 
 	mu    sync.Mutex
 	convs map[string]*conv
+	// closing holds each conversation whose pi is being stopped, until it
+	// has exited, so no second pi is started on the same session file.
+	closing map[string]chan struct{}
 }
 
 type conv struct {
-	pi   *pi
+	pi *pi
+	// refs counts the requests using pi, from acquire to release. A pi in
+	// use is never stopped for being idle or to make room.
+	refs int
+	// busy is set while a reply streams: one at a time.
 	busy bool
 	used time.Time
 }
@@ -128,7 +135,7 @@ func New(cfg Config) *Bridge {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Bridge{cfg: cfg, convs: map[string]*conv{}}
+	return &Bridge{cfg: cfg, convs: map[string]*conv{}, closing: map[string]chan struct{}{}}
 }
 
 var (
@@ -137,12 +144,28 @@ var (
 )
 
 // acquire returns the running pi of conversation id, starting it when it
-// is not running. create false refuses a conversation pi has not saved.
+// is not running, and holds it for the caller until release. create false
+// refuses a conversation pi has not saved. A pi of id that is still being
+// stopped is waited for first.
 func (b *Bridge) acquire(ctx context.Context, id string, create bool) (*conv, error) {
 	b.mu.Lock()
+	for {
+		gone, ok := b.closing[id]
+		if !ok {
+			break
+		}
+		b.mu.Unlock()
+		select {
+		case <-gone:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		b.mu.Lock()
+	}
 	defer b.mu.Unlock()
 	if c, ok := b.convs[id]; ok {
 		if c.pi.running() {
+			c.refs++
 			c.used = b.cfg.Now()
 			return c, nil
 		}
@@ -158,51 +181,80 @@ func (b *Bridge) acquire(ctx context.Context, id string, create bool) (*conv, er
 	if err != nil {
 		return nil, err
 	}
-	c := &conv{pi: p, used: b.cfg.Now()}
+	c := &conv{pi: p, refs: 1, used: b.cfg.Now()}
 	b.convs[id] = c
 	return c, nil
 }
 
-// evictLocked stops the least recently used pi that is not replying.
+// release ends a hold acquire gave.
+func (b *Bridge) release(c *conv) {
+	b.mu.Lock()
+	c.refs--
+	c.used = b.cfg.Now()
+	b.mu.Unlock()
+}
+
+// evictLocked stops the least recently used pi that no request holds.
 func (b *Bridge) evictLocked() bool {
 	var oldest string
 	for id, c := range b.convs {
-		if !c.busy && (oldest == "" || c.used.Before(b.convs[oldest].used)) {
+		if c.refs == 0 && (oldest == "" || c.used.Before(b.convs[oldest].used)) {
 			oldest = id
 		}
 	}
 	if oldest == "" {
 		return false
 	}
-	p := b.convs[oldest].pi
-	delete(b.convs, oldest)
-	go p.close(5 * time.Second)
+	b.stopLocked(oldest)
 	return true
 }
 
-// Reap stops pi for every conversation unused for longer than Idle.
+// stopLocked stops the pi of conversation id in the background. Until it
+// has exited, acquire waits before starting another for id.
+func (b *Bridge) stopLocked(id string) {
+	p := b.convs[id].pi
+	delete(b.convs, id)
+	gone := make(chan struct{})
+	b.closing[id] = gone
+	go func() {
+		p.close(5 * time.Second)
+		b.mu.Lock()
+		delete(b.closing, id)
+		b.mu.Unlock()
+		close(gone)
+	}()
+}
+
+// Reap stops pi for every conversation no request holds and unused for
+// longer than Idle.
 func (b *Bridge) Reap() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for id, c := range b.convs {
-		if !c.busy && b.cfg.Now().Sub(c.used) > b.cfg.Idle {
-			delete(b.convs, id)
-			go c.pi.close(5 * time.Second)
+		if c.refs == 0 && b.cfg.Now().Sub(c.used) > b.cfg.Idle {
+			b.stopLocked(id)
 		}
 	}
 }
 
-// Close stops every pi.
+// Close stops every pi, and waits for those already being stopped.
 func (b *Bridge) Close() {
 	b.mu.Lock()
 	all := b.convs
 	b.convs = map[string]*conv{}
+	var stopping []chan struct{}
+	for _, gone := range b.closing {
+		stopping = append(stopping, gone)
+	}
 	b.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, c := range all {
 		wg.Go(func() { c.pi.close(5 * time.Second) })
 	}
 	wg.Wait()
+	for _, gone := range stopping {
+		<-gone
+	}
 }
 
 // Handler serves the bridge's routes.
@@ -260,7 +312,8 @@ func (b *Bridge) list(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, ConversationList{Items: items})
 }
 
-// conversation answers a request for a conversation pi cannot hold.
+// acquireOrFail holds the conversation of the request, or answers why it
+// cannot. The caller releases what it returns.
 func (b *Bridge) acquireOrFail(w http.ResponseWriter, r *http.Request, create bool) (string, *conv, bool) {
 	id := r.PathValue("id")
 	if !ValidID(id) {
@@ -287,6 +340,7 @@ func (b *Bridge) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	defer b.release(c)
 	ctx, cancel := context.WithTimeout(r.Context(), b.cfg.Wait)
 	defer cancel()
 	resp, err := c.pi.request(ctx, map[string]any{"type": "get_messages"})
@@ -344,6 +398,7 @@ func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	defer b.release(c)
 	b.mu.Lock()
 	if c.busy {
 		b.mu.Unlock()
@@ -354,7 +409,7 @@ func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
 	b.mu.Unlock()
 	defer func() {
 		b.mu.Lock()
-		c.busy, c.used = false, b.cfg.Now()
+		c.busy = false
 		b.mu.Unlock()
 	}()
 

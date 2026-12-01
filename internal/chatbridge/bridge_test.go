@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -39,6 +40,9 @@ type fakePi struct {
 	messages []json.RawMessage
 	// dialog, when set, is sent before the reply: an extension's dialog.
 	dialog string
+	// exitHold, when set, keeps pi from exiting after its input closes
+	// until it is closed: a pi slow to stop.
+	exitHold chan struct{}
 
 	mu      sync.Mutex
 	starts  []string
@@ -162,6 +166,9 @@ func (f *fakePi) serve(id string, in *io.PipeReader, out *io.PipeWriter, p *fake
 		default:
 			respond(cmd.ID, cmd.Type, false, nil, "Unknown command: "+cmd.Type)
 		}
+	}
+	if f.exitHold != nil {
+		<-f.exitHold
 	}
 }
 
@@ -559,9 +566,11 @@ func TestIdleAndExtraPiAreStopped(t *testing.T) {
 	}
 	for i, id := range ids {
 		now = now.Add(time.Second)
-		if _, err := b.acquire(context.Background(), id, true); err != nil {
+		c, err := b.acquire(context.Background(), id, true)
+		if err != nil {
 			t.Fatalf("conversation %d: %v", i, err)
 		}
+		b.release(c)
 	}
 	b.mu.Lock()
 	_, first := b.convs[ids[0]]
@@ -577,5 +586,74 @@ func TestIdleAndExtraPiAreStopped(t *testing.T) {
 	b.mu.Unlock()
 	if n != 0 {
 		t.Errorf("%d pi running after the idle time", n)
+	}
+}
+
+// A pi a request holds is not stopped to make room, nor for being idle: the
+// request would be left with a pi that is gone.
+func TestAHeldPiIsNotStopped(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	f := &fakePi{t: t, sessions: dir}
+	b := New(Config{Start: f.start, Sessions: dir, Max: 1, Idle: time.Minute, Wait: 5 * time.Second,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now }})
+	defer b.Close()
+	held, err := b.acquire(context.Background(), "aaaaaaaa-0000-4000-8000-000000000001", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.acquire(context.Background(), "aaaaaaaa-0000-4000-8000-000000000002", true); !errors.Is(err, errTooMany) {
+		t.Fatalf("a second conversation while the first is held: %v, want too many", err)
+	}
+	now = now.Add(2 * time.Minute)
+	b.Reap()
+	if !held.pi.running() {
+		t.Fatal("the held pi was stopped")
+	}
+	b.release(held)
+	if _, err := b.acquire(context.Background(), "aaaaaaaa-0000-4000-8000-000000000002", true); err != nil {
+		t.Fatalf("after release: %v", err)
+	}
+}
+
+// A conversation whose pi is still stopping gets a new pi only once the old
+// one has exited: two pi never write one session file.
+func TestANewPiWaitsForTheOldToExit(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	f := &fakePi{t: t, sessions: dir, exitHold: make(chan struct{})}
+	b := New(Config{Start: f.start, Sessions: dir, Idle: time.Minute, Wait: 5 * time.Second,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now }})
+	defer b.Close()
+	c, err := b.acquire(context.Background(), convID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.release(c)
+	now = now.Add(2 * time.Minute)
+	b.Reap()
+
+	got := make(chan error, 1)
+	go func() {
+		c, err := b.acquire(context.Background(), convID, true)
+		if err == nil {
+			b.release(c)
+		}
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("acquired while the old pi was still stopping: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if n := f.startCount(); n != 1 {
+		t.Fatalf("%d pi started while the old one was stopping", n)
+	}
+	close(f.exitHold)
+	if err := <-got; err != nil {
+		t.Fatal(err)
+	}
+	if n := f.startCount(); n != 2 {
+		t.Fatalf("%d starts, want 2", n)
 	}
 }

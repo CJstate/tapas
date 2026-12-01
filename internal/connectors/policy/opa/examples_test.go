@@ -77,7 +77,6 @@ func TestTheExamplesDecideCalls(t *testing.T) {
 		{"an approved email send", approved(in(nil, "gmail", "send_email"), "alice@example.com"), policy.Allow},
 		{"a Frames update", in(nil, "frames", "update_frame"), policy.RequireApproval},
 		{"a Frames create approved by its owner", approved(in(nil, "frames", "create_frame"), "alice@example.com"), policy.Allow},
-		{"a Frames update approved by another", approved(in(nil, "frames", "update_frame"), "bob@example.com"), policy.Deny},
 		{"a Frames read", in(nil, "frames", "get_frame"), policy.Allow},
 		{"anything else", in(nil, "slack", "post"), policy.Allow},
 	} {

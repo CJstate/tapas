@@ -23,9 +23,15 @@ var examples = filepath.Join("..", "..", "deploy", "policy", "examples")
 // whether the gateway mounts one there (whole, not a subPath).
 func policyVolume(t *testing.T, d appsv1.Deployment) (corev1.Volume, bool) {
 	t.Helper()
+	return policyVolumeAt(t, d, "/etc/javo-policy")
+}
+
+// policyVolumeAt is policyVolume at dir.
+func policyVolumeAt(t *testing.T, d appsv1.Deployment, dir string) (corev1.Volume, bool) {
+	t.Helper()
 	for _, c := range d.Spec.Template.Spec.Containers {
 		for _, m := range c.VolumeMounts {
-			if m.MountPath != "/etc/javo-policy" {
+			if m.MountPath != dir {
 				continue
 			}
 			if m.SubPath != "" || !m.ReadOnly {
@@ -97,7 +103,7 @@ func TestConnectorRulesFromAnExistingConfigMap(t *testing.T) {
 	}
 }
 
-func TestAnExplicitRulesDirIsKept(t *testing.T) {
+func TestAnExplicitRulesDirIsWhereTheRulesAreMounted(t *testing.T) {
 	t.Parallel()
 	out, err := render(t, append(connectorsOn, "--set", "connectorPolicy.configMap=tapas-rules",
 		"--set", "config.connectors.policy.rulesDir=/srv/rules")...)
@@ -106,6 +112,14 @@ func TestAnExplicitRulesDirIsKept(t *testing.T) {
 	}
 	if dir := loadedConfig(t, out).Connectors.Policy.RulesDir; dir != "/srv/rules" {
 		t.Fatalf("rulesDir = %q", dir)
+	}
+	// The rules are mounted where the gateway reads them, not elsewhere.
+	d := deploymentOf(t, out, "sqlite", "gateway")
+	if v, ok := policyVolumeAt(t, d, "/srv/rules"); !ok || v.ConfigMap == nil || v.ConfigMap.Name != "tapas-rules" {
+		t.Fatalf("rules volume at /srv/rules = %+v (mounted %v)", v, ok)
+	}
+	if _, ok := policyVolume(t, d); ok {
+		t.Fatal("rules also mounted at /etc/javo-policy")
 	}
 }
 

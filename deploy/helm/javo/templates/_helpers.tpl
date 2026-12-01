@@ -498,9 +498,11 @@ imagePullSecrets:
 {{- end -}}
 {{- end -}}
 
-{{/* Where the gateway reads the connector policy's rules. */}}
+{{/* Where the gateway reads the connector policy's rules, and so where
+they are mounted: config.connectors.policy.rulesDir, by default
+/etc/javo-policy. */}}
 {{- define "javo.connectorPolicyDir" -}}
-/etc/javo-policy
+{{- (default (dict) (default (dict) .Values.config.connectors).policy).rulesDir | default "/etc/javo-policy" -}}
 {{- end -}}
 
 {{/* The ConfigMap of connector policy rules the gateway mounts; empty with

@@ -39,7 +39,6 @@ Each check gives the rules one input document, the same shape at every phase. Wh
     "name": "helper",
     "app": "helper-1",
     "token": "t-1",
-    "client": "claude-code",
     "scheduled": false
   },
   "where": {
@@ -63,10 +62,9 @@ Each check gives the rules one input document, the same shape at every phase. Wh
 | `checkpoint` | Always `tool_call` for now. |
 | `phase` | `read`, `propose` or `apply` (see above). |
 | `who.person`, `who.groups` | The person the agent acts for, and their groups. |
-| `agent.name` | The short name of the coding agent app that made the call; empty for a personal token. |
-| `agent.app` | The name of the app the token belongs to; empty for a personal token. |
+| `agent.name` | The short name of the coding agent app that made the call; empty for a personal token. Its owner chooses it, so a rule that names a kind of agent by it can be sidestepped by renaming the app. |
+| `agent.app` | The name of the app the token belongs to; empty for a personal token. Chosen by its owner too. |
 | `agent.token` | The id of the token that made the call. |
-| `agent.client` | What the MCP client calls itself. The client chooses it, so use it for display, never to decide. |
 | `agent.scheduled` | `true` when a scheduled job's token made the call. |
 | `where.connector`, `where.tool` | The connector's short name and the tool called. |
 | `where.mode` | `read` or `write`, as the admin marked the tool. |
@@ -120,17 +118,20 @@ require_approval contains rego.metadata.rule() if {
 }
 ```
 
-At `apply` you can also check the approval itself, such as `input.approval.by == input.who.person`.
+Tapas applies a plan only for the person it was proposed for, after they approve it in the browser, so `input.approval.by` is always `input.who.person`.
 
 ## Testing rules
 
 Test the rules with the OPA CLI, pinned to the version Tapas embeds, **v1.22.4**, so both read the rules the same way. Put tests in files ending in `_test.rego` next to the rules: Tapas skips those files when it loads the rules.
 
 ```sh
+opa check --strict path/to/rules/
 opa test -v path/to/rules/
 ```
 
-`deploy/policy/examples/` in the Tapas repository has example rules (Greenhouse for recruiting only, approval for email sends, approval for Frames changes by their owner) with their tests, a good start for your own.
+Tapas compiles rules in strict mode (an unused variable or import is an error), so run `opa check --strict` as well: `opa test` alone passes rules Tapas refuses. Tapas also checks every `input.` path a rule reads against the input document above, and refuses a rule that reads a field the input does not have, such as a misspelt `input.where.conector`.
+
+`deploy/policy/examples/` in the Tapas repository has example rules (Greenhouse for recruiting only, approval for email sends, approval for Frames changes) with their tests, a good start for your own.
 
 ## Loading the rules
 
@@ -170,17 +171,23 @@ Changing the rules needs no restart. Kubernetes updates the mounted files about 
 Every one of these denies the call:
 
 - No rules have loaded since the gateway started: the directory is missing, unreadable or has no `.rego` files, or the first rules do not load.
+- The policy check fails for any reason. The gateway logs why, with the connector, the tool and the rules' revision (never the arguments).
 - Evaluating the rules fails, or takes more than 2 seconds.
 - A `deny` or `require_approval` element has no title or description, or the rules give an answer of any other shape.
 - `require_approval` at `apply` (see above).
-- The record of which agent proposed a plan cannot be read when it is applied.
+- The record of which agent proposed a plan is missing or cannot be read when it is applied (a plan proposed before an upgrade that added it, for example).
 
 Rules are refused when they load (and the last good ones stay) when:
 
 - a file does not parse;
 - a package is outside `tapas.rules.<name>`, `tapas.admin.<name>` and `tapas.lib`;
-- a `deny` or `require_approval` rule has no METADATA title and description, is not a partial set (`contains`), is a `default` rule, or sits in `tapas.lib`;
-- a rule uses a built-in that reaches outside the gateway: `http.send`, `net.lookup_ip_addr` or `opa.runtime` (the network and the gateway's environment).
+- a `deny` or `require_approval` rule has no METADATA title and description, is not a partial set (`contains`), is a `default` rule, sits in `tapas.lib`, or is nested in another name (`x.deny`), where it would never be read;
+- no file has a `deny` or `require_approval` rule at all: rules that can decide nothing are taken for rules that did not load;
+- a rule reads an `input.` field the input document does not have;
+- a rule is not valid in strict mode;
+- a rule uses a built-in that reaches outside the gateway: `http.send`, `net.lookup_ip_addr`, `opa.runtime`, `json.match_schema` or `json.verify_schema` (the network, local files through a schema's `$ref`, and the gateway's environment).
+
+A set of files that failed to load is logged once; it is not loaded again until the files change.
 
 ## Where decisions are recorded
 

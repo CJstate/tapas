@@ -16,25 +16,17 @@ approved(by) := object.union(update, {"phase": "apply", "approval": {"plan": "p-
 
 test_a_change_needs_approval if {
 	count(frames.require_approval) == 1 with input as update
-	count(frames.deny) == 0 with input as update
 }
 
 test_a_create_needs_approval if {
 	count(frames.require_approval) == 1 with input as object.union(update, {"where": {"connector": "frames", "tool": "create_frame", "mode": "write"}})
 }
 
-test_the_owners_approval_lets_it_through if {
+test_an_approved_change_goes_ahead if {
 	count(frames.require_approval) == 0 with input as approved("alice@example.com")
-	count(frames.deny) == 0 with input as approved("alice@example.com")
-}
-
-test_someone_elses_approval_is_denied if {
-	some d in frames.deny with input as approved("bob@example.com")
-	d.title == "Frames changes are approved by their owner"
 }
 
 test_reads_pass if {
 	read := object.union(update, {"where": {"connector": "frames", "tool": "get_frame", "mode": "read"}})
 	count(frames.require_approval) == 0 with input as read
-	count(frames.deny) == 0 with input as read
 }

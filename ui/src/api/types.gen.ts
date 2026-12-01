@@ -487,6 +487,10 @@ export type ChatConversation = {
 export type ChatHistory = {
     id: string;
     messages: Array<ChatMessage> | null;
+    /**
+     * A reply is streaming now. The messages end with the one it answers; GET .../stream follows the reply from its start.
+     */
+    replying?: boolean;
 };
 
 export type ChatMessage = {
@@ -4737,6 +4741,56 @@ export type StopChatReplyResponses = {
 };
 
 export type StopChatReplyResponse = StopChatReplyResponses[keyof StopChatReplyResponses];
+
+export type ResumeChatReplyData = {
+    body?: never;
+    path: {
+        /**
+         * The conversation's id: a UUID in lower case. A new id starts a new conversation.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/chat/conversations/{id}/stream';
+};
+
+export type ResumeChatReplyErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Too Many Requests
+     */
+    429: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+    /**
+     * Bad Gateway
+     */
+    502: ErrorModel;
+};
+
+export type ResumeChatReplyError = ResumeChatReplyErrors[keyof ResumeChatReplyErrors];
+
+export type ResumeChatReplyResponses = {
+    /**
+     * Server-sent events, each one chunk of the UI message stream, ending with data: [DONE]
+     */
+    200: string;
+    /**
+     * Nothing is streaming
+     */
+    204: void;
+};
+
+export type ResumeChatReplyResponse = ResumeChatReplyResponses[keyof ResumeChatReplyResponses];
 
 export type GetChatStatusData = {
     body?: never;

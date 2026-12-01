@@ -38,6 +38,7 @@ const (
 	RouteList     = "GET /v1/conversations"
 	RouteGet      = "GET /v1/conversations/{id}"
 	RouteSend     = "POST /v1/conversations/{id}/messages"
+	RouteStream   = "GET /v1/conversations/{id}/stream"
 	RouteStop     = "POST /v1/conversations/{id}/stop"
 	RouteHealth   = "GET /healthz"
 	StreamHeader  = "X-Vercel-Ai-Ui-Message-Stream"
@@ -77,6 +78,9 @@ type ConversationList struct {
 type History struct {
 	ID       string    `json:"id"`
 	Messages []Message `json:"messages"`
+	// Replying is a reply streaming now. Messages then end with the
+	// message it answers, and RouteStream replays the reply from its start.
+	Replying bool `json:"replying,omitempty"`
 }
 
 // Config configures New.
@@ -113,9 +117,87 @@ type conv struct {
 	// refs counts the requests using pi, from acquire to release. A pi in
 	// use is never stopped for being idle or to make room.
 	refs int
-	// busy is set while a reply streams: one at a time.
-	busy bool
+	// run is the reply streaming now, nil when there is none: one at a
+	// time.
+	run  *run
 	used time.Time
+}
+
+// run is one reply: the stream's chunks, kept until it ends so that a
+// request that comes later (a reload) can follow it from its start. It
+// belongs to the conversation, not to the request that sent the message,
+// and goes on when that request ends.
+type run struct {
+	// prompt is the message it answers.
+	prompt string
+
+	mu     sync.Mutex
+	events [][]byte
+	done   bool
+	// more is closed, and replaced, when events grow or the run ends.
+	more chan struct{}
+}
+
+func newRun(prompt string) *run { return &run{prompt: prompt, more: make(chan struct{})} }
+
+// add appends the server-sent events of chunks.
+func (r *run) add(chunks ...Chunk) {
+	var b []byte
+	for _, c := range chunks {
+		j, err := json.Marshal(c)
+		if err != nil {
+			continue
+		}
+		b = append(append(append(b, "data: "...), j...), "\n\n"...)
+	}
+	if len(b) == 0 {
+		return
+	}
+	r.mu.Lock()
+	r.events = append(r.events, b)
+	close(r.more)
+	r.more = make(chan struct{})
+	r.mu.Unlock()
+}
+
+// end marks the run finished.
+func (r *run) end() {
+	r.mu.Lock()
+	r.done = true
+	close(r.more)
+	r.more = make(chan struct{})
+	r.mu.Unlock()
+}
+
+// follow writes the run to w from its start, as it grows, until it ends or
+// ctx does. A write that fails (the browser left) ends following, never
+// the run.
+func (r *run) follow(ctx context.Context, w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	for next := 0; ; {
+		r.mu.Lock()
+		events, done, more := r.events[next:], r.done, r.more
+		r.mu.Unlock()
+		for _, e := range events {
+			if _, err := w.Write(e); err != nil {
+				return
+			}
+		}
+		next += len(events)
+		if len(events) > 0 {
+			_ = rc.Flush()
+		}
+		if done {
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			_ = rc.Flush()
+			return
+		}
+		select {
+		case <-more:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // New returns a Bridge. Run it with Run, or use Handler and Reap directly.
@@ -264,6 +346,7 @@ func (b *Bridge) Handler() http.Handler {
 	mux.HandleFunc(RouteList, b.list)
 	mux.HandleFunc(RouteGet, b.get)
 	mux.HandleFunc(RouteSend, b.send)
+	mux.HandleFunc(RouteStream, b.stream)
 	mux.HandleFunc(RouteStop, b.stop)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := b.cfg.Now()
@@ -355,14 +438,70 @@ func (b *Bridge) get(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not return the conversation.")
 		return
 	}
-	writeJSON(w, http.StatusOK, History{ID: id, Messages: Messages(data.Messages)})
+	h := History{ID: id, Messages: Messages(data.Messages)}
+	b.mu.Lock()
+	replying := c.run
+	b.mu.Unlock()
+	if replying != nil {
+		h.Messages, h.Replying = upTo(h.Messages, replying.prompt), true
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
+// upTo is a conversation's messages up to the one a running reply answers,
+// which RouteStream replays: the reply's own messages so far are left out.
+// When pi has not saved that message yet, it is added.
+func upTo(msgs []Message, prompt string) []Message {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" && textOf(msgs[i]) == prompt {
+			return msgs[:i+1]
+		}
+	}
+	return append(msgs, Message{ID: "prompt", Role: "user", Parts: []Part{{"type": "text", "text": prompt}}})
+}
+
+func textOf(m Message) string {
+	var b strings.Builder
+	for _, p := range m.Parts {
+		if p["type"] == "text" {
+			t, _ := p["text"].(string)
+			b.WriteString(t)
+		}
+	}
+	return b.String()
+}
+
+// stream follows the reply streaming now from its start: after a reload,
+// or a dropped connection. With none, it answers 204.
+func (b *Bridge) stream(w http.ResponseWriter, r *http.Request) {
+	b.mu.Lock()
+	var replying *run
+	if c, ok := b.convs[r.PathValue("id")]; ok {
+		replying = c.run
+	}
+	b.mu.Unlock()
+	if replying == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	streamHeaders(w)
+	replying.follow(r.Context(), w)
+}
+
+func streamHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+	h.Set(StreamHeader, StreamVersion)
+	w.WriteHeader(http.StatusOK)
 }
 
 func (b *Bridge) stop(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	b.mu.Lock()
 	c, ok := b.convs[id]
-	busy := ok && c.busy
+	busy := ok && c.run != nil
 	b.mu.Unlock()
 	if !busy {
 		// Nothing is replying: there is nothing to stop.
@@ -398,19 +537,23 @@ func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	defer b.release(c)
 	b.mu.Lock()
-	if c.busy {
+	if c.run != nil {
 		b.mu.Unlock()
+		b.release(c)
 		writeError(w, http.StatusConflict, CodeBusy, "A reply is still streaming. Wait for it to finish, or stop it.")
 		return
 	}
-	c.busy = true
+	run := newRun(body.Text)
+	c.run = run
 	b.mu.Unlock()
+	// The run, once it starts, ends the hold and clears itself; until then
+	// a refusal does.
+	started := false
 	defer func() {
-		b.mu.Lock()
-		c.busy = false
-		b.mu.Unlock()
+		if !started {
+			b.finish(c, run)
+		}
 	}()
 
 	sub := c.pi.subscribe()
@@ -418,7 +561,6 @@ func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi is not running.")
 		return
 	}
-	defer c.pi.unsubscribe(sub)
 
 	// Events can come before pi's answer to the prompt: keep them until it
 	// says whether the prompt started a run, so the status can still be set.
@@ -448,15 +590,19 @@ wait:
 			early = append(early, ev)
 		}
 	}
+	refuse := func(status int, code, msg string) {
+		c.pi.unsubscribe(sub)
+		writeError(w, status, code, msg)
+	}
 	switch {
 	case a.err != nil:
-		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not take the message.")
+		refuse(http.StatusBadGateway, CodePiFailed, "Pi did not take the message.")
 		return
 	case !a.r.Success && strings.Contains(a.r.Error, "already processing"):
-		writeError(w, http.StatusConflict, CodeBusy, "A reply is still streaming. Wait for it to finish, or stop it.")
+		refuse(http.StatusConflict, CodeBusy, "A reply is still streaming. Wait for it to finish, or stop it.")
 		return
 	case !a.r.Success:
-		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not take the message: "+a.r.Error)
+		refuse(http.StatusBadGateway, CodePiFailed, "Pi did not take the message: "+a.r.Error)
 		return
 	}
 	var disp struct {
@@ -464,70 +610,48 @@ wait:
 	}
 	_ = json.Unmarshal(a.r.Data, &disp)
 
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
-	h.Set("X-Accel-Buffering", "no")
-	h.Set(StreamHeader, StreamVersion)
-	w.WriteHeader(http.StatusOK)
-	out := &sseWriter{w: w}
+	started = true
+	go b.drive(id, c, run, sub, early, disp.Disposition == "handled")
+	streamHeaders(w)
+	run.follow(r.Context(), w)
+}
+
+// drive reads pi's events of one reply into run until the reply settles or
+// pi exits, then ends the run and the hold on c. It goes on whoever is
+// following, so a browser that leaves does not end pi's run.
+func (b *Bridge) drive(id string, c *conv, run *run, sub *subscription, early [][]byte, handled bool) {
+	defer b.finish(c, run)
+	defer c.pi.unsubscribe(sub)
 	tr := NewTranslator(newID())
-	if disp.Disposition == "handled" {
+	if handled {
 		// An extension command took the message: no run starts.
-		out.write(Chunk{"type": "start", "messageId": tr.msgID})
-		out.write(Chunk{"type": "finish", "finishReason": "stop"})
-		out.done()
+		run.add(Chunk{"type": "start", "messageId": tr.msgID}, Chunk{"type": "finish", "finishReason": "stop"})
 		return
 	}
 	for _, ev := range early {
-		out.write(tr.Event(ev)...)
+		run.add(tr.Event(ev)...)
 	}
 	for !tr.Done() {
 		ev, ok := <-sub.events
 		if !ok {
 			b.cfg.Log.Warn("pi exited during a reply", "conversation", id)
-			out.write(tr.Fail("Pi stopped before the reply was finished.")...)
-			break
+			run.add(tr.Fail("Pi stopped before the reply was finished.")...)
+			return
 		}
-		// Writes to a browser that left fail and are dropped; pi's events
-		// are still read until the run settles.
-		out.write(tr.Event(ev)...)
+		run.add(tr.Event(ev)...)
 	}
-	out.done()
 }
 
-// sseWriter writes chunks as server-sent events, as the AI SDK does.
-type sseWriter struct {
-	w      http.ResponseWriter
-	failed bool
-}
-
-func (s *sseWriter) write(chunks ...Chunk) {
-	if s.failed || len(chunks) == 0 {
-		return
+// finish clears run from c, ends the hold on c, then ends run: whoever sees
+// the run end finds the conversation free.
+func (b *Bridge) finish(c *conv, run *run) {
+	b.mu.Lock()
+	if c.run == run {
+		c.run = nil
 	}
-	var b strings.Builder
-	for _, c := range chunks {
-		j, err := json.Marshal(c)
-		if err != nil {
-			continue
-		}
-		b.WriteString("data: ")
-		b.Write(j)
-		b.WriteString("\n\n")
-	}
-	if _, err := io.WriteString(s.w, b.String()); err != nil {
-		s.failed = true
-		return
-	}
-	_ = http.NewResponseController(s.w).Flush()
-}
-
-func (s *sseWriter) done() {
-	if !s.failed {
-		_, _ = io.WriteString(s.w, "data: [DONE]\n\n")
-		_ = http.NewResponseController(s.w).Flush()
-	}
+	b.mu.Unlock()
+	b.release(c)
+	run.end()
 }
 
 func newID() string {

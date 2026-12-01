@@ -673,10 +673,14 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-column{width:100%;max-width:780px;margin-inline:auto;padding:24px 16px}
 .chat-dock{width:100%;max-width:780px;margin-inline:auto;padding:0 16px 16px;display:grid;gap:12px;view-transition-name:chat-composer}
 .chat-empty .chat-dock{padding-bottom:0}
-.chat-composer-row{display:flex;gap:10px;align-items:flex-end}
-.chat-composer{flex:1;min-width:0}
+/* The composer: Tapas's field focus on the whole box (as .input), none on the text area inside it, and room around the text. */
+.chat-composer [data-slot=input-group]{border-color:var(--border-strong);border-radius:var(--radius)}
+.chat-composer [data-slot=input-group]:focus-within{border-color:var(--accent);box-shadow:none;outline:2px solid color-mix(in srgb,var(--accent) 30%,transparent)}
+.chat-composer textarea:focus-visible{outline:none}
+.chat-composer textarea{padding:16px 18px 4px;font-size:var(--fs-md);line-height:1.5}
+.chat-composer [data-align=block-end]{padding:8px 12px 12px 18px}
 .chat-start{padding:16px;display:grid;gap:12px}
-@media (max-width:760px){.chat-composer-row{flex-direction:column;align-items:stretch}.top-chat .chat-title{display:none}}
+@media (max-width:760px){.top-chat .chat-title{display:none}}
 /* The first message: the composer glides from the middle to the bottom (shell.ts withTransition). */
 ::view-transition-group(chat-composer){animation-duration:var(--duration-slow);animation-timing-function:var(--ease-emphasized)}
 ::view-transition-old(root),::view-transition-new(root){animation-duration:var(--duration-base);animation-timing-function:var(--ease-standard)}

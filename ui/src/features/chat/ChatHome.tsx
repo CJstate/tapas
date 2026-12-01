@@ -9,13 +9,13 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import {
   PromptInput,
   PromptInputBody,
+  PromptInputButton,
   PromptInputFooter,
   PromptInputProvider,
   PromptInputSubmit,
   PromptInputTextarea,
   usePromptInputController,
 } from '@/components/ai-elements/prompt-input'
-import { Button } from '@/components/ui/button'
 import { Banner } from '../../components/Banner'
 import { problemText } from '../../lib/http'
 import { useMe } from '../../lib/queries'
@@ -39,7 +39,7 @@ export function greeting(now = new Date()): string {
 interface ComposerProps {
   controls?: ChatControls
   onSend: (text: string) => void
-  /** Beside the composer on the empty Home: build an app with pi in a terminal instead. */
+  /** In the empty Home's composer, beside Send: build an app with pi in a terminal instead. */
   build?: { label: string; onBuild: (text: string) => void; pending: boolean }
 }
 
@@ -48,41 +48,40 @@ function Composer({ controls, onSend, build }: ComposerProps) {
   const busy = controls?.busy ?? false
   const empty = textInput.value.trim() === ''
   return (
-    <div className="chat-composer-row">
-      <PromptInput className="chat-composer" onSubmit={({ text }) => (text.trim() ? onSend(text) : undefined)}>
-        <PromptInputBody>
-          <PromptInputTextarea
-            aria-label="Message pi"
-            placeholder="Ask pi to build or explain something"
-            disabled={busy}
-            // Load the conversation's code now, so the move to it does not wait on a download.
-            onFocus={() => void loadSession()}
-          />
-        </PromptInputBody>
-        <PromptInputFooter>
+    <PromptInput className="chat-composer" onSubmit={({ text }) => (text.trim() ? onSend(text) : undefined)}>
+      <PromptInputBody>
+        <PromptInputTextarea
+          aria-label="Message pi"
+          placeholder="Ask pi to build or explain something"
+          disabled={busy}
+          // Load the conversation's code now, so the move to it does not wait on a download.
+          onFocus={() => void loadSession()}
+        />
+      </PromptInputBody>
+      <PromptInputFooter>
+        {build ? (
+          <PromptInputButton
+            variant="outline"
+            className="text-foreground"
+            disabled={empty || build.pending}
+            onClick={() => {
+              build.onBuild(textInput.value)
+              textInput.clear()
+            }}
+          >
+            <Hammer aria-hidden="true" />
+            {build.label}
+          </PromptInputButton>
+        ) : (
           <span />
-          {controls?.streaming ? (
-            <PromptInputSubmit status="streaming" type="button" aria-label="Stop the reply" onClick={controls.stop} />
-          ) : (
-            <PromptInputSubmit status={busy ? 'submitted' : 'ready'} aria-label="Send" disabled={busy || empty} />
-          )}
-        </PromptInputFooter>
-      </PromptInput>
-      {build && (
-        <Button
-          variant="outline"
-          className="chat-build"
-          disabled={empty || build.pending}
-          onClick={() => {
-            build.onBuild(textInput.value)
-            textInput.clear()
-          }}
-        >
-          <Hammer aria-hidden="true" />
-          {build.label}
-        </Button>
-      )}
-    </div>
+        )}
+        {controls?.streaming ? (
+          <PromptInputSubmit status="streaming" type="button" aria-label="Stop the reply" onClick={controls.stop} />
+        ) : (
+          <PromptInputSubmit status={busy ? 'submitted' : 'ready'} aria-label="Send" disabled={busy || empty} />
+        )}
+      </PromptInputFooter>
+    </PromptInput>
   )
 }
 

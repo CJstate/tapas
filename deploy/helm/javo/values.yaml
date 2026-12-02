@@ -785,6 +785,18 @@ config:
   # from there) on a first start.
   environments:
     pixiImage: ghcr.io/prefix-dev/pixi:0.83.0-trixie-slim@sha256:e68dfe75f1cc276c65163a4bea38d964b5bf59fd7966bf9a433ee0498b095a95
+    # Where environments are installed (Kubernetes only): home (default) keeps
+    # them in the owner's home volume, so they survive restarts and are
+    # installed once. node puts them on a volume on the node the pod runs on:
+    # that is local disk (fast, and no load on the home volume), but the
+    # environment is installed again at every start. The node volume has its
+    # own limit, node.sizeLimit (default 8Gi), which counts inside
+    # storage.scratch.diskLimit: diskLimit must hold scratch.sizeLimit plus
+    # scratch.tmpSizeLimit plus node.sizeLimit, or the controller refuses to
+    # start. Both keys are refused with executor docker or process.
+    # location: home
+    # node:
+    #   sizeLimit: 8Gi
 
 # The Secret holding the model API key (used only with config.ai.enabled). A
 # key a platform admin saves in Settings > AI is used in its place.

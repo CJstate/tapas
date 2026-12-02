@@ -50,10 +50,11 @@ func addSSHAgent(s *workload.Spec, t *model.Template, own bool) {
 
 	// The step sees what pod-user.sh needs to run ssh-agent from the
 	// environment (the pod files, the identity files, the activation and the
-	// home holding the installed environment), all read-only.
+	// home holding the installed environment, or the node's folder of
+	// environments), all read-only.
 	var mounts []workload.Mount
 	for _, m := range app.Mounts {
-		if m.Path == homeDir || m.Path == model.PodFilesDir || m.Path == pixienv.Dir || strings.HasPrefix(m.Path, "/etc/") {
+		if m.Path == homeDir || m.Path == model.PodFilesDir || m.Path == pixienv.Dir || strings.HasPrefix(m.Path, "/etc/") || m.Path == pixienv.NodeEnvsRoot || strings.HasPrefix(m.Path, pixienv.NodeEnvsRoot+"/") {
 			m.ReadOnly = true
 			mounts = append(mounts, m)
 		}

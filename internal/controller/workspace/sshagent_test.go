@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/pixienv"
@@ -163,6 +164,32 @@ func TestOtherTemplatesGetNoSSHAgent(t *testing.T) {
 				t.Fatalf("pod changed for %s", name)
 			}
 		})
+	}
+}
+
+// With the environments on the node, the ssh-agent step runs from the
+// installed environment too, so it sees the app's envs folder, read-only.
+func TestTheSSHAgentSeesNodeEnvironments(t *testing.T) {
+	t.Parallel()
+	tpl := shippedTemplate(t, "claude-code")
+	ws := &model.App{ID: "app-1", Namespace: "javo-apps", Name: "agent", Owner: "alice", Template: tpl.Name}
+	s, err := planOf(ws, tpl, "/u/a/agent/", "", testLayout(FixedUID), sizes.Size{}, testImages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := resource.MustParse("8Gi")
+	if err := pixienv.AddWith(&s, testPixiImage, testImages.Runner, pixienv.Source{Default: tpl.Spec.Environment}, pixienv.Options{EnvsLimit: &limit}); err != nil {
+		t.Fatal(err)
+	}
+	addSSHAgent(&s, tpl, false)
+	pod := podOf(s)
+	_, side := initContainer(pod, SSHAgentContainer)
+	if side == nil {
+		t.Fatalf("no %s init container in %v", SSHAgentContainer, pod.Spec.InitContainers)
+	}
+	m := mountAtPath(side, pixienv.NodeEnvsRoot+"/"+pixienv.EnvsDir)
+	if m == nil || m.Name != pixienv.EnvsVolume || !m.ReadOnly {
+		t.Fatalf("envs mount = %+v in %+v", m, side.VolumeMounts)
 	}
 }
 

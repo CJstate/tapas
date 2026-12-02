@@ -25,6 +25,8 @@ import (
 	"strings"
 	"unicode"
 
+	"k8s.io/apimachinery/pkg/api/resource"
+
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/podfiles"
 	"github.com/nebari-dev/javo/internal/podspec"
@@ -46,6 +48,13 @@ const (
 	HomeFolder = ".javo"
 	// Volume is the volume shown at Dir.
 	Volume = "javo-env"
+	// EnvsVolume is the node's folder holding the environments and pixi's
+	// cache when Options.EnvsLimit is set.
+	EnvsVolume = "envs"
+	// NodeEnvsRoot is where EnvsVolume is mounted in the install step. The
+	// app sees its envs folder at NodeEnvsRoot/envs, the path the install
+	// step bakes into the activation files.
+	NodeEnvsRoot = "/opt/envs"
 
 	// MaxEncoded is the most the compressed files may take in the pod spec.
 	// They travel in the init container's environment, so the pod (and a
@@ -186,10 +195,29 @@ fi`
 // when it installs one of theirs, and the repository when it may hold the
 // lockfile. Files too large to carry, or no image, are an error.
 func Add(s *workload.Spec, image string, toolsImage podspec.Image, src Source) error {
+	return AddWith(s, image, toolsImage, src, Options{})
+}
+
+// Options are the platform's choices of where environments live and how
+// pixi gets packages. The zero value is the home and pixi's defaults.
+type Options struct {
+	// EnvsLimit, when set, puts the environments and pixi's cache on an
+	// empty folder of the node (EnvsVolume) of that size, not in the home.
+	EnvsLimit *resource.Quantity
+	// Mirror is the package mirror pixi uses.
+	Mirror Mirror
+}
+
+// Mirror names a package mirror: its URL, and the ConfigMap and Key of
+// its trust bundle.
+type Mirror struct{ URL, ConfigMap, Key string }
+
+// AddWith is Add with the options o.
+func AddWith(s *workload.Spec, image string, toolsImage podspec.Image, src Source, o Options) error {
 	if (src.Files != nil || src.Default != "") && image == "" {
 		return errors.New("environment: the platform has no image to install environments with (environments.pixiImage)")
 	}
-	return AddAt(s, image, toolsImage, src, InContainer)
+	return addAt(s, image, toolsImage, src, InContainer, o)
 }
 
 // Places is where an install finds things: Home is the home folder, Dir
@@ -203,6 +231,10 @@ var InContainer = Places{Home: podspec.HomeDir, Dir: Dir, Files: podfiles.Dir, T
 // AddAt is Add at the places at. With no image the install step runs on
 // the machine itself, which then needs what the pixi image brings.
 func AddAt(s *workload.Spec, image string, toolsImage podspec.Image, src Source, at Places) error {
+	return addAt(s, image, toolsImage, src, at, Options{})
+}
+
+func addAt(s *workload.Spec, image string, toolsImage podspec.Image, src Source, at Places, o Options) error {
 	if src.Files == nil && src.Default == "" {
 		return nil
 	}
@@ -216,6 +248,9 @@ func AddAt(s *workload.Spec, image string, toolsImage podspec.Image, src Source,
 	}
 	home.ReadOnly = false
 	root := path.Join(at.Home, HomeFolder)
+	if o.EnvsLimit != nil {
+		root = NodeEnvsRoot
+	}
 	tool := path.Join(at.Dir, model.ProductName)
 	mount := workload.Mount{Volume: Volume, Path: at.Dir}
 	env := []workload.Env{
@@ -226,6 +261,9 @@ func AddAt(s *workload.Spec, image string, toolsImage podspec.Image, src Source,
 		{Name: "JAVO_TOOL", Value: tool},
 	}
 	mounts := []workload.Mount{mount, home}
+	if o.EnvsLimit != nil {
+		mounts = append(mounts, workload.Mount{Volume: EnvsVolume, Path: NodeEnvsRoot})
+	}
 	for _, v := range []struct{ name, value string }{
 		{"JAVO_ENV_NAME", src.Name}, {"JAVO_ENV_FROM", src.From}, {"JAVO_ENV_PROGRAM", src.Program},
 	} {
@@ -264,6 +302,10 @@ func AddAt(s *workload.Spec, image string, toolsImage podspec.Image, src Source,
 		}
 	}
 	s.Volumes = append(s.Volumes, workload.Volume{Name: Volume})
+	if o.EnvsLimit != nil {
+		limit := o.EnvsLimit.DeepCopy()
+		s.Volumes = append(s.Volumes, workload.Volume{Name: EnvsVolume, Limit: &limit})
+	}
 	s.Steps = append(s.Steps, workload.Unit{
 		Name: ToolsContainer, Image: toolsImage.Ref, ReadOnlyRoot: true,
 		Command: []string{"/" + model.ProductName},
@@ -276,6 +318,9 @@ func AddAt(s *workload.Spec, image string, toolsImage podspec.Image, src Source,
 	s.Pull(toolsImage.PullSecrets)
 	mount.ReadOnly = true
 	app.Mounts = append(app.Mounts, mount)
+	if o.EnvsLimit != nil {
+		app.Mounts = append(app.Mounts, workload.Mount{Volume: EnvsVolume, Path: path.Join(NodeEnvsRoot, "envs"), SubPath: "envs", ReadOnly: true})
+	}
 	return nil
 }
 

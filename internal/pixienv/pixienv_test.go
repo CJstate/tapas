@@ -5,8 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/podfiles"
@@ -89,6 +92,7 @@ esac
 type machine struct {
 	t                         *testing.T
 	root, home, envDir, files string
+	node                      string
 	repo                      string
 	calls                     string
 }
@@ -97,6 +101,7 @@ func newMachine(t *testing.T) *machine {
 	m := &machine{t: t, root: t.TempDir()}
 	m.home, m.envDir, m.files, m.repo = filepath.Join(m.root, "home"), filepath.Join(m.root, "env"), filepath.Join(m.root, "files"), filepath.Join(m.root, "repo")
 	m.calls = filepath.Join(m.root, "calls")
+	m.node = filepath.Join(m.root, "node")
 	for _, d := range []string{m.home, m.envDir, m.repo} {
 		m.must(os.MkdirAll(d, 0o755))
 	}
@@ -154,11 +159,17 @@ func (m *machine) run(src Source) string {
 // step applies src to a pod and runs its install step here; the step's
 // termination message goes to m.root/termination-log.
 func (m *machine) step(src Source) ([]byte, error) {
+	return m.stepWith(src, Options{})
+}
+
+// stepWith is step with the options o; the node's environments folder is
+// m.node.
+func (m *machine) stepWith(src Source, o Options) ([]byte, error) {
 	m.t.Helper()
 	spec := appPod()
-	m.must(Add(spec, "example.com/pixi:1", podspec.Image{Ref: "example.com/javo:1"}, src))
+	m.must(AddWith(spec, "example.com/pixi:1", podspec.Image{Ref: "example.com/javo:1"}, src, o))
 	step := installStep(m.t, spec)
-	paths := strings.NewReplacer(podspec.HomeDir, m.home, Dir, m.envDir, podfiles.Dir, m.files, "/srv/src/current", m.repo)
+	paths := strings.NewReplacer(podspec.HomeDir, m.home, Dir, m.envDir, NodeEnvsRoot, m.node, podfiles.Dir, m.files, "/srv/src/current", m.repo)
 	cmd := exec.Command(step.Command[0], step.Command[1:]...)
 	cmd.Env = append(m.env(), "JAVO_TERMINATION_LOG="+filepath.Join(m.root, "termination-log"))
 	for _, e := range step.Env {
@@ -456,5 +467,168 @@ func TestToolsStepHasAReadOnlyRoot(t *testing.T) {
 		if c.ReadOnlyRoot != (c.Name == ToolsContainer) {
 			t.Errorf("%s: read-only root %v", c.Name, c.ReadOnlyRoot)
 		}
+	}
+}
+
+func envOf(u *workload.Unit, name string) (string, bool) {
+	for _, e := range u.Env {
+		if e.Name == name {
+			return e.Value, true
+		}
+	}
+	return "", false
+}
+
+// With no options the pod is what it was before options existed: the
+// environments and pixi's cache live in the home, and the node is not used.
+func TestZeroOptionsChangeNothing(t *testing.T) {
+	// The app's mounts before the install: its home and the source.
+	appMounts := []workload.Mount{
+		{Volume: podspec.HomeVolume, Path: podspec.HomeDir, SubPath: "alice"},
+		{Volume: "src", Path: "/srv/src"},
+		{Volume: Volume, Path: Dir, ReadOnly: true},
+	}
+	for _, tc := range []struct {
+		name string
+		src  Source
+	}{
+		{"the template's default", Source{Default: "streamlit"}},
+		{"a picked environment", Source{Files: &files}},
+		{"a picked environment beside the template's", Source{Files: &files, Default: "jupyterlab", Name: "x", Beside: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := appPod()
+			if err := AddWith(spec, "example.com/pixi:1", podspec.Image{Ref: "example.com/javo:1"}, tc.src, Options{}); err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range spec.Volumes {
+				if v.Name == EnvsVolume {
+					t.Fatalf("volume %q added with no options: %+v", EnvsVolume, spec.Volumes)
+				}
+			}
+			step := installStep(t, spec)
+			for name, want := range map[string]string{
+				"JAVO_ENV_ROOT":  podspec.HomeDir + "/" + HomeFolder + "/envs",
+				"PIXI_CACHE_DIR": podspec.HomeDir + "/" + HomeFolder + "/pixi-cache",
+			} {
+				if got, _ := envOf(step, name); got != want {
+					t.Errorf("%s = %q, want %q", name, got, want)
+				}
+			}
+			for _, u := range append([]workload.Unit{spec.Main}, spec.Steps...) {
+				for _, mt := range u.Mounts {
+					if mt.Path == NodeEnvsRoot || mt.Path == "/etc/pixi" || strings.HasPrefix(mt.Path, NodeEnvsRoot+"/") {
+						t.Errorf("%s mounts %+v", u.Name, mt)
+					}
+				}
+			}
+			if !reflect.DeepEqual(spec.Main.Mounts, appMounts) {
+				t.Errorf("app mounts %+v, want %+v", spec.Main.Mounts, appMounts)
+			}
+		})
+	}
+}
+
+// With a limit the environments and pixi's cache are on a folder of the
+// node: the step installs into the whole of it, the app sees only the
+// environments, at the path the activation files name.
+func TestNodeEnvironmentsAreOnTheirOwnVolume(t *testing.T) {
+	limit := resource.MustParse("8Gi")
+	spec := appPod()
+	if err := AddWith(spec, "example.com/pixi:1", podspec.Image{Ref: "example.com/javo:1"}, Source{Default: "streamlit"}, Options{EnvsLimit: &limit}); err != nil {
+		t.Fatal(err)
+	}
+	var vol *workload.Volume
+	for i := range spec.Volumes {
+		if spec.Volumes[i].Name == EnvsVolume {
+			vol = &spec.Volumes[i]
+		}
+	}
+	if vol == nil || vol.Limit == nil || vol.Limit.Cmp(limit) != 0 || vol.Source != "" || vol.Secret != nil {
+		t.Fatalf("volumes %+v, want an empty folder %s of 8Gi", spec.Volumes, EnvsVolume)
+	}
+	step := installStep(t, spec)
+	if !containsMount(step.Mounts, workload.Mount{Volume: EnvsVolume, Path: NodeEnvsRoot}) {
+		t.Errorf("step mounts %+v, want %s at %s", step.Mounts, EnvsVolume, NodeEnvsRoot)
+	}
+	for name, want := range map[string]string{
+		"JAVO_ENV_ROOT":  NodeEnvsRoot + "/envs",
+		"PIXI_CACHE_DIR": NodeEnvsRoot + "/pixi-cache",
+	} {
+		if got, _ := envOf(step, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	home := false
+	for _, mt := range step.Mounts {
+		home = home || (mt.Path == podspec.HomeDir && !mt.ReadOnly)
+	}
+	if !home {
+		t.Errorf("step mounts %+v, want the home still writable", step.Mounts)
+	}
+	if want := (workload.Mount{Volume: EnvsVolume, Path: NodeEnvsRoot + "/envs", SubPath: "envs", ReadOnly: true}); !containsMount(spec.Main.Mounts, want) {
+		t.Errorf("app mounts %+v, want %+v", spec.Main.Mounts, want)
+	}
+	for _, mt := range spec.Main.Mounts {
+		if mt.Volume == EnvsVolume && mt.SubPath != "envs" || strings.Contains(mt.Path, "pixi-cache") || mt.SubPath == "pixi-cache" {
+			t.Errorf("app sees the cache: %+v", mt)
+		}
+	}
+}
+
+func containsMount(ms []workload.Mount, want workload.Mount) bool {
+	for _, m := range ms {
+		if m == want {
+			return true
+		}
+	}
+	return false
+}
+
+// The script installs under the node's folder, and the home gets no .javo.
+func TestNodeEnvironmentsInstallOnceIntoTheVolume(t *testing.T) {
+	limit := resource.MustParse("8Gi")
+	m := newMachine(t)
+	m.must(os.MkdirAll(m.node, 0o755))
+	if out, err := m.stepWith(Source{Default: "streamlit"}, Options{EnvsLimit: &limit}); err != nil {
+		t.Fatalf("install step: %v\n%s", err, out)
+	}
+	dirs, _ := filepath.Glob(filepath.Join(m.node, "envs", "*", ".ready"))
+	if len(dirs) != 1 || len(filepath.Base(filepath.Dir(dirs[0]))) != 64 {
+		t.Fatalf("ready markers %v, want one environment under <node>/envs/<sha256>", dirs)
+	}
+	if got := m.installs(); len(got) != 1 || got[0] != filepath.Dir(dirs[0]) {
+		t.Fatalf("pixi install ran in %v, want once in %s", got, filepath.Dir(dirs[0]))
+	}
+	if _, err := os.Stat(filepath.Join(m.home, HomeFolder)); !os.IsNotExist(err) {
+		t.Fatalf("%s was made in the home: %v", HomeFolder, err)
+	}
+}
+
+// Both environments of a beside install land on the node, and the named
+// activation is written next to the template's as always.
+func TestBesideEnvironmentsAreBothOnTheNode(t *testing.T) {
+	limit := resource.MustParse("8Gi")
+	m := newMachine(t)
+	m.bundle("jupyterlab", "lab-lock")
+	m.must(os.MkdirAll(m.node, 0o755))
+	src := Source{Files: withBins("python"), Default: "jupyterlab", Name: "smoke-pushed", From: "Nebi", Beside: true}
+	if out, err := m.stepWith(src, Options{EnvsLimit: &limit}); err != nil {
+		t.Fatalf("install step: %v\n%s", err, out)
+	}
+	got := m.installs()
+	if len(got) != 2 {
+		t.Fatalf("installs %v, want the template's and the picked one", got)
+	}
+	for _, d := range got {
+		if filepath.Dir(d) != filepath.Join(m.node, "envs") {
+			t.Errorf("installed at %s, want under %s", d, filepath.Join(m.node, "envs"))
+		}
+	}
+	if line := strings.TrimSpace(m.read(filepath.Join(m.envDir, EnvsDir, "smoke-pushed"))); line != ". "+got[1]+"/activate.sh" {
+		t.Fatalf("named environment: %q", line)
+	}
+	if _, err := os.Stat(filepath.Join(m.home, HomeFolder)); !os.IsNotExist(err) {
+		t.Fatalf("%s was made in the home: %v", HomeFolder, err)
 	}
 }

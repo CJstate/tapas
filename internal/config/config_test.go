@@ -755,3 +755,52 @@ func TestConnectorsAreOffByDefaultAndNeedAPublicURLAndMCP(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvironmentsLocation(t *testing.T) {
+	tests := []struct {
+		name     string
+		yaml     string
+		location string
+		size     string // "" means Node.SizeLimit stays nil
+		wantErr  []string
+	}{
+		{name: "no environments block is home", yaml: localAuth, location: "home"},
+		{name: "node alone gets the default size", yaml: localAuth + "environments:\n  location: node\n", location: "node", size: "8Gi"},
+		{
+			name: "a size the disk limit cannot hold is refused", yaml: localAuth + "environments:\n  location: node\n  node:\n    sizeLimit: 12Gi\n",
+			location: "node", size: "12Gi", wantErr: []string{"storage.scratch.diskLimit", "environments.node.sizeLimit"},
+		},
+		{
+			name: "a raised disk limit holds it", yaml: localAuth + "environments:\n  location: node\n  node:\n    sizeLimit: 12Gi\nstorage:\n  scratch:\n    diskLimit: 34Gi\n",
+			location: "node", size: "12Gi",
+		},
+		{name: "an unknown location is refused", yaml: localAuth + "environments:\n  location: elsewhere\n", location: "elsewhere", wantErr: []string{"environments.location"}},
+		{
+			name: "a zero size is refused", yaml: localAuth + "environments:\n  location: node\n  node:\n    sizeLimit: 0\n",
+			location: "node", size: "0", wantErr: []string{"environments.node.sizeLimit"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := load(t, tt.yaml)
+			if len(tt.wantErr) == 0 && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			for _, w := range tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), w) {
+					t.Errorf("error %v does not name %s", err, w)
+				}
+			}
+			if p.Environments.Location != tt.location {
+				t.Errorf("location %q, want %q", p.Environments.Location, tt.location)
+			}
+			got := ""
+			if q := p.Environments.Node.SizeLimit; q != nil {
+				got = q.String()
+			}
+			if got != tt.size {
+				t.Errorf("node.sizeLimit %q, want %q", got, tt.size)
+			}
+		})
+	}
+}

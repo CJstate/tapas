@@ -339,6 +339,12 @@ func NewServer(cfg Config) *Server {
 	storage.RegisterFiles(api, listings, nss, st)
 
 	(&authn.TokensAPI{Store: cfg.Tokens, Roles: cfg.Roles, Apps: cfg.Store.Apps(), MaxLifetime: cfg.API.Tokens.MaxLifetime.Duration, Now: now, Docs: cfg.API.Docs.Enabled}).Register(api)
+	// As a.OfflineTokens above: a nil broker stays a nil interface.
+	access := &authn.AgentAccessAPI{People: cfg.People, Roles: cfg.Roles}
+	if cfg.AgentTokens != nil {
+		access.Broker = cfg.AgentTokens
+	}
+	access.Register(api)
 	if !cfg.DeviceLoginOff {
 		(&authn.DeviceAPI{
 			DB: cfg.Store, Tokens: cfg.Tokens, MaxLifetime: cfg.API.Tokens.MaxLifetime.Duration, PublicURL: cfg.MCP.PublicURL,

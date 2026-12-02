@@ -78,7 +78,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 12 | Refuse offline_access in sign-in (contract) | tapas | #62 | Slice 11 | 4 |
 | 13 | Collect the offline token at sign-in | tapas | #64 | Slice 12 | 8, 9 |
 | 14 | AgentRequest and RequireAgentToken | tapas | #66 | Slice 13 | 11 |
-| 15 | Wiring and gateway start | tapas | tapas#A15 | Slice 14 | 9, 10 |
+| 15 | Wiring and gateway start | tapas | #67 | Slice 14 | 9, 10 |
 | 16 | Agent-access routes | tapas | tapas#A16 | Slice 15 | 4, 7 |
 | 17 | Agent access in the UI | tapas | tapas#A17 | Slice 16 | 7 |
 | 18 | Backups and restores hold no offline token | tapas | tapas#A18 | Slice 7 | 4 |
@@ -706,7 +706,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 15: Wiring and gateway start
 **Goal:** The gateway builds the broker from config when the switch is on (failing start naming what is missing), runs its janitor, and runs `Purge` beside start when the switch is off.
 **Repos / branches:** tapas: `slice/agent-tokens-15-wiring` (base: `slice/agent-tokens-14-agent-request`)
-**PRs:** tapas#A15 "Wire the agent token broker into the gateway"
+**PRs:** #67 "Wire the agent token broker into the gateway"
 **Depends on:** Slice 14
 **Contracts touched:** `gateway.Config` gains `AgentTokens`
 **Docs updated:** `docs/architecture/contracts.md` (The sessions key (`--sessions-key-secret`, `secrets.existingSessionsKeySecret`): now also seals offline tokens)
@@ -773,6 +773,10 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 5:** Update `contracts.md`. **Commit** `feat(gateway): agent access routes`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-02, working tree on 33d2301):** `go test -count=1 ./internal/gateway/...`: ok, parity test unmodified; `make test-local`: exit 0; `go vet ./...`: exit 0. `make openapi` and `pnpm gen:api` (pnpm 10.34.7 through `npx`, owner's choice): `ui/openapi.json` and `ui/src/api/` regenerated; `pnpm typecheck`: ok. `pnpm test` locally: 13 tests in unrelated files (jobs, environments, new app) time out under parallel load and pass alone (`vitest run` of two of those files: 61 passed); CI's UI workflow on this PR is the check. Any API token, any scope, is refused on all five routes; admin routes go through `RegisterAdmin` with `ActAdminConsole`; with the switch off the routes answer `enabled: false` and do nothing; no token or sealed value appears in any body. A token below a service's `minTokenScope` is refused with `ErrScopeTooLow` through `AgentRequest`. Task review approved first time; minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-02) no critical or major code finding; the routes match the spec's contracts, signatures and call stacks. C1 minor: the `ui` Validation row has no passing local run (unrelated tests time out under parallel load); CI's UI workflow on this PR is the check. C2 minor, fixed: a wiring test now builds the broker from config and checks `minTokenScope` reaches it (it failed with the mapping removed). C3 minor, fixed: the person's own `GET` is checked after a revoke that waits for the provider. Two undeclared deviations recorded in `## Deviations`.
 
 ## Slice 17: Agent access in the UI
 **Goal:** Settings shows a person whether agents can act for them with a "Turn off for this session" control, the admin Agents page can look up, revoke and allow a person, and signing out says agents keep working.
@@ -1230,3 +1234,5 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 15 | 21 | Spec DI tree: `run` starts `Purge` or `RunJanitor` inline | A function `startAgentTokens` with a test seam (`agentTokenRuns`); production values unchanged | Lets the start tests stand in short Purge options without a running gateway | |
 | 15 | 21 | Spec call stack: `AgentTokenBroker` checks the client secret file and finds the minter | Also refuses a nil sessions key and a missing `auth.oidc`, each naming the setting | Same rule as Q12, earlier | |
 | 15 | 21 | Task 21 Files list | Also new test files (`servercmd/agenttokens_test.go`, `gateway/agent_tokens_test.go`), `keys_cluster_test.go`, `wiring/auth_oidc_test.go`, comment-only edits in `store/offline_tokens.go`, and `purge.go`/`purge_test.go` for the Purge-by-gen decision | The tests the Start row needs, and the owner's Purge decision | |
+| 16 | 22 | Spec 286: the admin routes answer 404 for an unknown person, and the call stacks look the person up first | With the switch off all five routes return before any lookup: an unknown name gets `{enabled: false}` or 204, never 404 | The same paragraph says that with the switch off the reads "read nothing else" and the deletes "do nothing"; a name lookup is a read | |
+| 16 | 22 | Task 22 Files list | Also adds `apitest.Options.AgentTokenServices` to the shared fixture | The scope test needs a service with a higher minimum than the fixture's default | |

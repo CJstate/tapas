@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,17 +12,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/nebari-dev/javo/internal/ai/aitest"
 	"github.com/nebari-dev/javo/internal/ai/provider"
 	"github.com/nebari-dev/javo/internal/auth/local"
 	"github.com/nebari-dev/javo/internal/auth/session"
+	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/core/registry"
 	"github.com/nebari-dev/javo/internal/ext/authprovider"
 	"github.com/nebari-dev/javo/internal/features/authlocal"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
+	"github.com/nebari-dev/javo/internal/gateway/authn"
+	"github.com/nebari-dev/javo/internal/gateway/gatewaytest"
 	"github.com/nebari-dev/javo/internal/identity"
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/secrets"
@@ -438,6 +444,65 @@ func TestAgentTokenBrokerMaxAgeIsGroupsMaxAge(t *testing.T) {
 			s, err := b.Status(ctx, "ada")
 			if err != nil || s.Active != tc.wantActive {
 				t.Fatalf("Status = %+v, %v; want Active %v", s, err, tc.wantActive)
+			}
+		})
+	}
+}
+
+// Slice 16 checkpoint (C2): the broker AgentTokenBroker builds lists each
+// service with its minTokenScope as MinScope (Q77). agentTokensOn's frames
+// asks for read-write: an agent's read token is refused with
+// ErrScopeTooLow, and a read-write token passes the scope check (and then
+// finds no stored token). The requests come from authn.AgentRequest in a
+// handler behind the gateway's RequireUser, over the same database.
+func TestAgentTokenBrokerMinScopeIsMinTokenScope(t *testing.T) {
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := func(short, access string) *model.App {
+		a := gatewaytest.Workspace(short, apitest.LocalAlice(), short)
+		a.Template, a.APIAccess = "coder", access
+		return a
+	}
+	apps := map[string]*model.App{"coder": app("coder", ""), "reader": app("reader", model.APIAccessRead)}
+	f := apitest.New(t, apitest.Options{}, apitest.CodingAgentTemplate(), apps["coder"], apps["reader"])
+	f.LoginAlice() // her apps' tokens act as her, so she must have signed in
+	for _, a := range apps {
+		*a = *f.GetWorkspace(a.Owner, a.Name)
+	}
+	b, err := AgentTokenBroker(agentTokensOn(t, "s"), f.Db, key, providersOf(minterProvider{"oidc"}))
+	if err != nil || b == nil {
+		t.Fatalf("AgentTokenBroker = %v, %v", b, err)
+	}
+	type answer struct{ NoAgent, ScopeTooLow, SignInAgain bool }
+	huma.Register(f.Srv.API, huma.Operation{OperationID: "testMinScope", Method: http.MethodGet, Path: "/api/test/min-scope"},
+		func(ctx context.Context, _ *struct{}) (*struct{ Body answer }, error) {
+			req, err := authn.AgentRequest(ctx, "frames")
+			if err == nil {
+				_, err = b.Token(ctx, req)
+			}
+			return &struct{ Body answer }{Body: answer{
+				NoAgent: errors.Is(err, authn.ErrNoAgent), ScopeTooLow: errors.Is(err, agenttoken.ErrScopeTooLow),
+				SignInAgain: errors.Is(err, agenttoken.ErrSignInAgain),
+			}}, nil
+		})
+	for _, tc := range []struct {
+		name  string
+		app   string
+		scope token.Scope
+		want  answer
+	}{
+		{name: "a read token is below read-write", app: "reader", scope: token.ScopeRead, want: answer{ScopeTooLow: true}},
+		{name: "a read-write token passes", app: "coder", scope: token.ScopeReadWrite, want: answer{SignInAgain: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := f.Bearer(http.MethodGet, "/api/test/min-scope", "", f.AppToken(apps[tc.app], tc.scope), nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			if got := apitest.Decode[answer](t, rec); got != tc.want {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}
 		})
 	}

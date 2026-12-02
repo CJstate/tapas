@@ -327,6 +327,10 @@ const (
 	MsgEnvValueOrSecret    MessageCode = "EnvValueOrSecret"
 	MsgWebhookUnknown      MessageCode = "WebhookUnknown"
 
+	// Agent access (agentTokens): a person turning it off, and an admin's
+	// look-up, revoke and allow, all in the browser only.
+	MsgAgentAccessSessionOnly MessageCode = "AgentAccessSessionOnly"
+
 	// Environments picked from an environment manager (internal/ext/envsource).
 	MsgEnvironmentsOff        MessageCode = "EnvironmentsOff"
 	MsgEnvironmentUnknown     MessageCode = "EnvironmentUnknown"
@@ -641,6 +645,7 @@ var messages = map[MessageCode]string{
 	MsgDeviceDecided:          "This sign-in was already approved or denied.",
 	MsgDeviceNameInvalid:      "Use a name of letters, numbers, punctuation and plain spaces, with no line breaks or hidden characters.",
 	MsgDeviceSessionOnly:      "Only a person signed in in the browser can approve or deny an agent's sign-in. No API token can.",
+	MsgAgentAccessSessionOnly: "Agent access can only be seen or changed in the browser, signed in. No API token can, not even an admin's.",
 	MsgAISettingsOff:          "AI is off in the platform config (ai.enabled), so there is nothing to set here.",
 	MsgAgentPromptNotTaken:    "This kind of app takes no first prompt.",
 	MsgAgentNeedsPerson:       "A coding agent cannot do this itself: the app or job holds a secret, an API token or a Nebi token, belongs to someone else, or the change would give it one. Ask the person to do it in the browser, or propose it as a plan (POST /api/plans) for them to approve.",

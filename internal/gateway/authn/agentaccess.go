@@ -3,8 +3,19 @@ package authn
 import (
 	"context"
 	"errors"
+	"net/http"
+	"path"
+	"strings"
+	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
+	"github.com/nebari-dev/javo/internal/gateway/problem"
+	"github.com/nebari-dev/javo/internal/model"
+	"github.com/nebari-dev/javo/internal/reasons"
+	"github.com/nebari-dev/javo/internal/store"
 )
 
 // ErrNoAgent is AgentRequest's answer for a request that did not come with
@@ -41,4 +52,215 @@ func AgentRequest(ctx context.Context, service string) (agenttoken.Request, erro
 		Service:    service,
 		TokenScope: tok.Scope,
 	}, nil
+}
+
+// agentAccessRoute is where a person reads and turns off their own agent
+// access; adminPeopleRoute and agentAccessVerb make an admin's route for a
+// named person.
+const (
+	agentAccessRoute = "/api/auth/agent-access"
+	adminPeopleRoute = "/api/admin/people/"
+	agentAccessVerb  = "agent-access"
+)
+
+// AgentAccess is the body of both reads: a person's own, and an admin's of
+// a named person (Q59). It never carries a token.
+type AgentAccess struct {
+	Enabled bool       `json:"enabled" doc:"The platform collects a token at sign-in so agents can act for people"`
+	Active  bool       `json:"active" doc:"The person's agents can act for them now"`
+	Blocked bool       `json:"blocked" doc:"An admin turned this off for the person"`
+	Since   *time.Time `json:"since,omitempty" doc:"When the person last signed in with this on"`
+}
+
+// AgentAccessBroker is the part of the agent token broker the agent-access
+// routes use; *agenttoken.Broker satisfies it.
+type AgentAccessBroker interface {
+	Enabled() bool
+	Status(ctx context.Context, person string) (agenttoken.Status, error)
+	Revoke(ctx context.Context, actor model.Actor, person string) error
+	Block(ctx context.Context, actor model.Actor, person string) error
+	Unblock(ctx context.Context, actor model.Actor, person string) error
+}
+
+// AgentAccessAPI serves a person's agent access (/api/auth/agent-access)
+// and an admin's look-up, revoke and allow of a named person
+// (/api/admin/people/{name}/agent-access). Broker is nil while
+// agentTokens.enabled is off: the routes are still served, both reads
+// answer enabled false and read nothing else, and the deletes do nothing.
+// All five are for a browser session only (IsAgentAccess).
+type AgentAccessAPI struct {
+	Broker AgentAccessBroker
+	People People
+	// Roles says who is a platform admin, for the admin routes.
+	Roles config.Roles
+}
+
+// IsAgentAccess is true for the agent-access routes, which only a signed-in
+// person in the browser may use: no token, so no agent, can read whether
+// agents act for a person, or turn that off or on again. The path is
+// cleaned first, as IsPlanDecision does. OpenAPI path templates ({name})
+// match too, and so does a name whose escaped slash was decoded.
+func IsAgentAccess(p string) bool {
+	p = path.Clean("/" + p)
+	if p == agentAccessRoute || strings.HasPrefix(p, agentAccessRoute+"/") {
+		return true
+	}
+	rest, ok := strings.CutPrefix(p, adminPeopleRoute)
+	if !ok {
+		return false
+	}
+	rest = strings.TrimSuffix(rest, "/block")
+	name, ok := strings.CutSuffix(rest, "/"+agentAccessVerb)
+	return ok && name != ""
+}
+
+// agentAccessSessionRequired refuses a request made with an API token,
+// checked again here after RequireUser.
+func agentAccessSessionRequired(ctx context.Context) error {
+	if viaToken(ctx) {
+		return problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgAgentAccessSessionOnly))
+	}
+	return nil
+}
+
+// on reports whether the switch is on.
+func (a *AgentAccessAPI) on() bool { return a.Broker != nil && a.Broker.Enabled() }
+
+type agentAccessOutput struct{ Body AgentAccess }
+
+type personInput struct {
+	Name string `path:"name" maxLength:"253" doc:"The person's identity name"`
+}
+
+// status is person's agent access as the reads answer it.
+func (a *AgentAccessAPI) status(ctx context.Context, person string) (*agentAccessOutput, error) {
+	s, err := a.Broker.Status(ctx, person)
+	if err != nil {
+		return nil, problem.Internal("read agent access", err)
+	}
+	out := &agentAccessOutput{Body: AgentAccess{Enabled: true, Active: s.Active, Blocked: s.Blocked}}
+	if s.Active && !s.Since.IsZero() {
+		since := s.Since
+		out.Body.Since = &since
+	}
+	return out, nil
+}
+
+// person is the named person's name, or 404.
+func (a *AgentAccessAPI) person(ctx context.Context, name string) (string, error) {
+	p, err := a.People.ByName(ctx, name)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return "", problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgNotFound))
+	case err != nil:
+		return "", problem.Internal("look up the person", err)
+	}
+	return p.Name, nil
+}
+
+// Register adds the five agent-access routes to api.
+func (a *AgentAccessAPI) Register(api huma.API) {
+	tags := []string{"auth"}
+	huma.Register(api, huma.Operation{
+		OperationID: "getAgentAccess", Method: http.MethodGet, Path: agentAccessRoute,
+		Summary: "Whether coding agents can act for you", Tags: tags, Security: SessionOnly,
+		Description: "Never a token. With agent access off on the platform, only enabled false. Needs a browser session.",
+		Errors:      []int{http.StatusUnauthorized, http.StatusForbidden},
+	}, func(ctx context.Context, _ *struct{}) (*agentAccessOutput, error) {
+		if err := agentAccessSessionRequired(ctx); err != nil {
+			return nil, err
+		}
+		if !a.on() {
+			return &agentAccessOutput{}, nil
+		}
+		return a.status(ctx, User(ctx).ID)
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "revokeAgentAccess", Method: http.MethodDelete, Path: agentAccessRoute,
+		Summary: "Turn off coding agents acting for you, until you next sign in", Tags: tags, Security: SessionOnly,
+		Description: "Your agents stop at once. Your next sign-in, which can happen on its own, turns it on again. " +
+			"Answers 204 whether or not it was on. Needs a browser session.",
+		DefaultStatus: http.StatusNoContent,
+		Errors:        []int{http.StatusUnauthorized, http.StatusForbidden},
+	}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
+		if err := agentAccessSessionRequired(ctx); err != nil {
+			return nil, err
+		}
+		if !a.on() {
+			return nil, nil
+		}
+		if err := a.Broker.Revoke(ctx, Actor(ctx), User(ctx).ID); err != nil {
+			return nil, problem.Internal("revoke agent access", err)
+		}
+		return nil, nil
+	})
+
+	adminPath := adminPeopleRoute + "{name}/" + agentAccessVerb
+	RegisterAdmin(api, a.Roles, huma.Operation{
+		OperationID: "adminGetAgentAccess", Method: http.MethodGet, Path: adminPath,
+		Summary: "Whether coding agents can act for a person (platform admins)", Security: SessionOnly,
+		Description: "Never a token. With agent access off on the platform, only enabled false. Needs a browser session.",
+		Errors:      []int{http.StatusNotFound},
+	}, func(ctx context.Context, in *personInput) (*agentAccessOutput, error) {
+		if err := agentAccessSessionRequired(ctx); err != nil {
+			return nil, err
+		}
+		if !a.on() {
+			return &agentAccessOutput{}, nil
+		}
+		person, err := a.person(ctx, in.Name)
+		if err != nil {
+			return nil, err
+		}
+		return a.status(ctx, person)
+	})
+
+	RegisterAdmin(api, a.Roles, huma.Operation{
+		OperationID: "adminRevokeAgentAccess", Method: http.MethodDelete, Path: adminPath,
+		Summary: "Stop coding agents acting for a person until allowed again (platform admins)", Security: SessionOnly,
+		Description: "The person's agents stop at once, and no sign-in turns it on again until an admin allows it. " +
+			"Answers 204 whether or not it was on. Each revoke is on the audit log. Needs a browser session.",
+		DefaultStatus: http.StatusNoContent,
+		Errors:        []int{http.StatusNotFound},
+	}, func(ctx context.Context, in *personInput) (*struct{}, error) {
+		if err := agentAccessSessionRequired(ctx); err != nil {
+			return nil, err
+		}
+		if !a.on() {
+			return nil, nil
+		}
+		person, err := a.person(ctx, in.Name)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.Broker.Block(ctx, Actor(ctx), person); err != nil {
+			return nil, problem.Internal("block agent access", err)
+		}
+		return nil, nil
+	})
+
+	RegisterAdmin(api, a.Roles, huma.Operation{
+		OperationID: "adminAllowAgentAccess", Method: http.MethodDelete, Path: adminPath + "/block",
+		Summary: "Allow coding agents to act for a person again (platform admins)", Security: SessionOnly,
+		Description: "Clears an admin's revoke: the person's next sign-in turns agent access on again. " +
+			"Answers 204 whether or not there was one. Clearing one is on the audit log. Needs a browser session.",
+		DefaultStatus: http.StatusNoContent,
+		Errors:        []int{http.StatusNotFound},
+	}, func(ctx context.Context, in *personInput) (*struct{}, error) {
+		if err := agentAccessSessionRequired(ctx); err != nil {
+			return nil, err
+		}
+		if !a.on() {
+			return nil, nil
+		}
+		person, err := a.person(ctx, in.Name)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.Broker.Unblock(ctx, Actor(ctx), person); err != nil {
+			return nil, problem.Internal("allow agent access", err)
+		}
+		return nil, nil
+	})
 }

@@ -194,6 +194,9 @@ type Options struct {
 	// AgentTokensService, with MaxAge GroupsMaxAge (Fixture.AgentTokens).
 	// nil leaves the switch off.
 	AgentTokens authprovider.OfflineMinter
+	// AgentTokenServices are the services the broker lists with
+	// AgentTokens; nil lists AgentTokensService alone.
+	AgentTokenServices []agenttoken.Service
 }
 
 // AgentTokensService is the one service a fixture's broker lists: Frames,
@@ -310,8 +313,12 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		if err != nil {
 			t.Fatal(err)
 		}
+		services := o.AgentTokenServices
+		if services == nil {
+			services = []agenttoken.Service{AgentTokensService}
+		}
 		broker, err = agenttoken.New(agenttoken.Config{
-			Services: []agenttoken.Service{AgentTokensService}, Rows: db.OfflineTokens(), Key: key,
+			Services: services, Rows: db.OfflineTokens(), Key: key,
 			Minter: o.AgentTokens, MaxAge: api.Tokens.GroupsMaxAge.Duration, Now: o.Now,
 		})
 		if err != nil {

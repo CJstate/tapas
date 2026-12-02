@@ -515,6 +515,7 @@ var sessionOnlyRoutes = []struct {
 	{IsTrustChange, reasons.MsgTrustSessionOnly},
 	{IsFoldersChange, reasons.MsgFoldersOwnerOnly},
 	{IsDeviceDecision, reasons.MsgDeviceSessionOnly},
+	{IsAgentAccess, reasons.MsgAgentAccessSessionOnly},
 }
 
 // SessionOnlyRefusal is the refusal an API token gets at path p, and true,

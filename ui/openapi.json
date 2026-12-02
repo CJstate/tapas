@@ -264,6 +264,34 @@
         ],
         "type": "object"
       },
+      "AgentAccess": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "The person's agents can act for them now",
+            "type": "boolean"
+          },
+          "blocked": {
+            "description": "An admin turned this off for the person",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "The platform collects a token at sign-in so agents can act for people",
+            "type": "boolean"
+          },
+          "since": {
+            "description": "When the person last signed in with this on",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "active",
+          "blocked"
+        ],
+        "type": "object"
+      },
       "AgentBuildInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -7196,6 +7224,260 @@
         ]
       }
     },
+    "/api/admin/people/{name}/agent-access": {
+      "delete": {
+        "description": "The person's agents stop at once, and no sign-in turns it on again until an admin allows it. Answers 204 whether or not it was on. Each revoke is on the audit log. Needs a browser session.",
+        "operationId": "adminRevokeAgentAccess",
+        "parameters": [
+          {
+            "description": "The person's identity name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The person's identity name",
+              "maxLength": 253,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Stop coding agents acting for a person until allowed again (platform admins)",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Never a token. With agent access off on the platform, only enabled false. Needs a browser session.",
+        "operationId": "adminGetAgentAccess",
+        "parameters": [
+          {
+            "description": "The person's identity name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The person's identity name",
+              "maxLength": 253,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccess"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Whether coding agents can act for a person (platform admins)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/people/{name}/agent-access/block": {
+      "delete": {
+        "description": "Clears an admin's revoke: the person's next sign-in turns agent access on again. Answers 204 whether or not there was one. Clearing one is on the audit log. Needs a browser session.",
+        "operationId": "adminAllowAgentAccess",
+        "parameters": [
+          {
+            "description": "The person's identity name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The person's identity name",
+              "maxLength": 253,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Allow coding agents to act for a person again (platform admins)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/report": {
       "get": {
         "operationId": "getAdminReport",
@@ -8107,6 +8389,111 @@
         "summary": "Which AI features are on",
         "tags": [
           "ai"
+        ]
+      }
+    },
+    "/api/auth/agent-access": {
+      "delete": {
+        "description": "Your agents stop at once. Your next sign-in, which can happen on its own, turns it on again. Answers 204 whether or not it was on. Needs a browser session.",
+        "operationId": "revokeAgentAccess",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Turn off coding agents acting for you, until you next sign in",
+        "tags": [
+          "auth"
+        ]
+      },
+      "get": {
+        "description": "Never a token. With agent access off on the platform, only enabled false. Needs a browser session.",
+        "operationId": "getAgentAccess",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccess"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Whether coding agents can act for you",
+        "tags": [
+          "auth"
         ]
       }
     },

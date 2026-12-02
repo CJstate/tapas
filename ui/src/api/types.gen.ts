@@ -107,6 +107,25 @@ export type AdminStorageOutputBody = {
     summary: string;
 };
 
+export type AgentAccess = {
+    /**
+     * The person's agents can act for them now
+     */
+    active: boolean;
+    /**
+     * An admin turned this off for the person
+     */
+    blocked: boolean;
+    /**
+     * The platform collects a token at sign-in so agents can act for people
+     */
+    enabled: boolean;
+    /**
+     * When the person last signed in with this on
+     */
+    since?: string;
+};
+
 export type AgentBuildInputBody = {
     /**
      * What to build or do, in your words; the agent gets it as its first prompt
@@ -3102,6 +3121,144 @@ export type AdminRestoreResponses = {
 
 export type AdminRestoreResponse = AdminRestoreResponses[keyof AdminRestoreResponses];
 
+export type AdminRevokeAgentAccessData = {
+    body?: never;
+    path: {
+        /**
+         * The person's identity name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/admin/people/{name}/agent-access';
+};
+
+export type AdminRevokeAgentAccessErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorModel;
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type AdminRevokeAgentAccessError = AdminRevokeAgentAccessErrors[keyof AdminRevokeAgentAccessErrors];
+
+export type AdminRevokeAgentAccessResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type AdminRevokeAgentAccessResponse = AdminRevokeAgentAccessResponses[keyof AdminRevokeAgentAccessResponses];
+
+export type AdminGetAgentAccessData = {
+    body?: never;
+    path: {
+        /**
+         * The person's identity name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/admin/people/{name}/agent-access';
+};
+
+export type AdminGetAgentAccessErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorModel;
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type AdminGetAgentAccessError = AdminGetAgentAccessErrors[keyof AdminGetAgentAccessErrors];
+
+export type AdminGetAgentAccessResponses = {
+    /**
+     * OK
+     */
+    200: AgentAccess;
+};
+
+export type AdminGetAgentAccessResponse = AdminGetAgentAccessResponses[keyof AdminGetAgentAccessResponses];
+
+export type AdminAllowAgentAccessData = {
+    body?: never;
+    path: {
+        /**
+         * The person's identity name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/admin/people/{name}/agent-access/block';
+};
+
+export type AdminAllowAgentAccessErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorModel;
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type AdminAllowAgentAccessError = AdminAllowAgentAccessErrors[keyof AdminAllowAgentAccessErrors];
+
+export type AdminAllowAgentAccessResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type AdminAllowAgentAccessResponse = AdminAllowAgentAccessResponses[keyof AdminAllowAgentAccessResponses];
+
 export type GetAdminReportData = {
     body?: never;
     path?: never;
@@ -3604,6 +3761,72 @@ export type GetAiStatusResponses = {
 };
 
 export type GetAiStatusResponse = GetAiStatusResponses[keyof GetAiStatusResponses];
+
+export type RevokeAgentAccessData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/agent-access';
+};
+
+export type RevokeAgentAccessErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorModel;
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type RevokeAgentAccessError = RevokeAgentAccessErrors[keyof RevokeAgentAccessErrors];
+
+export type RevokeAgentAccessResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type RevokeAgentAccessResponse = RevokeAgentAccessResponses[keyof RevokeAgentAccessResponses];
+
+export type GetAgentAccessData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/agent-access';
+};
+
+export type GetAgentAccessErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorModel;
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type GetAgentAccessError = GetAgentAccessErrors[keyof GetAgentAccessErrors];
+
+export type GetAgentAccessResponses = {
+    /**
+     * OK
+     */
+    200: AgentAccess;
+};
+
+export type GetAgentAccessResponse = GetAgentAccessResponses[keyof GetAgentAccessResponses];
 
 export type StartDeviceLoginData = {
     body?: StartDeviceLoginRequest;

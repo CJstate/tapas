@@ -4,7 +4,7 @@
 // The composer stays mounted through that move, and so does the open
 // conversation (ChatSession), which owns the stream.
 import { Hammer } from 'lucide-react'
-import { lazy, Suspense, useCallback, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import {
   PromptInput,
@@ -48,12 +48,20 @@ function Composer({ controls, onSend, build }: ComposerProps) {
   const busy = controls?.busy ?? false
   const empty = textInput.value.trim() === ''
   return (
-    <PromptInput className="chat-composer" onSubmit={({ text }) => (text.trim() ? onSend(text) : undefined)}>
-      <PromptInputBody>
+    <PromptInput className="chat-composer" onSubmit={({ text }) => (text.trim() && !busy ? onSend(text) : undefined)}>
+      {/* The text box stays enabled while pi replies, so it keeps focus and the next
+          message can be typed; Enter sends nothing until the reply ends. */}
+      <PromptInputBody
+        onKeyDownCapture={(e) => {
+          if (busy && e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
+        }}
+      >
         <PromptInputTextarea
           aria-label="Message pi"
           placeholder="Ask pi to build or explain something"
-          disabled={busy}
           // Load the conversation's code now, so the move to it does not wait on a download.
           onFocus={() => void loadSession()}
         />
@@ -96,8 +104,14 @@ export function ChatHome() {
   const [first, setFirst] = useState<{ id: string; text: string }>()
   const [controls, setControls] = useState<ChatControls>()
   const onControls = useCallback((c: ChatControls) => setControls(c), [])
+  // The first message goes once. Back on Home it is dropped, so returning to
+  // that conversation (browser Back) loads it rather than sending it again.
+  useEffect(() => {
+    if (!id) setFirst(undefined)
+  }, [id])
 
-  if (status.isError || status.data?.enabled === false) return <Navigate to="/apps" replace />
+  // Apps when chat is off, or when its status never loaded; a failed refetch keeps what is shown.
+  if ((status.isError && !status.data) || status.data?.enabled === false) return <Navigate to="/apps" replace />
   if (!status.data) return null
 
   const noModel = agent.data?.mode === 'login'

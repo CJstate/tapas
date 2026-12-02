@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   type CSSProperties,
   type ElementType,
@@ -33,6 +33,11 @@ const ShimmerComponent = ({
     () => (children?.length ?? 0) * spread,
     [children, spread]
   );
+  // No sweep when the person asks for less motion: the words, still.
+  const reduce = useReducedMotion();
+  if (reduce) {
+    return <Component className={cn("text-muted-foreground", className)}>{children}</Component>;
+  }
 
   return (
     <MotionComponent

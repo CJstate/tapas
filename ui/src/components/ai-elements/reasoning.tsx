@@ -10,7 +10,7 @@ import { useControllableState } from "@/lib/useControllableState";
 import { BrainIcon, ChevronDownIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { createContext, memo, useContext, useEffect, useState } from "react";
-import { Streamdown } from "streamdown";
+import { type LinkSafetyConfig, Streamdown } from "streamdown";
 import { PANEL_MOTION } from "./motion";
 import { Shimmer } from "./shimmer";
 
@@ -144,7 +144,7 @@ export const ReasoningTrigger = memo(
             {getThinkingMessage(isStreaming, duration)}
             <ChevronDownIcon
               className={cn(
-                "size-4 transition-transform",
+                "size-4 transition-transform motion-reduce:transition-none",
                 isOpen ? "rotate-180" : "rotate-0"
               )}
             />
@@ -159,10 +159,12 @@ export type ReasoningContentProps = ComponentProps<
   typeof CollapsibleContent
 > & {
   children: string;
+  /** How links in the reasoning open; the same as the reply's. */
+  linkSafety?: LinkSafetyConfig;
 };
 
 export const ReasoningContent = memo(
-  ({ className, children, ...props }: ReasoningContentProps) => (
+  ({ className, children, linkSafety, ...props }: ReasoningContentProps) => (
     <CollapsibleContent
       className={cn(
         "mt-4 text-sm",
@@ -171,7 +173,7 @@ export const ReasoningContent = memo(
       )}
       {...props}
     >
-      <Streamdown>{children}</Streamdown>
+      <Streamdown linkSafety={linkSafety}>{children}</Streamdown>
     </CollapsibleContent>
   )
 );

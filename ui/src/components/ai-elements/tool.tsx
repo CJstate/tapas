@@ -50,7 +50,7 @@ const getStatusBadge = (status: ToolUIPart["state"]) => {
 
   const icons: Record<ToolUIPart["state"], ReactNode> = {
     "input-streaming": <CircleIcon className="size-4" />,
-    "input-available": <ClockIcon className="size-4 animate-pulse" />,
+    "input-available": <ClockIcon className="size-4 animate-pulse motion-reduce:animate-none" />,
     "approval-requested": <ClockIcon className="size-4 text-warn" />,
     "approval-responded": <CheckCircleIcon className="size-4 text-info" />,
     "output-available": <CheckCircleIcon className="size-4 text-ok" />,

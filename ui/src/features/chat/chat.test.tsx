@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentStatus, ChatStatus } from '../../api'
-import { location, mockApi, renderApp, type Reply } from '../../test/api'
+import { go, location, mockApi, renderApp, type Reply } from '../../test/api'
 import { allReady, me, stepsAt, templates, ws } from '../../test/fixtures'
 import { greeting } from './ChatHome'
 import { ownAddress } from './ChatSession'
@@ -14,6 +14,28 @@ const ID = /^\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const agent: AgentStatus = { mode: 'platform', template: 'pi', templateName: 'pi', available: true }
 const chatApp = (phase: string) =>
   ws('pi-chat', 'pi chat', phase, phase === 'Running' ? allReady() : stepsAt(1, 'Starting'), { template: 'chat', kind: 'chat', url: '/u/alice/pi-chat/' })
+
+/** The hidden chat template, with the starter project pi works in. */
+const chatTemplate = { ...templates[0], name: 'chat', displayName: 'pi chat', kind: 'chat', hidden: true, sample: { title: 'Starter project', file: '', command: '' } }
+
+/** Answers every message POST, to whatever conversation id the browser picked, and records the texts sent. */
+function answerMessages(text: (n: number) => string, history?: (id: string) => object) {
+  const sent: unknown[] = []
+  const fetchMock = globalThis.fetch as unknown as (input: Request) => Promise<Response>
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(new URL(String(input), window.location.origin), init)
+    const path = new URL(req.url).pathname
+    if (req.method === 'POST' && /\/api\/chat\/conversations\/[^/]+\/messages$/.test(path)) {
+      sent.push(await req.json())
+      const r = reply(text(sent.length))
+      return new Response(r.body as string, { headers: r.headers })
+    }
+    const conv = /^\/api\/chat\/conversations\/([^/]+)$/.exec(path)
+    if (req.method === 'GET' && conv && history) return Response.json(history(conv[1]))
+    return fetchMock(req)
+  }) as typeof fetch
+  return sent
+}
 
 /** Server-sent events of a reply, as the gateway passes them on. */
 function sse(...chunks: object[]): Reply {
@@ -32,13 +54,13 @@ const reply = (text: string) =>
     { type: 'finish', finishReason: 'stop' },
   )
 
-function api(status: ChatStatus, more: Record<string, Reply | Reply[] | ((c: { path: string; body: unknown }) => Reply)> = {}, who: AgentStatus = agent) {
+function api(status: ChatStatus | (() => Reply), more: Record<string, Reply | Reply[] | ((c: { path: string; body: unknown }) => Reply)> = {}, who: AgentStatus = agent) {
   return mockApi({
     'GET /api/me': { body: me },
-    'GET /api/chat/status': { body: status },
+    'GET /api/chat/status': typeof status === 'function' ? status : { body: status },
     'GET /api/ai/agent': { body: who },
     'GET /api/workspaces': { body: { items: [] } },
-    'GET /api/templates': { body: { items: templates } },
+    'GET /api/templates': { body: { items: [...templates, chatTemplate] } },
     'GET /api/storage': { body: { notices: [] } },
     'GET /api/shared': { body: { items: [] } },
     ...more,
@@ -108,7 +130,7 @@ describe('Home is the chat', () => {
     await userEvent.type(box, 'Chart sales.csv by month{Enter}')
     await waitFor(() => expect(location()).toMatch(ID))
     expect(await (await log()).findByText('Chart sales.csv by month')).toBeTruthy()
-    expect(calls.calls.find((c) => c.method === 'POST' && c.path === '/api/workspaces')?.body).toMatchObject({ displayName: 'pi chat', template: 'chat' })
+    expect(calls.calls.find((c) => c.method === 'POST' && c.path === '/api/workspaces')?.body).toEqual({ displayName: 'pi chat', template: 'chat', sample: true })
     expect(await screen.findByText('plan')).toBeTruthy()
     expect(sent).toEqual({ text: 'Chart sales.csv by month' })
     // The finished reply is announced once, and the header shows the title.
@@ -160,14 +182,20 @@ describe('Home is the chat', () => {
     )
     renderApp(`/chat/${CONV}`)
     expect(await (await log()).findByText('Earlier question')).toBeTruthy()
-    await waitFor(async () => expect((await composer()).disabled).toBe(false), { timeout: 3000 })
-    await userEvent.type(await composer(), 'Go{Enter}')
+    const box = await composer()
+    await userEvent.type(box, 'Go')
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false), { timeout: 3000 })
+    await userEvent.type(box, '{Enter}')
     expect(await screen.findByText('Working on it', {}, { timeout: 3000 })).toBeTruthy()
-    expect((await composer()).disabled).toBe(true)
+    // The text box keeps focus while pi replies, and the next message can be typed; Enter does not send it yet.
+    expect(box.disabled).toBe(false)
+    expect(document.activeElement).toBe(box)
+    await userEvent.type(box, 'Next{Enter}')
+    expect(box.value).toBe('Next')
+    expect(calls.count('POST', `/api/chat/conversations/${CONV}/messages`)).toBe(1)
     await userEvent.click(screen.getByRole('button', { name: 'Stop the reply' }))
     await waitFor(() => expect(calls.count('POST', `/api/chat/conversations/${CONV}/stop`)).toBe(1), { timeout: 3000 })
-    await waitFor(async () => expect((await composer()).disabled).toBe(false), { timeout: 3000 })
-    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false), { timeout: 3000 })
   })
 
   it('loads a conversation again on reload, with its reasoning and tool calls', async () => {
@@ -223,8 +251,7 @@ describe('Home is the chat', () => {
     expect(calls.calls.filter((c) => c.method !== 'GET')).toEqual([])
   })
 
-  it('keeps a message whose chat app failed to start, and sends it when asked again', async () => {
-    let sent: unknown
+  it('keeps a message whose chat app failed to start, and sends it and the next when asked again', async () => {
     api(
       { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Stopped' } },
       {
@@ -233,23 +260,73 @@ describe('Home is the chat', () => {
         'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
       },
     )
-    const fetchMock = globalThis.fetch as unknown as (input: Request) => Promise<Response>
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const req = input instanceof Request ? input : new Request(new URL(String(input), window.location.origin), init)
-      if (req.method === 'POST' && /\/messages$/.test(new URL(req.url).pathname)) {
-        sent = await req.json()
-        const r = reply('Done.')
-        return new Response(r.body as string, { headers: r.headers })
-      }
-      return fetchMock(req)
-    }) as typeof fetch
+    const sent = answerMessages((n) => `Done ${n}.`)
     renderApp('/')
     await userEvent.type(await composer(), 'First try{Enter}')
     expect(await screen.findByText('No machine has room.')).toBeTruthy()
     expect((await log()).getByText('First try')).toBeTruthy()
     await userEvent.type(await composer(), 'Second try{Enter}')
-    expect(await (await log()).findByText('Done.')).toBeTruthy()
-    expect(sent).toEqual({ text: 'Second try' })
+    expect(await (await log()).findByText('Done 2.', {}, { timeout: 3000 })).toBeTruthy()
+    expect(sent).toEqual([{ text: 'First try' }, { text: 'Second try' }])
+    expect((await log()).getByText('First try')).toBeTruthy()
+  })
+
+  it('does not send the first message again on coming back to its conversation', async () => {
+    let conv = ''
+    api({ enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
+    const sent = answerMessages(
+      () => 'Deleted.',
+      (id) => ({ id, messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Delete old files' }] }, { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Deleted.', state: 'done' }] }] }),
+    )
+    renderApp('/')
+    await userEvent.type(await composer(), 'Delete old files{Enter}')
+    expect(await (await log()).findByText('Deleted.')).toBeTruthy()
+    conv = location()
+    await userEvent.click(screen.getByRole('link', { name: 'New chat' }))
+    await waitFor(() => expect(location()).toBe('/'))
+    act(() => go(-1))
+    await waitFor(() => expect(location()).toBe(conv))
+    expect(await (await log()).findByText('Deleted.')).toBeTruthy()
+    expect(sent).toEqual([{ text: 'Delete old files' }])
+  })
+
+  it('stays in the conversation when a check of chat’s status fails', { timeout: 10_000 }, async () => {
+    let down = false
+    api(() => (down ? { status: 503, body: { title: 'The gateway is busy.' } } : { body: { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } } }))
+    answerMessages(() => 'Hi.')
+    renderApp('/')
+    await userEvent.type(await composer(), 'Hello{Enter}')
+    expect(await (await log()).findByText('Hi.')).toBeTruthy()
+    const conv = location()
+    down = true
+    await userEvent.type(await composer(), 'Again{Enter}')
+    // A 503 is tried three times, about three seconds, before it shows.
+    expect(await screen.findByText('The gateway is busy.', {}, { timeout: 6000 })).toBeTruthy()
+    expect(location()).toBe(conv)
+  })
+
+  it('starts the chat app again when it stopped under an open conversation', async () => {
+    let phase = 'Running'
+    const calls = api(
+      () => ({ body: { enabled: true, template: 'chat', app: { name: 'pi-chat', phase } } }),
+      {
+        [`GET /api/chat/conversations/${CONV}`]: { body: { id: CONV, messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Earlier question' }] }] } },
+        'POST /api/workspaces/pi-chat/start': { body: chatApp('Starting') },
+        'GET /api/workspaces/pi-chat': [{ body: chatApp('Starting') }, { body: chatApp('Running') }],
+        'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
+      },
+    )
+    const sent = answerMessages(() => 'Back again.')
+    renderApp(`/chat/${CONV}`)
+    expect(await (await log()).findByText('Earlier question')).toBeTruthy()
+    phase = 'Stopped'
+    const box = await composer()
+    await userEvent.type(box, 'Still there?')
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false), { timeout: 3000 })
+    await userEvent.type(box, '{Enter}')
+    expect(await (await log()).findByText('Back again.', {}, { timeout: 5000 })).toBeTruthy()
+    expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(1)
+    expect(sent).toEqual([{ text: 'Still there?' }])
   })
 
   it('builds with Pi from the composer’s text', async () => {
@@ -265,7 +342,8 @@ describe('Home is the chat', () => {
 describe('links in a reply', () => {
   it('opens a link into Tapas at once, and asks before any other', async () => {
     const opened = vi.spyOn(window, 'open').mockReturnValue(null)
-    const app = `${window.location.origin}/u/alice/sales/`
+    const app = `${window.location.origin}/u/${me.id}/sales/`
+    const theirs = `${window.location.origin}/u/bob-bbbbbbbb/report/`
     api(
       { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
       {
@@ -274,7 +352,7 @@ describe('links in a reply', () => {
             id: CONV,
             messages: [
               { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Build it' }] },
-              { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: `Open [Sales](${app}) or read [the docs](https://example.com/docs).`, state: 'done' }] },
+              { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: `Open [Sales](${app}) or [Bob's report](${theirs}), or read [the docs](https://example.com/docs).`, state: 'done' }] },
             ],
           },
         },
@@ -293,14 +371,23 @@ describe('links in a reply', () => {
     await userEvent.click(within(ask).getByRole('button', { name: 'Open link' }))
     expect(opened).toHaveBeenCalledWith('https://example.com/docs', '_blank', 'noreferrer')
     expect(screen.queryByRole('alertdialog')).toBeNull()
+
+    // Another person's app on this host asks too.
+    opened.mockClear()
+    await userEvent.click((await log()).getByRole('button', { name: "Bob's report" }))
+    expect(within(await screen.findByRole('alertdialog', { name: 'Open this link?' })).getByText(theirs)).toBeTruthy()
+    expect(opened).not.toHaveBeenCalled()
     opened.mockRestore()
   })
 
-  it('counts only this address as Tapas', () => {
-    expect(ownAddress('/u/alice/sales/')).toBe(true)
-    expect(ownAddress(`${window.location.origin}/u/alice/sales/`)).toBe(true)
-    expect(ownAddress('https://example.com/u/alice/sales/')).toBe(false)
-    expect(ownAddress('javascript:alert(1)')).toBe(false)
+  it('counts only this address, and the person’s own apps, as Tapas', () => {
+    expect(ownAddress('/u/u-1/sales/', 'u-1')).toBe(true)
+    expect(ownAddress(`${window.location.origin}/u/u-1/sales/`, 'u-1')).toBe(true)
+    expect(ownAddress('/apps/sales', 'u-1')).toBe(true)
+    expect(ownAddress('/u/bob-bbbbbbbb/report/', 'u-1')).toBe(false)
+    expect(ownAddress('/u/u-1/sales/', undefined)).toBe(false)
+    expect(ownAddress('https://example.com/u/u-1/sales/', 'u-1')).toBe(false)
+    expect(ownAddress('javascript:alert(1)', 'u-1')).toBe(false)
   })
 })
 

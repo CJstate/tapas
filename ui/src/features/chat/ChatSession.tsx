@@ -8,7 +8,7 @@ import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router'
-import type { LinkSafetyModalProps } from 'streamdown'
+import type { LinkSafetyConfig, LinkSafetyModalProps } from 'streamdown'
 import { getChatConversation, stopChatReply } from '../../api'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message'
@@ -19,6 +19,7 @@ import { Banner } from '../../components/Banner'
 import { Card } from '../../components/Card'
 import { Confirm } from '../../components/Confirm'
 import { ApiError, problemText } from '../../lib/http'
+import { useMe } from '../../lib/queries'
 import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
 import { useChatApp } from './queries'
@@ -61,10 +62,21 @@ function errorWords(err: Error): string {
 /**
  * Whether a link in a reply goes to Tapas itself, such as an app pi just
  * started. Those open at once, in a new tab; any other address asks first.
+ * An app's address (/u/<owner>/...) counts only when it is the person's own
+ * app: another person's app on this host runs with the viewer's session.
  */
-export function ownAddress(href: string): boolean {
+export function ownAddress(href: string, me: string | undefined): boolean {
+  let url: URL
   try {
-    return new URL(href, window.location.href).origin === window.location.origin
+    url = new URL(href, window.location.href)
+  } catch {
+    return false
+  }
+  if (url.origin !== window.location.origin) return false
+  if (!url.pathname.startsWith('/u/')) return true
+  const owner = url.pathname.split('/')[2]
+  try {
+    return me !== undefined && decodeURIComponent(owner) === me
   } catch {
     return false
   }
@@ -76,7 +88,7 @@ function LinkConfirm({ isOpen, url, onConfirm, onClose }: LinkSafetyModalProps) 
   return (
     <Confirm
       title="Open this link?"
-      body="It goes outside this platform, in a new tab."
+      body="Pi wrote this link. Check where it goes before you open it in a new tab."
       details={<code className="break-all">{url}</code>}
       confirm="Open link"
       icon={ExternalLink}
@@ -90,7 +102,11 @@ function LinkConfirm({ isOpen, url, onConfirm, onClose }: LinkSafetyModalProps) 
   )
 }
 
-const LINKS = { enabled: true, onLinkCheck: ownAddress, renderModal: (p: LinkSafetyModalProps) => <LinkConfirm {...p} /> }
+/** How links in replies and reasoning open, for the signed-in person. */
+function useLinks(): LinkSafetyConfig {
+  const me = useMe().data?.id
+  return useMemo(() => ({ enabled: true, onLinkCheck: (href: string) => ownAddress(href, me), renderModal: (p: LinkSafetyModalProps) => <LinkConfirm {...p} /> }), [me])
+}
 
 /** A tool call's result as pi gave it to the model: its text blocks, else the whole value. */
 function outputOf(p: DynamicToolUIPart): unknown {
@@ -103,7 +119,7 @@ function outputOf(p: DynamicToolUIPart): unknown {
   return p.output
 }
 
-function Parts({ message, streaming }: { message: UIMessage; streaming: boolean }) {
+function Parts({ message, streaming, links }: { message: UIMessage; streaming: boolean; links: LinkSafetyConfig }) {
   return (
     <>
       {message.parts.map((p, i) => {
@@ -115,7 +131,7 @@ function Parts({ message, streaming }: { message: UIMessage; streaming: boolean 
                 {p.text}
               </p>
             ) : (
-              <MessageResponse key={key} plugins={{ code: tapasCode }} linkSafety={LINKS}>
+              <MessageResponse key={key} plugins={{ code: tapasCode }} linkSafety={links}>
                 {p.text}
               </MessageResponse>
             )
@@ -123,7 +139,7 @@ function Parts({ message, streaming }: { message: UIMessage; streaming: boolean 
             return (
               <Reasoning key={key} isStreaming={streaming && p.state === 'streaming'} defaultOpen={false}>
                 <ReasoningTrigger />
-                <ReasoningContent>{p.text}</ReasoningContent>
+                <ReasoningContent linkSafety={links}>{p.text}</ReasoningContent>
               </Reasoning>
             )
           case 'dynamic-tool':
@@ -160,6 +176,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
     [id],
   )
   const chat = useChat({ id, transport })
+  const links = useLinks()
   const { messages, setMessages, sendMessage, status, error } = chat
   // The last reply announced to screen readers (see below).
   const announced = useRef<string>(undefined)
@@ -190,26 +207,35 @@ export default function ChatSession({ id, first, onControls }: Props) {
     setLoaded(true)
   }, [history.data, loaded, setMessages])
 
-  // A message waits here until the app runs and the history is in, then goes.
-  // The first message starts here; one sent after a failed start tries again.
-  const [pending, setPending] = useState<string | undefined>(first)
+  // Messages wait here until the app runs and the history is in, then go
+  // one at a time, each after the reply before it. The first message starts
+  // here; one sent after a failed start waits behind it, and both go.
+  const [pending, setPending] = useState<string[]>(first === undefined ? [] : [first])
+  const sending = useRef(false)
+  const [done, setDone] = useState(0)
   useEffect(() => {
-    if (pending === undefined || !ready || !loaded) return
-    setPending(undefined)
-    void sendMessage({ text: pending })
-  }, [pending, ready, loaded, sendMessage])
+    if (pending.length === 0 || !ready || !loaded || sending.current) return
+    const [next, ...rest] = pending
+    sending.current = true
+    setPending(rest)
+    void sendMessage({ text: next }).finally(() => {
+      sending.current = false
+      setDone((n) => n + 1)
+    })
+  }, [pending, ready, loaded, sendMessage, done])
 
   const failed = app.state.phase === 'failed'
   const streaming = status === 'submitted' || status === 'streaming'
-  const busy = streaming || (!failed && (pending !== undefined || !loaded)) || (!fresh && history.isError)
+  const busy = streaming || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
 
   const controls = useRef<ChatControls>(null!)
   controls.current = {
     busy,
     streaming,
     send: (text) => {
-      setPending(text)
-      if (failed) void app.ensure({ create: true })
+      setPending((p) => [...p, text])
+      // The app may have stopped since the last message: it is started again first.
+      void app.ensure({ create: fresh })
     },
     stop: () => {
       // Pi stops, and the stream ends with its finish.
@@ -238,8 +264,8 @@ export default function ChatSession({ id, first, onControls }: Props) {
     setSaid(text ? `pi replied: ${text.slice(0, 300)}` : 'pi replied.')
   }, [streaming, lastReply])
 
-  // A waiting message is shown as it will be.
-  const shown: UIMessage[] = pending === undefined ? messages : [...messages, { id: 'pending', role: 'user', parts: [{ type: 'text', text: pending }] }]
+  // Waiting messages are shown as they will be.
+  const shown: UIMessage[] = [...messages, ...pending.map((text, i): UIMessage => ({ id: `pending-${i}`, role: 'user', parts: [{ type: 'text', text }] }))]
   const last = shown.at(-1)
   const missing = history.error instanceof ApiError && history.error.status === 404
 
@@ -252,7 +278,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
             .map((m) => (
               <Message key={m.id} from={m.role as 'user' | 'assistant'}>
                 <MessageContent>
-                  <Parts message={m} streaming={streaming && m === last} />
+                  <Parts message={m} streaming={streaming && m === last} links={links} />
                 </MessageContent>
               </Message>
             ))}
@@ -275,7 +301,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
           {history.isError && !missing && <Banner tone="err" title={problemText(history.error)} />}
           {error && <Banner tone="err" title={errorWords(error)} />}
         </ConversationContent>
-        <ConversationScrollButton />
+        <ConversationScrollButton aria-label="Scroll to the latest message" />
       </Conversation>
       <p className="sr-only" aria-live="polite">
         {said}

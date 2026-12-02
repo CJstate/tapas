@@ -201,7 +201,7 @@ function stepRecords(text: string): StepLogRecord[] {
   return out
 }
 
-const templatesQuery = {
+export const templatesQuery = {
   queryKey: keys.templates,
   queryFn: async () => (await listTemplates({ throwOnError: true })).data,
 }

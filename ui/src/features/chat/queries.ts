@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 import { getChatStatus, startWorkspace, type ChatStatus, type Workspace } from '../../api'
 import { problemText } from '../../lib/http'
-import { keys, useCreateWorkspace, useWorkspace } from '../../lib/queries'
+import { keys, templatesQuery, useCreateWorkspace, useWorkspace } from '../../lib/queries'
 
 export const chatStatusKey = ['chat', 'status'] as const
 
@@ -23,6 +23,8 @@ export const CHAT_APP_NAME = 'pi chat'
 
 export type ChatAppState =
   | { phase: 'idle' }
+  /** Asking whether the app runs, before a message goes. */
+  | { phase: 'checking' }
   | { phase: 'starting'; ws?: Workspace }
   | { phase: 'ready' }
   | { phase: 'failed'; message: string; ws?: Workspace }
@@ -30,8 +32,8 @@ export type ChatAppState =
 /**
  * The person's chat app, made ready on demand: created when they have none,
  * started when it is stopped, then followed until it runs. Opening Home
- * starts nothing; `ensure` runs on the first message, or on loading a
- * conversation, which needs the app.
+ * starts nothing; `ensure` runs on loading a conversation, which needs the
+ * app, and before each message, since the app may have stopped since.
  */
 export function useChatApp() {
   const qc = useQueryClient()
@@ -53,7 +55,7 @@ export function useChatApp() {
 
   /** Makes the app ready. create false (a reloaded conversation) does not create one: with none, there is no such conversation. */
   const ensure = useCallback(async ({ create }: { create: boolean }) => {
-    setState({ phase: 'starting' })
+    setState({ phase: 'checking' })
     try {
       const s = await qc.fetchQuery({ queryKey: chatStatusKey, queryFn: fetchStatus, staleTime: 0 })
       if (!s.enabled || !s.template) {
@@ -69,12 +71,17 @@ export function useChatApp() {
         setState({ phase: 'failed', message: 'There is no such conversation.' })
         return
       }
+      // Not followed until the start answers: the app's cached state may still say Running.
+      setName('')
+      setState({ phase: 'starting' })
       if (target) {
         const ws = (await startWorkspace({ path: { name: target }, throwOnError: true })).data
         qc.setQueryData(keys.workspace(target), ws)
         void qc.invalidateQueries({ queryKey: keys.workspaces, exact: true })
       } else {
-        target = (await createApp.mutateAsync({ displayName: CHAT_APP_NAME, template: s.template })).name
+        // The template's starter project, when it has one, is the folder pi works in.
+        const tpl = (await qc.fetchQuery(templatesQuery)).items?.find((t) => t.name === s.template)
+        target = (await createApp.mutateAsync({ displayName: CHAT_APP_NAME, template: s.template, ...(tpl?.sample ? { sample: true } : {}) })).name
       }
       setName(target)
     } catch (err) {

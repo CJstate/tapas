@@ -185,6 +185,9 @@ type Workspaces struct {
 	urls  config.URLs
 	// envs copies in the environment a new app picks.
 	envs *environments.API
+	// holdConversation takes a chat conversation from chat before a pi
+	// terminal app that continues it starts (SetConversationHold).
+	holdConversation ConversationHold
 	// cfg is what the routes Register adds besides these are wired with.
 	cfg Config
 }
@@ -588,6 +591,9 @@ type appRequest struct {
 	environment *environments.EnvironmentPick
 	// agentPrompt is the first prompt of a coding-agent app; "" for none.
 	agentPrompt string
+	// agentConversation is the chat conversation a pi terminal app
+	// continues; "" for none. Only OpenConversation sets it.
+	agentConversation string
 	// folders are what a locked coding agent is to open besides its
 	// project, not yet checked; create has made sure its owner asks.
 	folders []model.FolderGrant
@@ -741,13 +747,14 @@ func (s *Workspaces) check(ctx context.Context, u authz.Principal, b appRequest)
 	if err != nil {
 		return nil, err
 	}
-	if b.agentPrompt != "" && !t.Spec.AgentModel {
+	if (b.agentPrompt != "" || b.agentConversation != "") && !t.Spec.AgentModel {
 		return nil, problem.FieldError("agentPrompt", reasons.MsgAgentPromptNotTaken)
 	}
 	app := &model.App{
 		Name: name, Owner: u.ID, DisplayName: b.displayName, Template: b.template,
 		File: file, Sample: b.sample, Command: run.command, Image: run.image, Port: run.port,
 		APIAccess: b.apiAccess, IdleStopMinutes: idle, Source: b.source, AgentPrompt: b.agentPrompt,
+		AgentConversation: b.agentConversation,
 	}
 	app.Size, app.Resources = sz.Stored()
 	if len(b.folders) > 0 {

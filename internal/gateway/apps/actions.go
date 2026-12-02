@@ -30,6 +30,14 @@ func (s *Workspaces) setPaused(ctx context.Context, app *model.App, paused bool)
 	if app.Paused == paused {
 		return app, nil
 	}
+	// A pi terminal app that continues a chat conversation takes it from
+	// chat first: chat's pi for it is stopped, and none starts while the
+	// app runs. Refused while a chat reply streams.
+	if !paused && app.AgentConversation != "" && s.holdConversation != nil {
+		if err := s.holdConversation(ctx, app); err != nil {
+			return nil, err
+		}
+	}
 	byAdmin := paused && app.Owner != authn.User(ctx).ID
 	return s.updateApp(ctx, app, func(a *model.App) { a.Paused, a.StoppedByAdmin = paused, byAdmin })
 }

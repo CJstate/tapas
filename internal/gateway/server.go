@@ -362,7 +362,13 @@ func NewServer(cfg Config) *Server {
 	if chatAddr == nil && cfg.Executor != nil {
 		chatAddr = cfg.Executor.Addr
 	}
-	(&chat.API{DB: cfg.Store, Off: cfg.ChatOff, Roles: cfg.Roles, Addr: chatAddr, Activity: cfg.Activity, Streams: logStreams}).Register(api)
+	chatAPI := &chat.API{DB: cfg.Store, Off: cfg.ChatOff, Roles: cfg.Roles, Addr: chatAddr, Activity: cfg.Activity, Streams: logStreams, Terminals: ws}
+	if cfg.Executor != nil {
+		chatAPI.Observe = cfg.Executor.Observe
+	}
+	chatAPI.Register(api)
+	// A pi terminal app opened from a conversation takes it from chat when it starts.
+	ws.SetConversationHold(chatAPI.Hold)
 	st := &storage.API{
 		DB: cfg.Store, Spec: cfg.Storage, Cluster: cfg.Cluster, Sizes: cfg.Sizes, Namespaces: nss, Roles: cfg.Roles,
 		Usage: cfg.Usage, Groups: cfg.Groups, Now: now, Upload: files.UploadLimits{Bytes: limits.UploadBytes, Entries: limits.UploadFiles}, UploadReadTimeout: limits.UploadReadTimeout.Duration,

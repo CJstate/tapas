@@ -35,6 +35,7 @@ import (
 	"github.com/nebari-dev/javo/internal/chatbridge"
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/controller/workspace"
+	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/problem"
 	"github.com/nebari-dev/javo/internal/gateway/streams"
@@ -68,6 +69,13 @@ type API struct {
 	// Activity records chat as use of the chat app, for "Stop when idle".
 	// Nil records nothing.
 	Activity *activity.Tracker
+	// Observe says whether an app's workload is still there (the
+	// executor's), so a terminal app that is stopping still holds its
+	// conversation until its pod is gone. Nil trusts the app's status.
+	Observe func(ctx context.Context, ref workload.Ref) (*workload.State, error)
+	// Terminals opens a conversation in a pi terminal app. Nil answers
+	// that route with 503.
+	Terminals Terminals
 	// Client calls the chat app. Nil is a client of its own.
 	Client *http.Client
 	Log    *slog.Logger
@@ -88,6 +96,20 @@ type ChatStatus struct {
 	// App is the person's chat app, the running one first; absent when they
 	// have none.
 	App *ChatAppState `json:"app,omitempty"`
+}
+
+// Terminals starts the pi terminal app that continues a conversation
+// (apps.Workspaces).
+type Terminals interface {
+	OpenConversation(ctx context.Context, id, title, folder string) (*apps.Workspace, error)
+}
+
+// ChatTerminal is the pi terminal app a conversation continues in.
+type ChatTerminal struct {
+	Name        string `json:"name" doc:"The app's short name, as in /api/workspaces/{name}"`
+	DisplayName string `json:"displayName"`
+	Phase       string `json:"phase"`
+	Holds       bool   `json:"holds" doc:"The app is not stopped: it has the conversation, and chat only shows it. Stop the app to send messages here again."`
 }
 
 // ChatAppState is the person's chat app.
@@ -139,6 +161,9 @@ type ChatHistory struct {
 	// Replying is a reply streaming now: the messages end with the one it
 	// answers, and GET .../stream follows the reply from its start.
 	Replying bool `json:"replying,omitempty" doc:"A reply is streaming now. The messages end with the one it answers; GET .../stream follows the reply from its start."`
+	// Terminal is the pi terminal app the conversation continues in, when
+	// one was opened from it.
+	Terminal *ChatTerminal `json:"terminal,omitempty"`
 }
 
 // partTypes are the message parts passed on; others are left out.
@@ -168,6 +193,10 @@ type listOutput struct {
 	Body         struct {
 		Items []ChatConversation `json:"items"`
 	}
+}
+
+type terminalOutput struct {
+	Body apps.Workspace
 }
 
 type historyOutput struct {
@@ -253,6 +282,14 @@ func (a *API) Register(api huma.API) {
 		Description: "Pi stops, and the reply's stream ends with its finish. Nothing streaming is not an error.",
 		Errors:      []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
 	}, a.stop)
+	huma.Register(api, huma.Operation{
+		OperationID: "openChatInTerminal", Method: http.MethodPost, Path: Route + "/conversations/{id}/terminal",
+		Summary: "Continue a conversation in a pi terminal app", Tags: tags,
+		Description: "Starts your pi terminal app that continues the conversation, and makes it when you have none. " +
+			"Chat's pi for the conversation is stopped first, and until the app is stopped the conversation is shown here " +
+			"but takes no message (409, reason ChatHeld). Refused while a reply streams.",
+		Errors: []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway, http.StatusServiceUnavailable},
+	}, a.terminal)
 }
 
 // chatProblem is a chat problem whose reason is its message code
@@ -274,16 +311,20 @@ type target struct {
 // the running one first. It never looks at anyone else's apps. Nil when
 // they have none.
 func (a *API) findApp(ctx context.Context) (*model.App, *model.Template, error) {
-	owner := authn.User(ctx).ID
-	apps, err := a.DB.Apps().List(ctx, owner, false)
+	return a.findAppOf(ctx, authn.User(ctx).ID)
+}
+
+// findAppOf finds owner's chat app, as findApp.
+func (a *API) findAppOf(ctx context.Context, owner string) (*model.App, *model.Template, error) {
+	owned, err := a.DB.Apps().List(ctx, owner, false)
 	if err != nil {
 		return nil, nil, problem.Internal("listing apps", err)
 	}
 	kinds := map[string]*model.Template{}
 	var found *model.App
 	var tpl *model.Template
-	for i := range apps {
-		app := &apps[i]
+	for i := range owned {
+		app := &owned[i]
 		if app.Owner != owner {
 			continue
 		}
@@ -335,6 +376,11 @@ func (a *API) chatApp(ctx context.Context) (target, error) {
 	case found.Status.Phase != "Running":
 		return target{}, chatProblem(http.StatusConflict, reasons.MsgChatNotRunning)
 	}
+	return a.targetOf(ctx, found, tpl)
+}
+
+// targetOf is where the bridge of the running chat app found listens.
+func (a *API) targetOf(ctx context.Context, found *model.App, tpl *model.Template) (target, error) {
 	addr, err := a.Addr(ctx, workspace.RefOf(found), workspace.AppPortOf(found, tpl))
 	if err != nil {
 		a.Log.Warn("chat app address", "app", found.ID, "error", err)
@@ -412,6 +458,8 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 	var e chatbridge.Error
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
 	switch e.Code {
+	case chatbridge.CodeHeld:
+		return nil, errHeld
 	case chatbridge.CodeNotFound:
 		return nil, chatProblem(http.StatusNotFound, reasons.MsgChatNotFound)
 	case chatbridge.CodeBusy:
@@ -466,7 +514,17 @@ func (a *API) get(ctx context.Context, in *idInput) (*historyOutput, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := a.call(ctx, t, http.MethodGet, "/v1/conversations/"+in.ID, nil)
+	term, err := a.terminalOf(ctx, t.app.Owner, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	// A conversation a terminal app holds is read from its file: no pi
+	// of chat's is started for it.
+	path := "/v1/conversations/" + in.ID
+	if term != nil && term.Holds {
+		path += "/saved"
+	}
+	resp, err := a.callFree(ctx, t, http.MethodGet, path, nil, in.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -474,7 +532,7 @@ func (a *API) get(ctx context.Context, in *idInput) (*historyOutput, error) {
 	if err := decode(resp, &h); err != nil {
 		return nil, err
 	}
-	out := &historyOutput{CacheControl: "no-store", Body: ChatHistory{ID: in.ID, Messages: []ChatMessage{}, Replying: h.Replying}}
+	out := &historyOutput{CacheControl: "no-store", Body: ChatHistory{ID: in.ID, Messages: []ChatMessage{}, Replying: h.Replying, Terminal: term}}
 	for _, m := range h.Messages {
 		if m.Role != "user" && m.Role != "assistant" {
 			continue
@@ -520,7 +578,13 @@ func (a *API) send(ctx context.Context, in *sendInput) (*huma.StreamResponse, er
 	if err != nil {
 		return nil, err
 	}
-	resp, err := a.call(ctx, t, http.MethodPost, "/v1/conversations/"+in.ID+"/messages", chatbridge.SendBody{Text: in.Body.Text})
+	switch term, err := a.terminalOf(ctx, t.app.Owner, in.ID); {
+	case err != nil:
+		return nil, err
+	case term != nil && term.Holds:
+		return nil, heldProblem(term)
+	}
+	resp, err := a.callFree(ctx, t, http.MethodPost, "/v1/conversations/"+in.ID+"/messages", chatbridge.SendBody{Text: in.Body.Text}, in.ID)
 	if err != nil {
 		return nil, err
 	}

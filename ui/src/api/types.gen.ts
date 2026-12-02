@@ -491,6 +491,7 @@ export type ChatHistory = {
      * A reply is streaming now. The messages end with the one it answers; GET .../stream follows the reply from its start.
      */
     replying?: boolean;
+    terminal?: ChatTerminal;
 };
 
 export type ChatMessage = {
@@ -516,6 +517,19 @@ export type ChatStatus = {
      */
     enabled: boolean;
     template?: string;
+};
+
+export type ChatTerminal = {
+    displayName: string;
+    /**
+     * The app is not stopped: it has the conversation, and chat only shows it. Stop the app to send messages here again.
+     */
+    holds: boolean;
+    /**
+     * The app's short name, as in /api/workspaces/{name}
+     */
+    name: string;
+    phase: string;
 };
 
 export type ChatUsage = {
@@ -4795,6 +4809,60 @@ export type ResumeChatReplyResponses = {
 };
 
 export type ResumeChatReplyResponse = ResumeChatReplyResponses[keyof ResumeChatReplyResponses];
+
+export type OpenChatInTerminalData = {
+    body?: never;
+    path: {
+        /**
+         * The conversation's id: a UUID in lower case. A new id starts a new conversation.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/chat/conversations/{id}/terminal';
+};
+
+export type OpenChatInTerminalErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+    /**
+     * Bad Gateway
+     */
+    502: ErrorModel;
+    /**
+     * Service Unavailable
+     */
+    503: ErrorModel;
+};
+
+export type OpenChatInTerminalError = OpenChatInTerminalErrors[keyof OpenChatInTerminalErrors];
+
+export type OpenChatInTerminalResponses = {
+    /**
+     * OK
+     */
+    200: Workspace;
+};
+
+export type OpenChatInTerminalResponse = OpenChatInTerminalResponses[keyof OpenChatInTerminalResponses];
 
 export type GetChatStatusData = {
     body?: never;

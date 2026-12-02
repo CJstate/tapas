@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -268,6 +269,69 @@ func (s *Workspaces) buildWithAgent(ctx context.Context, in *agentBuildInput) (*
 			continue
 		}
 		return out, err
+	}
+	return nil, problem.New(http.StatusConflict, reasons.Msg(reasons.MsgSampleNameTaken))
+}
+
+// ConversationHold takes the chat conversation app continues
+// (model.App.AgentConversation) from its owner's chat, before app starts:
+// chat.API.Hold. An error refuses the start.
+type ConversationHold func(ctx context.Context, app *model.App) error
+
+// SetConversationHold sets how a pi terminal app that continues a chat
+// conversation takes it from chat when it starts. The chat API is built
+// after the app API, so it is set once both are.
+func (s *Workspaces) SetConversationHold(h ConversationHold) { s.holdConversation = h }
+
+// OpenConversation starts the caller's pi terminal app that continues chat
+// conversation id, and makes one, named after title, in folder (relative
+// to the home) when they have none. Either way chat's pi for it is stopped
+// first (SetConversationHold). The chat routes call it.
+func (s *Workspaces) OpenConversation(ctx context.Context, id, title, folder string) (*Workspace, error) {
+	if err := personOnly(ctx); err != nil {
+		return nil, err
+	}
+	u := authn.User(ctx)
+	apps, err := s.db.Apps().List(ctx, u.ID, false)
+	if err != nil {
+		return nil, problem.Internal("list apps", err)
+	}
+	for i := range apps {
+		app := &apps[i]
+		if app.Owner != u.ID || app.AgentConversation != id {
+			continue
+		}
+		s.keepNebi(ctx, app)
+		if app, err = s.setPaused(ctx, app, false); err != nil {
+			return nil, err
+		}
+		out, err := s.output(ctx, app)
+		if err != nil {
+			return nil, err
+		}
+		return &out.Body, nil
+	}
+	t, err := templates.Usable(ctx, s.db.Templates(), s.Roles, u, s.cfg.Agent.Template)
+	if err != nil || !t.Spec.AgentModel {
+		return nil, problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgAgentUnavailable))
+	}
+	// Made running: chat lets go of the conversation first.
+	if s.holdConversation != nil {
+		if err := s.holdConversation(ctx, &model.App{Owner: u.ID, AgentConversation: id}); err != nil {
+			return nil, err
+		}
+	}
+	base := naming.PromptTitle(cmp.Or(strings.TrimSpace(model.PrintableText(title)), "pi chat"))
+	for n := 1; n <= templates.MaxSampleNames; n++ {
+		out, err := s.createFor(ctx, u, appRequest{displayName: templates.SampleName(base, n), template: t.Name, file: folder, agentConversation: id})
+		var taken nameTaken
+		if errors.As(err, &taken) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &out.Body, nil
 	}
 	return nil, problem.New(http.StatusConflict, reasons.Msg(reasons.MsgSampleNameTaken))
 }

@@ -1316,6 +1316,9 @@
           "replying": {
             "description": "A reply is streaming now. The messages end with the one it answers; GET .../stream follows the reply from its start.",
             "type": "boolean"
+          },
+          "terminal": {
+            "$ref": "#/components/schemas/ChatTerminal"
           }
         },
         "required": [
@@ -1387,6 +1390,32 @@
         },
         "required": [
           "enabled"
+        ],
+        "type": "object"
+      },
+      "ChatTerminal": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "holds": {
+            "description": "The app is not stopped: it has the conversation, and chat only shows it. Stop the app to send messages here again.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The app's short name, as in /api/workspaces/{name}",
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "displayName",
+          "phase",
+          "holds"
         ],
         "type": "object"
       },
@@ -10551,6 +10580,111 @@
           }
         },
         "summary": "Follow the reply that is streaming, from its start",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/conversations/{id}/terminal": {
+      "post": {
+        "description": "Starts your pi terminal app that continues the conversation, and makes it when you have none. Chat's pi for the conversation is stopped first, and until the app is stopped the conversation is shown here but takes no message (409, reason ChatHeld). Refused while a reply streams.",
+        "operationId": "openChatInTerminal",
+        "parameters": [
+          {
+            "description": "The conversation's id: a UUID in lower case. A new id starts a new conversation.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The conversation's id: a UUID in lower case. A new id starts a new conversation.",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workspace"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Continue a conversation in a pi terminal app",
         "tags": [
           "chat"
         ]

@@ -25,7 +25,7 @@ export default function ChatHistory() {
   }, [ready, open, refetch])
 
   let body
-  if (app.state.phase === 'starting') {
+  if (app.state.phase === 'starting' || app.state.phase === 'checking') {
     body = <p className="muted small">Starting your chat app. This takes a minute the first time.</p>
   } else if (reason === Reason.NotRunning) {
     body = (

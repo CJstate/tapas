@@ -537,10 +537,13 @@ describe('past conversations', () => {
 
   it('says they are kept while the chat app is stopped, and starts it on ask', async () => {
     let phase = 'Stopped'
+    // Holds the status check after Start is clicked, so the sheet can be seen in between.
+    let held: Promise<unknown> | undefined
+    let release = () => {}
     const calls = api(
       { enabled: true, template: 'chat' },
       {
-        'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', app: { name: 'pi-chat', phase } } }),
+        'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', app: { name: 'pi-chat', phase } }, hold: held }),
         'GET /api/chat/conversations': () =>
           phase === 'Running' ? { body: { items } } : { status: 409, body: { title: 'Your chat app is not running.', reason: 'ChatNotRunning' } },
         'POST /api/workspaces/pi-chat/start': () => {
@@ -555,7 +558,12 @@ describe('past conversations', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Past conversations' }))
     const sheet = await screen.findByRole('dialog', { name: 'Conversations' })
     expect(await within(sheet).findByText(/conversations are kept/)).toBeTruthy()
+    held = new Promise((r) => (release = () => r(undefined)))
     await userEvent.click(within(sheet).getByRole('button', { name: 'Start your chat app' }))
+    // While its status is checked, the sheet says it is starting: there is no second Start.
+    expect(await within(sheet).findByText(/Starting your chat app/)).toBeTruthy()
+    expect(within(sheet).queryByRole('button', { name: 'Start your chat app' })).toBeNull()
+    release()
     expect(await within(sheet).findByText('Chart sales by month', {}, { timeout: 3000 })).toBeTruthy()
     expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(1)
   })

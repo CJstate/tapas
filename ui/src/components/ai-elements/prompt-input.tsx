@@ -780,7 +780,7 @@ export const PromptInput = ({
         {...props}
       >
         <InputGroup
-          // Never dimmed as a whole: a locked text box dims itself (pages.css), and Stop beside it stays clear.
+          // Never dimmed as a whole: the text box stays usable while pi replies, and Stop beside it stays clear.
           className="overflow-hidden bg-card has-disabled:bg-card has-disabled:opacity-100 dark:bg-card dark:has-disabled:bg-card"
         >
           {children}

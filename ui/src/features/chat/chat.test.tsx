@@ -534,6 +534,19 @@ describe('a conversation that goes wrong, or is reloaded mid-reply', () => {
     expect(await (await log()).findByText('Fried dough.')).toBeTruthy()
   })
 
+  it('says a conversation could not load, and loads it on ask', async () => {
+    api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: [{ status: 502, body: { title: 'Your chat app did not answer. Try again in a moment.', reason: 'ChatUnavailable' } }, conv([asked, answered])],
+    })
+    renderApp(`/chat/${CONV}`)
+    expect(await screen.findByText(/did not answer/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await (await log()).findByText('Small plates.')).toBeTruthy()
+    expect(screen.queryByText(/did not answer/)).toBeNull()
+    await userEvent.type(await composer(), 'More')
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false))
+  })
+
   it('follows the reply another tab is streaming', async () => {
     api(running, {
       [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),

@@ -388,7 +388,13 @@ export default function ChatSession({ id, first, onControls }: Props) {
               <Link to="/">Start a new chat</Link>
             </Banner>
           )}
-          {history.isError && !missing && <Banner tone="err" title={problemText(history.error)} />}
+          {history.isError && !missing && (
+            <Banner tone="err" title={problemText(history.error)}>
+              <Button size="sm" disabled={history.isFetching} onClick={() => void history.refetch()}>
+                Try again
+              </Button>
+            </Banner>
+          )}
           {failure && (
             <Banner tone="err" title={failure.text}>
               <Button size="sm" onClick={act}>

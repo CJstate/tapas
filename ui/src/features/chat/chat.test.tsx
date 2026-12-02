@@ -427,7 +427,14 @@ describe('links in a reply', () => {
     expect(ownAddress('/u/u-1/sales/', undefined)).toBe(false)
     expect(ownAddress('https://example.com/u/u-1/sales/', 'u-1')).toBe(false)
     expect(ownAddress('javascript:alert(1)', 'u-1')).toBe(false)
+    // The gateway routes on the decoded path, so an escaped /u/ is an app's address too.
+    expect(ownAddress('/%75/bob-bbbbbbbb/report/', 'u-1')).toBe(false)
+    expect(ownAddress('/%75/u-1/sales/', 'u-1')).toBe(true)
+    expect(ownAddress('/u/u-1%2F..%2Fbob-bbbbbbbb/report/', 'u-1')).toBe(false)
+    expect(ownAddress('/u/u-1/../bob-bbbbbbbb/report/', 'u-1')).toBe(false)
+    expect(ownAddress('/%E0%A4%A/', 'u-1')).toBe(false)
   })
+
 })
 
 const conv = (messages: object[], replying = false) => ({ body: { id: CONV, messages, ...(replying ? { replying: true } : {}) } })

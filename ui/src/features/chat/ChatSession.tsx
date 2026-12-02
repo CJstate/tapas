@@ -68,19 +68,19 @@ function errorWords(err: Error): string {
  */
 export function ownAddress(href: string, me: string | undefined): boolean {
   let url: URL
+  let path: string
   try {
     url = new URL(href, window.location.href)
+    // The gateway routes on the decoded path: /%75/bob/ is bob's app.
+    path = decodeURIComponent(url.pathname)
   } catch {
     return false
   }
   if (url.origin !== window.location.origin) return false
-  if (!url.pathname.startsWith('/u/')) return true
-  const owner = url.pathname.split('/')[2]
-  try {
-    return me !== undefined && decodeURIComponent(owner) === me
-  } catch {
-    return false
-  }
+  // An escaped slash or a dot segment once decoded is not a plain address.
+  if (/%2f|%5c/i.test(url.pathname) || /(^|\/)\.\.?(\/|$)/.test(path)) return false
+  if (!path.startsWith('/u/')) return true
+  return me !== undefined && path.split('/')[2] === me
 }
 
 /** Any other address asks first, in the app's own confirmation, which names where it goes. */

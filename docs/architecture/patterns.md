@@ -89,10 +89,10 @@ The agent token janitor, `agenttoken.Broker.RunJanitor(ctx, first, every)`, take
 
 **Confirmed:** 2026-12-01 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
 
-### A database backup is one file: `javo-*.db` from `VACUUM INTO` with SQLite, `javo-*.dump` from the chart's `pg_dump --format=custom` with Postgres. Every copy to the bucket goes through `backup.DatabaseCopier.copy`, which streams the file as it is; code that opens a backup as a store works on a scratch copy beside it, a check that only reads opens the file itself read-only, and neither changes the backup
-`internal/store/backup.go:31-52`, `:132-160`, `:281-305`, `internal/backup/dbcopy.go:107-127`, `deploy/helm/javo/templates/backup.yaml:84-88`
+### A database backup is one file: `javo-*.db` from `VACUUM INTO` with SQLite, `javo-*.dump` from the chart's `pg_dump --format=custom` with Postgres, and neither holds a row of the offline-token tables: SQLite's are emptied and vacuumed in the file under its `.partial` name before the rename (`stripOfflineTokens`), so the strip is part of writing the backup and never changes a finished one, and `pg_dump` leaves their data out (`--exclude-table-data`). Every copy to the bucket goes through `backup.DatabaseCopier.copy`, which streams the file as it is once a SQLite file has passed `store.CheckNoOfflineTokens`; code that opens a backup as a store works on a scratch copy beside it, a check that only reads (`checkSQLiteFile`, `CheckNoOfflineTokens`) opens the file itself read-only, and neither changes the backup
+`internal/store/backup.go:31-59` (`Backup`, `vacuumInto`), `:138-169` (`ReadBackup`), `:221-270` (`stripOfflineTokens`), `:361-427` (`checkSQLiteFile`, `CheckNoOfflineTokens`), `internal/backup/dbcopy.go:108-162`, `deploy/helm/javo/templates/backup.yaml:84-93`
 
-**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md); the strip and the read-only check 2026-12-02
 
 ### The agent-facing MCP server is go-sdk Streamable HTTP on the outer mux outside `/api/`, behind `http.NewCrossOriginProtection`; a failed tool call is an `isError` result with a `reasons` text, never a Go error or a 5xx; a tool answer is capped at 1 MiB
 `internal/gateway/server.go:368-370`, `internal/gateway/mcp.go:43-52`, `internal/mcp/server.go:82-98`, `:360-390`

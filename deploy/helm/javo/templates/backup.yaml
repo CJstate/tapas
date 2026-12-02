@@ -84,7 +84,11 @@ spec:
                 - |
                   set -eu
                   file=/backups/javo-$(date -u +%Y%m%dT%H%M%SZ).dump
-                  pg_dump --format=custom --file="$file.partial" "$JAVO_DSN"
+                  # No backup holds a stored agent token: the two tables that
+                  # hold them are dumped without their rows.
+                  pg_dump --format=custom --exclude-table-data=person_offline_tokens \
+                    --exclude-table-data=person_offline_revocations \
+                    --file="$file.partial" "$JAVO_DSN"
                   mv "$file.partial" "$file"
                   ls -1 /backups/javo-*.dump | sort -r | tail -n +{{ add (int $b.keep) 1 }} | xargs -r rm -f
               env:

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -31,7 +32,9 @@ type backuper func(ctx context.Context, file string) error
 // Backup writes a consistent copy of the live database to file, which must
 // not exist. With SQLite it is one `VACUUM INTO` (a read transaction, so
 // writers keep going); the copy is written under a temporary name and renamed,
-// so a crash never leaves a half-written file under the final name. Postgres
+// so a crash never leaves a half-written file under the final name. The copy
+// holds no offline token: both token tables are emptied and vacuumed in it
+// before the rename, and when that fails no file is written (Q81). Postgres
 // backups are `pg_dump`, run by the chart's CronJob (site/src/content/docs/admin/backups.mdx).
 func (s *Store) Backup(ctx context.Context, file string) error { return s.backup(ctx, file) }
 
@@ -40,16 +43,86 @@ func (s *Store) vacuumInto(ctx context.Context, file string) error {
 		return fmt.Errorf("store: backup: %s already exists", file)
 	}
 	partial := file + ".partial"
+	done, err := writingPartial(partial)
+	if err != nil {
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	defer done()
 	_ = os.Remove(partial)
 	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", partial); err != nil {
 		_ = os.Remove(partial)
 		return fmt.Errorf("store: backup: %w", err)
 	}
+	if err := stripOfflineTokens(ctx, partial); err != nil {
+		_ = os.Remove(partial)
+		return fmt.Errorf("store: backup: emptying the stored agent tokens: %w", err)
+	}
+	backupStripped(partial)
 	if err := os.Rename(partial, file); err != nil {
 		_ = os.Remove(partial)
 		return fmt.Errorf("store: backup: %w", err)
 	}
 	return nil
+}
+
+// backupStripped is called by vacuumInto between the strip and the rename;
+// tests replace it to run a second backup at that moment.
+var backupStripped = func(partial string) {}
+
+// stalePartial is the name of a .partial file a scheduled backup writes
+// (BackupName plus ".partial"). One left behind by a process that died
+// before the strip holds every stored token.
+const stalePartial = backupPrefix + "*" + backupSuffix + ".partial"
+
+// partials are the .partial files backups in this process are writing now.
+var partials = struct {
+	sync.Mutex
+	writing map[string]bool
+}{writing: map[string]bool{}}
+
+// writingPartial records that a backup is about to write partial, and
+// removes from its directory every stale .partial named like a scheduled
+// backup's (and its -journal) that no backup in this process is writing.
+// Nothing else in the directory is touched. done forgets partial again.
+// It refuses when a backup in this process is already writing partial, and
+// an error otherwise means a stale file could not be removed; it names the
+// file.
+func writingPartial(partial string) (done func(), err error) {
+	partials.Lock()
+	defer partials.Unlock()
+	// Names have one-second resolution, so "Back up now" on a cron tick can
+	// name the same file: the second would write over the first's .partial
+	// between its strip and its rename.
+	if partials.writing[partial] {
+		return nil, fmt.Errorf("a backup to %s is already running", strings.TrimSuffix(partial, ".partial"))
+	}
+	partials.writing[partial] = true
+	done = func() {
+		partials.Lock()
+		delete(partials.writing, partial)
+		partials.Unlock()
+	}
+	dir := filepath.Dir(partial)
+	// The error paths below forget partial directly: the lock is held here,
+	// and done takes it.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		delete(partials.writing, partial)
+		return nil, err
+	}
+	for _, e := range entries {
+		stale := filepath.Join(dir, e.Name())
+		if ok, _ := filepath.Match(stalePartial, e.Name()); !ok || !e.Type().IsRegular() || partials.writing[stale] {
+			continue
+		}
+		for _, f := range []string{stale, stale + "-journal"} {
+			if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+				delete(partials.writing, partial)
+				return nil, fmt.Errorf("removing %s, left by a backup that did not finish: %w", f, err)
+			}
+		}
+	}
+	return done, nil
 }
 
 func backupPostgres(context.Context, string) error {
@@ -212,10 +285,74 @@ func (s *Store) RunBackups(ctx context.Context, plan BackupPlan) error {
 	}
 }
 
+// offlineTokenTables are the tables that hold offline tokens, sealed: the
+// live ones and those waiting for Keycloak to end them (Q95). No backup and
+// no database kept aside at restore holds a row of them (Q81, Q84).
+var offlineTokenTables = []string{"person_offline_tokens", "person_offline_revocations"}
+
+// stripOfflineTokens empties person_offline_tokens and
+// person_offline_revocations in the SQLite file and vacuums it, so no sealed
+// value is left in a free page. It opens the file on a connection of its own,
+// so nothing else may have it open. A table that is not there is left out,
+// and a file with neither (a database from before migration 00028) is not
+// written at all. person_agent_blocks and every other table are kept.
+func stripOfflineTokens(ctx context.Context, file string) error {
+	db, err := openPlain(file, "rw")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var present []string
+	for _, table := range offlineTokenTables {
+		var n int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			present = append(present, table)
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for _, table := range present {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, "VACUUM"); err != nil {
+		return err
+	}
+	return db.Close()
+}
+
+// rename is os.Rename; tests replace it to make one of RestoreSQLite's
+// renames fail.
+var rename = os.Rename
+
 // RestoreSQLite replaces the SQLite database at target with the backup file.
 // It refuses a file that is not a healthy javo database (no schema), and refuses with
 // ErrDatabaseInUse when anything has target open, so stop the server first.
-// The database it replaces is kept beside it as <target>.before-restore.
+// The staged copy has both offline token tables emptied and vacuumed before
+// it replaces target, so no stored token comes back, even from a copy made
+// by hand; when they cannot be emptied, nothing is restored and target is
+// left as it was.
+// The database it replaces is renamed to <target>.before-restore and then,
+// under that name, has both offline token tables emptied and vacuumed, every
+// other table as it was (Q84). When they cannot be emptied the restore still finishes, and
+// RestoreSQLite returns an error that says the restore is done, names
+// <target>.before-restore as possibly still holding stored agent tokens, says
+// to delete it and not to run the restore again, and wraps the strip's error
+// (Q86).
 func RestoreSQLite(ctx context.Context, target, backup string) error {
 	if err := checkSQLiteFile(ctx, backup); err != nil {
 		return fmt.Errorf("store: restore: %s is not a usable backup: %w", backup, err)
@@ -232,17 +369,41 @@ func RestoreSQLite(ctx context.Context, target, backup string) error {
 		_ = os.Remove(staged)
 		return fmt.Errorf("store: restore: %w", err)
 	}
+	// A file Tapas wrote holds no offline token, but a copy made by hand
+	// may, and a token revoked since must not come back. When the staged
+	// copy cannot be emptied, nothing is restored: the database stays as
+	// it was (owner 2026-12-02).
+	if err := stripOfflineTokens(ctx, staged); err != nil {
+		for _, f := range []string{staged, staged + "-journal", staged + "-wal", staged + "-shm"} {
+			_ = os.Remove(f)
+		}
+		return fmt.Errorf("store: restore: the stored agent tokens in %s could not be removed, so nothing was restored: %w", backup, err)
+	}
+	aside := target + ".before-restore"
+	// The replaced database is renamed first and stripped under its new name,
+	// so the strip never touches a database the restore could leave live. A
+	// failed strip never blocks the restore (Q86): its error is held, and
+	// returned with any later one.
+	var stripErr error
 	if _, err := os.Stat(target); err == nil {
-		if err := os.Rename(target, target+".before-restore"); err != nil {
+		if err := rename(target, aside); err != nil {
 			_ = os.Remove(staged)
 			return fmt.Errorf("store: restore: %w", err)
 		}
+		stripErr = stripOfflineTokens(ctx, aside)
 	}
 	// A leftover write-ahead log belongs to the replaced file.
 	_ = os.Remove(target + "-wal")
 	_ = os.Remove(target + "-shm")
-	if err := os.Rename(staged, target); err != nil {
-		return fmt.Errorf("store: restore: %w", err)
+	if err := rename(staged, target); err != nil {
+		err = fmt.Errorf("store: restore: %w", err)
+		if stripErr != nil {
+			err = errors.Join(err, fmt.Errorf("store: restore: %s, the database the restore replaced, may still hold stored agent tokens: %w", aside, stripErr))
+		}
+		return err
+	}
+	if stripErr != nil {
+		return fmt.Errorf("store: restore: the restore is done, but %s, the database it replaced, may still hold stored agent tokens: delete that file, and do not run the restore again: %w", aside, stripErr)
 	}
 	return nil
 }
@@ -275,7 +436,21 @@ func holdRestored(ctx context.Context, file, name string) error {
 func openPlain(file, mode string) (*sql.DB, error) {
 	q := url.Values{}
 	q.Set("mode", mode)
-	return sql.Open("sqlite", (&url.URL{Scheme: "file", Opaque: file, RawQuery: q.Encode()}).String())
+	return sql.Open("sqlite", sqliteURI(file, q))
+}
+
+// sqliteURI is the file: URI that opens the SQLite file at path with the
+// parameters q. SQLite ends a URI's path at '?' or '#' and decodes %HH in
+// it, and the driver splits its own parameters off at the first '?', so
+// those three characters are escaped. An absolute path gets an empty
+// authority (file:///path), so a path that begins with "//" is never read
+// as one. See https://www.sqlite.org/uri.html.
+func sqliteURI(path string, q url.Values) string {
+	p := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
+	if strings.HasPrefix(p, "/") {
+		p = "//" + p
+	}
+	return "file:" + p + "?" + q.Encode()
 }
 
 func checkSQLiteFile(ctx context.Context, file string) error {
@@ -300,6 +475,55 @@ func checkSQLiteFile(ctx context.Context, file string) error {
 	err = db.QueryRowContext(ctx, "SELECT count(*) FROM goose_db_version WHERE is_applied AND version_id > 0").Scan(&applied)
 	if err != nil || applied == 0 {
 		return errors.New("it has no javo schema (no applied migrations)")
+	}
+	return nil
+}
+
+// ErrHoldsOfflineTokens is CheckNoOfflineTokens's answer for a SQLite file
+// with at least one row in person_offline_tokens or
+// person_offline_revocations (Q82, Q95).
+var ErrHoldsOfflineTokens = errors.New("store: the database file holds stored agent tokens")
+
+// CheckNoOfflineTokens opens the SQLite file read-only, as checkSQLiteFile
+// does, and answers nil when neither offline token table holds a row; a
+// table that is not there (a database from before migration 00028) holds
+// none. Otherwise it answers ErrHoldsOfflineTokens, wrapped with the file's
+// base name and the row count and never a value, or the error that kept it
+// from reading the file. It reads the main file alone, as it is uploaded,
+// never a -wal beside it, and writes nothing, neither to the file nor beside
+// it. It counts rows and does not look at free pages (Q85).
+func CheckNoOfflineTokens(ctx context.Context, file string) error {
+	if _, err := os.Stat(file); err != nil {
+		return err
+	}
+	// immutable=1 makes SQLite read the main file alone, the bytes the
+	// copier uploads: a -wal beside it is not read, and no -wal, -shm or
+	// lock file is made (https://www.sqlite.org/uri.html#uriimmutable).
+	q := url.Values{}
+	q.Set("mode", "ro")
+	q.Set("immutable", "1")
+	db, err := sql.Open("sqlite", sqliteURI(file, q))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	total := 0
+	for _, table := range offlineTokenTables {
+		var there int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&there); err != nil {
+			return fmt.Errorf("store: %s: %w", filepath.Base(file), err)
+		}
+		if there == 0 {
+			continue
+		}
+		var n int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+			return fmt.Errorf("store: %s: %w", filepath.Base(file), err)
+		}
+		total += n
+	}
+	if total > 0 {
+		return fmt.Errorf("%s: %w (%d in person_offline_tokens and person_offline_revocations)", filepath.Base(file), ErrHoldsOfflineTokens, total)
 	}
 	return nil
 }

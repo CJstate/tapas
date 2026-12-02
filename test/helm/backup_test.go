@@ -292,3 +292,49 @@ func TestBackupKeepMustBePositive(t *testing.T) {
 		}
 	}
 }
+
+// The Postgres dump holds the token tables' definitions and none of their
+// rows, on the claim and on its way to the bucket (Q80, Q95).
+func TestPostgresBackupsHoldNoOfflineToken(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"dumps kept on the claim", postgresBackupArgs},
+		{"dumps copied to the bucket", bucketArgs("postgres")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := render(t, tc.args...)
+			if err != nil {
+				t.Fatalf("render: %v\n%s", err, out)
+			}
+			var cj batchv1.CronJob
+			if !object(t, out, "CronJob", "javo-db-backup", &cj) {
+				t.Fatal("no backup CronJob")
+			}
+			pod := cj.Spec.JobTemplate.Spec.Template.Spec
+			var dump *corev1.Container
+			all := slices.Concat(pod.InitContainers, pod.Containers)
+			for i := range all {
+				if all[i].Name == "pg-dump" {
+					dump = &all[i]
+				}
+			}
+			if dump == nil {
+				t.Fatal("the CronJob has no pg-dump container")
+			}
+			script := strings.Join(dump.Command, " ") + " " + strings.Join(dump.Args, " ")
+			for _, want := range []string{
+				"--exclude-table-data=person_offline_tokens",
+				"--exclude-table-data=person_offline_revocations",
+			} {
+				if !strings.Contains(script, want) {
+					t.Errorf("pg_dump command %q lacks %s", script, want)
+				}
+			}
+		})
+	}
+}

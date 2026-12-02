@@ -66,3 +66,25 @@ func (s *Store) DBNowMillis(ctx context.Context) (int64, error) {
 	err := s.db.QueryRowContext(ctx, "SELECT "+s.nowMillisSQL).Scan(&ms)
 	return ms, err
 }
+
+// FailRestoreRename makes RestoreSQLite's rename to the path to fail with
+// err, until the test ends. Tests that use it must not run in parallel.
+func FailRestoreRename(t interface{ Cleanup(func()) }, to string, err error) {
+	orig := rename
+	rename = func(from, dest string) error {
+		if dest == to {
+			return err
+		}
+		return orig(from, dest)
+	}
+	t.Cleanup(func() { rename = orig })
+}
+
+// OnBackupStripped runs fn in vacuumInto between the strip of the .partial
+// file and its rename, until the test ends. Tests that use it must not run
+// in parallel.
+func OnBackupStripped(t interface{ Cleanup(func()) }, fn func(partial string)) {
+	orig := backupStripped
+	backupStripped = fn
+	t.Cleanup(func() { backupStripped = orig })
+}

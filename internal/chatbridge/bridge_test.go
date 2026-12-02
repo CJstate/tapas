@@ -510,6 +510,40 @@ func TestRefusesTheAppProxy(t *testing.T) {
 	}
 }
 
+// A web page on the person's machine cannot reach pi through the bridge:
+// a request with an Origin or Sec-Fetch-Site header, or a message that is
+// not JSON, is refused before pi starts.
+func TestRefusesAWebPage(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir()}
+	_, srv := newBridge(t, f, nil)
+	url := srv.URL + "/v1/conversations/" + convID + "/messages"
+	for name, c := range map[string]struct {
+		header, value, ct string
+		want              int
+	}{
+		"origin":         {"Origin", "https://evil.example", "application/json", http.StatusForbidden},
+		"sec-fetch-site": {"Sec-Fetch-Site", "cross-site", "application/json", http.StatusForbidden},
+		"plain text":     {"", "", "text/plain", http.StatusUnsupportedMediaType},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(`{"text":"hi"}`))
+		req.Header.Set("Content-Type", c.ct)
+		if c.header != "" {
+			req.Header.Set(c.header, c.value)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != c.want {
+			t.Errorf("%s: status %d, want %d", name, resp.StatusCode, c.want)
+		}
+	}
+	if f.startCount() != 0 {
+		t.Error("pi started for a request from a web page")
+	}
+}
+
 func TestDialogsAreCanceled(t *testing.T) {
 	f := &fakePi{
 		t: t, sessions: t.TempDir(), reply: recordedReply(t, "stopped-reply.jsonl"),

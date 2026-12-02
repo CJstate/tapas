@@ -268,9 +268,12 @@ func (b *Bridge) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := b.cfg.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		if r.Header.Get(ViaAppProxyHeader) != "" {
+		switch {
+		case r.Header.Get(ViaAppProxyHeader) != "":
 			writeError(sw, http.StatusForbidden, CodeRefused, "Chat is reached through the Tapas API, not the app's own address.")
-		} else {
+		case fromBrowser(r):
+			writeError(sw, http.StatusForbidden, CodeRefused, "Chat is reached through the Tapas API, not from a web page.")
+		default:
 			mux.ServeHTTP(sw, r)
 		}
 		if r.URL.Path != "/healthz" {
@@ -278,6 +281,14 @@ func (b *Bridge) Handler() http.Handler {
 				"status", sw.status, "duration", b.cfg.Now().Sub(start).Round(time.Millisecond))
 		}
 	})
+}
+
+// fromBrowser reports whether a web page sent r: the gateway sends neither
+// an Origin nor a Sec-Fetch-Site header. Where apps run as the person's own
+// processes (javo local), the bridge listens on loopback, which any page the
+// person visits can reach.
+func fromBrowser(r *http.Request) bool {
+	return r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != ""
 }
 
 type statusWriter struct {
@@ -385,6 +396,11 @@ func (b *Bridge) stop(w http.ResponseWriter, r *http.Request) {
 const maxBody = 6 * MaxMessage
 
 func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
+	// A page can post text/plain without asking first; only JSON is taken.
+	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(ct) != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, CodeBadRequest, "The body must be JSON with the message's text.")
+		return
+	}
 	var body SendBody
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, CodeBadRequest, "The body must be JSON with the message's text.")

@@ -22,6 +22,7 @@ import (
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/problem"
 	"github.com/nebari-dev/javo/internal/mcp"
+	"github.com/nebari-dev/javo/internal/reasons"
 )
 
 // liveCaller is authn.Authenticator.LiveCaller.
@@ -132,7 +133,12 @@ func problemOf(err error) error {
 	if !ok {
 		status = http.StatusBadGateway
 	}
-	return problem.New(status, r.Message)
+	p := problem.New(status, r.Message)
+	if r.Said != "" {
+		// In the answer only: a problem's Error() is its title.
+		p.Detail = reasons.Msg(reasons.MsgConnectorSaid, r.Message, r.Said)
+	}
+	return p
 }
 
 // mountMCP serves the agent endpoint at /mcp on mux, over the API mux

@@ -367,6 +367,7 @@ const (
 	MsgConnectorArgumentsInvalid    MessageCode = "ConnectorArgumentsInvalid"
 	MsgConnectorNoAnswer            MessageCode = "ConnectorNoAnswer"
 	MsgConnectorCallFailed          MessageCode = "ConnectorCallFailed"
+	MsgConnectorSaid                MessageCode = "ConnectorSaid"
 
 	// Environments picked from an environment manager (internal/ext/envsource).
 	MsgEnvironmentsOff        MessageCode = "EnvironmentsOff"
@@ -728,6 +729,7 @@ var messages = map[MessageCode]string{
 	MsgConnectorArgumentsInvalid:    "Give the arguments as a JSON object of at most 64 KiB, each name once.",
 	MsgConnectorNoAnswer:            "The connector gave no answer.",
 	MsgConnectorCallFailed:          "The connector answered that the call failed.",
+	MsgConnectorSaid:                "%s It said: %s",
 
 	MsgEnvironmentsOff:        "Environments are not set up on this platform.",
 	MsgEnvironmentUnknown:     "That environment was not found: it is not yours or shared with you, or it has no version yet.",

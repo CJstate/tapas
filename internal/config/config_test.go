@@ -1,8 +1,6 @@
 package config
 
 import (
-	"bytes"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -678,41 +676,44 @@ func TestDeviceLoginDefaultsToOn(t *testing.T) {
 	}
 }
 
-// offline_access in auth.oidc.scopes still loads until a later release
-// refuses it; the operator is warned once, naming the setting.
-func TestLoadWarnsAboutOfflineAccessInScopes(t *testing.T) {
-	var buf bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(old) })
-
-	for _, tc := range []struct {
-		name, scopes string
-		warns        bool
-	}{
-		{"offline_access with openid", "[openid, offline_access]", true},
-		{"offline_access alone", "[offline_access]", true},
-		{"offline_access inside one space-separated item", `["openid offline_access"]`, true},
-		{"no offline_access", "[openid, email]", false},
+// offline_access in auth.oidc.scopes would put an offline token in every
+// browser session, so the config fails to load, naming the setting, with the
+// agentTokens switch on and off (Q92, Q99). A list without it loads.
+func TestLoadRefusesOfflineAccessInScopes(t *testing.T) {
+	switchOn := "agentTokens:\n  enabled: true\n  services:\n    - {name: frames, audience: frames-mcp}\n"
+	for _, sw := range []struct{ name, base, tail string }{
+		{"switch off", oidcOn, ""},
+		{"switch on", oidcWithSecret, switchOn},
 	} {
-		buf.Reset()
-		_, err := load(t, "urls:\n  uiHost: javo.example.com\nauth:\n  oidc:\n    issuer: https://idp.example.com\n    clientID: javo\n    scopes: "+tc.scopes+"\n")
-		if err != nil {
-			t.Errorf("%s: load failed: %v", tc.name, err)
-			continue
-		}
-		logs := buf.String()
-		want := 0
-		if tc.warns {
-			want = 1
-		}
-		if n := strings.Count(logs, "config.deprecated_scope"); n != want {
-			t.Errorf("%s: %d warnings, want %d:\n%s", tc.name, n, want, logs)
-			continue
-		}
-		if tc.warns && (!strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "key=auth.oidc.scopes") ||
-			!strings.Contains(logs, "offline_access will be refused in a later release")) {
-			t.Errorf("%s: the warning does not name the setting and the change:\n%s", tc.name, logs)
+		for _, tc := range []struct {
+			name, scopes string
+			refused      bool
+		}{
+			{"offline_access with openid", "[openid, offline_access]", true},
+			{"offline_access alone", "[offline_access]", true},
+			{"offline_access inside one space-separated item", `["openid offline_access"]`, true},
+			{"offline_access among doubled spaces in one item", `["email  offline_access openid"]`, true},
+			{"no offline_access", "[openid, email]", false},
+			{"a longer word holding offline_access", "[openid, offline_access_extra]", false},
+		} {
+			t.Run(sw.name+"/"+tc.name, func(t *testing.T) {
+				_, err := load(t, sw.base+"    scopes: "+tc.scopes+"\n"+sw.tail)
+				if !tc.refused {
+					if err != nil {
+						t.Fatalf("load failed: %v", err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("loaded a config whose auth.oidc.scopes lists offline_access")
+				}
+				if !strings.Contains(err.Error(), "auth.oidc.scopes") || !strings.Contains(err.Error(), "offline_access") {
+					t.Fatalf("err = %v, want it to name auth.oidc.scopes and offline_access", err)
+				}
+				if strings.Contains(err.Error(), "sekrit-value") {
+					t.Fatalf("err prints the secret file path: %v", err)
+				}
+			})
 		}
 	}
 }

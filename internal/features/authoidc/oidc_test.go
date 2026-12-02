@@ -3,6 +3,7 @@ package authoidc_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -735,10 +736,15 @@ func TestScopeLists(t *testing.T) {
 	}
 }
 
-// Until a later release refuses it, a sign-in whose token response lists
-// offline_access still succeeds, and the operator is warned once, without
-// the token.
-func TestCallbackWarnsWhenTokenResponseListsOfflineAccess(t *testing.T) {
+// A sign-in whose token response lists offline_access would put an offline
+// token in the browser's session, so it is refused (Q92): no session is made,
+// the person gets the start-again page a refused code gets, and the operator
+// one warning without the token, code or response body. The scope is a
+// space-separated set (Review Focus 2); a JSON array is read as a list
+// (owner, 2026-12-02); any other JSON type, or no scope, signs in as before.
+// The callback has no agentTokens switch to read: the refusal holds whatever
+// the switch says.
+func TestCallbackRefusesTokenResponseListingOfflineAccess(t *testing.T) {
 	var buf lockedBuffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
@@ -746,39 +752,70 @@ func TestCallbackWarnsWhenTokenResponseListsOfflineAccess(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, scope string
-		warns       bool
+		scopeJSON   string // when set, the scope as raw JSON in place of scope
+		refused     bool
 	}{
-		{"offline_access after openid", "openid offline_access", true},
-		{"offline_access among doubled spaces", "email  offline_access openid", true},
-		{"no offline_access", "openid email", false},
-		{"no scope in the response", "", false},
+		{name: "offline_access after openid", scope: "openid offline_access", refused: true},
+		{name: "offline_access among doubled spaces", scope: "email  offline_access openid", refused: true},
+		{name: "an array holding offline_access", scopeJSON: `["openid","offline_access","email"]`, refused: true},
+		{name: "an array item holding offline_access among spaces", scopeJSON: `["openid", " offline_access "]`, refused: true},
+		{name: "no offline_access", scope: "openid email"},
+		{name: "no scope in the response"},
+		{name: "a longer word holding offline_access", scope: "openid offline_access_extra"},
+		{name: "an array without offline_access", scopeJSON: `["openid","email"]`},
+		{name: "a number is no scope", scopeJSON: `42`},
+		{name: "an object is no scope", scopeJSON: `{"offline_access":true}`},
+		{name: "a bool is no scope", scopeJSON: `true`},
+		{name: "null is no scope", scopeJSON: `null`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			buf.mu.Lock()
 			buf.buf.Reset()
 			buf.mu.Unlock()
 			o := newOP(t)
-			o.set(func() { o.tokenScope = tc.scope })
+			o.set(func() {
+				o.tokenScope = tc.scope
+				if tc.scopeJSON != "" {
+					o.tokenScopeJSON = json.RawMessage(tc.scopeJSON)
+				}
+			})
 			f := newFixtureFor(t, o, oidcConfig(o), &http.Client{Timeout: 2 * time.Second})
 			w := f.login("/apps/mine", map[string]any{"preferred_username": "alice"})
+			logs := buf.String()
+			warnings := strings.Count(logs, "auth.offline_access_in_sign_in")
+			if tc.refused {
+				body := w.Body.String()
+				if w.Code != http.StatusBadRequest || !strings.Contains(body, title(reasons.SignInLinkExpired)) ||
+					!strings.Contains(body, `href="/auth/oidc/start"`) || !strings.Contains(body, "Start again") {
+					t.Fatalf("refusal %d: %s", w.Code, body)
+				}
+				if len(f.host.completed) != 0 || len(f.host.sessions) != 0 {
+					t.Fatalf("a session was made: completed %d", len(f.host.completed))
+				}
+				if c := cookieNamed(w, "javo_session"); c != nil {
+					t.Fatalf("a session cookie was set: %s", c.Name)
+				}
+				if warnings != 1 || !strings.Contains(logs, "level=WARN msg=auth.offline_access_in_sign_in") {
+					t.Fatalf("%d offline_access warnings, want one WARN:\n%s", warnings, logs)
+				}
+				o.mu.Lock()
+				issued := append([]string(nil), o.issued...)
+				o.mu.Unlock()
+				for _, secret := range issued {
+					if strings.Contains(logs, secret) || strings.Contains(body, secret) {
+						t.Fatalf("a token or code is in the log or page: %.12s...", secret)
+					}
+				}
+				if strings.Contains(logs, "access_token") || strings.Contains(logs, "id_token") {
+					t.Fatalf("the response body is in the log:\n%s", logs)
+				}
+				return
+			}
 			if w.Code != http.StatusFound || w.Header().Get("Location") != "/apps/mine" || len(f.host.completed) != 1 {
 				t.Fatalf("sign-in %d -> %q, completed %d: %s", w.Code, w.Header().Get("Location"), len(f.host.completed), w.Body)
 			}
-			logs := buf.String()
-			want := 0
-			if tc.warns {
-				want = 1
-			}
-			if n := strings.Count(logs, "auth.offline_access_in_sign_in"); n != want {
-				t.Fatalf("%d offline_access warnings, want %d:\n%s", n, want, logs)
-			}
-			if tc.warns && !strings.Contains(logs, "level=WARN msg=auth.offline_access_in_sign_in") {
-				t.Fatalf("the warning is not a WARN event:\n%s", logs)
-			}
-			for _, secret := range o.issued {
-				if strings.Contains(logs, secret) {
-					t.Fatalf("a token or code is in the log: %.12s...", secret)
-				}
+			if warnings != 0 {
+				t.Fatalf("%d offline_access warnings, want none:\n%s", warnings, logs)
 			}
 		})
 	}

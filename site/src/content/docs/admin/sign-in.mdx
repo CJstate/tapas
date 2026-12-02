@@ -33,7 +33,7 @@ kubectl -n javo-system exec deploy/javo -- \
 - `--group` puts the account in a group, the way an identity provider would.
 - **Wrong passwords** are limited per client address (an IPv6 client counts as its /64): a guessing address is refused for a while. Wrong passwords at one username are also counted across all addresses: after 10 of them the account refuses every sign-in, the right password included, until 15 minutes have passed since the first. The right password clears the count. This holds behind an ingress that is not in `trustedProxies` too, where the per-address limit is off. Someone who keeps guessing at a username can keep its owner out while they do; it ends 15 minutes after they stop.
 - **Reset a password or change groups**: run the same command with `--force`. Alice gets a new password, her current sessions end and her API tokens are revoked.
-- **Remove a person**: `javo user remove alice`, for a local account or for someone who signs in through single sign-on (by their username, email or identity name). Their sessions end and their API tokens and secrets are deleted. If more than one person signs in as `alice`, nothing is removed and the command lists their identity names; rerun with one. A person with apps or jobs is removed only with `--delete-apps-and-jobs`. Their home folder is forgotten (no longer listed or backed up) but its files are kept, unless you add `--delete-home`. Someone removed who signs in through the identity provider can sign in again until the provider stops them.
+- **Remove a person**: `javo user remove alice`, for a local account or for someone who signs in through single sign-on (by their username, email or identity name). Their sessions end and their API tokens and secrets are deleted. When agent tokens are on (`agentTokens.enabled`), their agent access is revoked too, and the gateway ends their stored token at the identity provider on its next hourly clean-up; when they are off, the gateway ends any token left from when they were on at its next start. If more than one person signs in as `alice`, nothing is removed and the command lists their identity names; rerun with one. A person with apps or jobs is removed only with `--delete-apps-and-jobs`. Their home folder is forgotten (no longer listed or backed up) but its files are kept, unless you add `--delete-home`. Someone removed who signs in through the identity provider can sign in again until the provider stops them.
 
 With Postgres, run these in `deploy/javo-controller` (container `controller`) with `--database-engine=postgres --database-dsn-file=/etc/javo-db/dsn`.
 
@@ -90,22 +90,20 @@ https://<ui host>/auth/oidc/callback
 
 ### Upgrading: take `offline_access` out of sign-in
 
-A later release refuses `offline_access` at sign-in. Today it still works, but Tapas logs a warning in two places. Search your logs for these event names:
+Tapas refuses `offline_access` at sign-in, in two places:
 
-- `config.deprecated_scope` with `key=auth.oidc.scopes` and `detail="offline_access will be refused in a later release"`, at startup, when `auth.oidc.scopes` lists `offline_access` (as an item, or as a word inside an item).
-- `auth.offline_access_in_sign_in` with `detail="the token response lists offline_access, which a later release will refuse: take it out of auth.oidc.scopes and keep it an optional scope of the client"`, at sign-in, when the provider's token response lists `offline_access`. This also happens when the realm makes it a default scope of Tapas's client, even if `auth.oidc.scopes` does not list it.
+- A config whose `auth.oidc.scopes` lists `offline_access` (as an item, or as a word inside an item) fails to load. The error names `auth.oidc.scopes`.
+- A sign-in whose token response lists `offline_access` makes no session. The person sees the "That sign-in link expired" page with a **Start again** button, and Tapas logs `auth.offline_access_in_sign_in` with `detail="the token response lists offline_access, so the sign-in is refused: keep offline_access an optional scope of the client, not a default one"`. This happens for everyone when the realm makes `offline_access` a default scope of Tapas's client, even though `auth.oidc.scopes` cannot list it.
 
-To get ready:
+Before you upgrade:
 
 <Steps>
 
 1. Remove `offline_access` from `config.auth.oidc.scopes`. The default, `profile` and `email`, is enough; `openid` is always added.
 2. In the Keycloak console, open your realm, then **Clients**, then Tapas's client (for example `javo`), then **Client scopes**. Check that `offline_access` is listed as **Optional**, not **Default**. If it is **Default**, change its assigned type to **Optional**. Keep it available as an optional scope: it is not removed from the client.
-3. Restart Tapas, sign in, and check that neither warning is logged.
+3. Upgrade Tapas, check that it starts, sign in, and check that `auth.offline_access_in_sign_in` is not logged.
 
 </Steps>
-
-A later release refuses both: a config that lists `offline_access` in `auth.oidc.scopes` fails to load, and a sign-in whose token response lists it is refused.
 
 ## Roles
 

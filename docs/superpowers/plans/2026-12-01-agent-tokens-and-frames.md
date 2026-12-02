@@ -74,7 +74,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 8 | OfflineMinter in authoidc | tapas | #51 | Slice 7 | 3 |
 | 9 | Broker: Token | tapas | #57 | Slice 8 | 3, 5, 6, 8, 9, 11 |
 | 10 | Broker: collection and revocation | tapas | #59 | Slice 9 | 7 |
-| 11 | Janitor, switch-off Purge and person removal | tapas | tapas#A11 | Slice 10 | 4, 7, 9 |
+| 11 | Janitor, switch-off Purge and person removal | tapas | #60 | Slice 10 | 4, 7, 9 |
 | 12 | Refuse offline_access in sign-in (contract) | tapas | tapas#A12 | Slice 11 | 4 |
 | 13 | Collect the offline token at sign-in | tapas | tapas#A13 | Slice 12 | 8, 9 |
 | 14 | AgentRequest and RequireAgentToken | tapas | tapas#A14 | Slice 13 | 11 |
@@ -514,7 +514,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 11: Janitor, switch-off Purge and person removal
 **Goal:** Stored tokens past `api.tokens.groupsMaxAge`, waiting revocations, every token when the switch goes off, and the token of a removed person are all ended at Keycloak and deleted, retrying until Keycloak gives a final answer.
 **Repos / branches:** tapas: `slice/agent-tokens-11-janitor` (base: `slice/agent-tokens-10-broker-revoke`)
-**PRs:** tapas#A11 "End stored tokens: janitor, switch-off clean-up, user removal"
+**PRs:** #60 "End stored tokens: janitor, switch-off clean-up, user removal"
 **Depends on:** Slice 10
 **Contracts touched:** `agenttoken.Broker.RunJanitor` and `Sweep`, `agenttoken.Purge`, Log event `agent_token.purged`, `javo user remove`
 **Docs updated:** `docs/architecture/contracts.md` (`agenttoken.Broker.RunJanitor` and `Sweep`; `agenttoken.Purge`; `agent_token.purged`), `docs/architecture/patterns.md` (Clean-up that repeats is a `RunJanitor(ctx, every)` loop over a `Sweep`, started with `go` in `servercmd`; every gateway replica runs it and its deletes are idempotent; a failed sweep is one `slog.Error`: the first-sweep delay)
@@ -597,6 +597,10 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
 
+**Evidence (2026-12-02, working tree on 8895c6e):** Step 0 decided by the owner: a JSON-array `scope` is read as a list (refused when it contains `offline_access`); other non-string types read as no scope. `go test -count=1 ./internal/config/... ./internal/features/authoidc/...`: ok; `go test -race ./internal/features/authoidc/...`: ok; `make test-local`: exit 0; `go vet ./...`: exit 0. The changed tests failed before the code change. Docs: `make docs` not run (local Node below Astro's floor); CI's Docs build is the check. Task review approved first time; minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-02) no blocking findings; the refusal does what Q92 and Q99 say at both points. C1 minor, fixed: the "Remove a person" docs sentence (Slice 11 behaviour, carried here by a controller ruling) now holds only when agent tokens are on. C2 minor, fixed in the plan: Task 18 Step 1 now carries the switch-on refusal row Slice 12's deviation promises. C3 minor: a form-encoded token response with `scope` repeated is read by its first value only (oauth2's `Extra`); Keycloak answers JSON with one string, so it does not arise there. Undeclared deviations recorded in `## Deviations`.
+
 ## Slice 13: Collect the offline token at sign-in
 **Goal:** With the switch on, every sign-in also collects an offline token through a second `prompt=none` request and the host stores it for the person, a blocked person's sign-in creates nothing at Keycloak, and a failed collection never fails the sign-in.
 **Repos / branches:** tapas: `slice/agent-tokens-13-collect` (base: `slice/agent-tokens-12-offline-access-refuse`)
@@ -636,7 +640,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 **Interfaces:**
 - Produces: `func WithOfflineTokens() Option`, `startOffline`, `offlineCallback` with the broker spec's signatures. Stores only when the response `scope` lists `offline_access` (`scopeLists`, Q5); any failure is `agent_token.collect_failed` with a reason and the sign-in still succeeds (Q4).
 
-- [ ] **Step 1: Failing tests** from the "`authoidc` to Keycloak" row (second request's parameters; no `offline_access` anywhere with the switch off, Journey 9; a response without it stores nothing) and the "Provider to host" row (token lands under the subject's person with no session cookie on the second callback; sign-in succeeds when collection fails; a second sign-in replaces the row; a blocked person's sign-in makes no second request and stores nothing). Journey 8: a person with no row is refused by the broker before and served after one sign-in through the fixture.
+- [ ] **Step 1: Failing tests** from the "`authoidc` to Keycloak" row (second request's parameters; no `offline_access` anywhere with the switch off, Journey 9; a response without it stores nothing) and the "Provider to host" row (token lands under the subject's person with no session cookie on the second callback; sign-in succeeds when collection fails; a second sign-in replaces the row; a blocked person's sign-in makes no second request and stores nothing). Journey 8: a person with no row is refused by the broker before and served after one sign-in through the fixture. Also add a switch-on row to `TestCallbackRefusesTokenResponseListingOfflineAccess` (Slice 12's deviation): a sign-in with no `k` whose token response lists `offline_access` is still refused with the switch on, and only `k=offline` accepts it.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement following the broker spec's sign-in call stack.
 - [ ] **Step 4:** Re-run with `-race`. Expected: PASS.
@@ -1192,3 +1196,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 11 | 14 | Spec line 288: `agent_token.purge_failed` with a reason code when the table could not be read | Also emitted for a failed delete; reasons `list_failed` and `delete_failed`, named in `contracts.md` | The spec gives no reason values | |
 | 11 | 14 | Spec lines 259, 288: `kept` is rows the provider could not be asked about; one `purged` line per start that found rows | `kept` also counts rows left because the context ended or the delete failed, and the line is logged on early exits too | A row still in the table is kept, whatever stopped it | |
 | 11 | 14 | Spec silent on how a row deleted without a call is counted | Counted in `rows` only (owner confirmed 2026-12-02 to keep `not_revoked` as is) | Matches line 259: `not_revoked` counts only rows sent to a provider with no revocation endpoint | |
+| 12 | 16 | Spec test row 1172: the callback refusal holds with the switch on and off | Tested with the switch off only; `authoidc.Provider` has no switch until Slice 13, and the refusal reads none | Slice 13 adds a switch-on row to `TestCallbackRefusesTokenResponseListingOfflineAccess` | |
+| 12 | 16 | `Docs updated` for `sign-in.mdx`: the note says it is now refused | Also the "Remove a person" bullet says agent access is revoked when agent tokens are on | Slice 11's `javo user remove` change had no user-facing doc; the file is in this slice | |
+| 12 | 16 | Files list does not name `op_test.go` | The fake provider gains `tokenScopeJSON` for the array and non-string `scope` rows | Step 0's fake-provider rows need it | |
+| 12 | 16 | Spec line 306 describes only a string `scope` | A JSON-array `scope` is read as a list; other non-string types read as no scope (owner decision 2026-12-02, Step 0) | The owner's Step 0 answer | |

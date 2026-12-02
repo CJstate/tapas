@@ -318,6 +318,26 @@ func scopeLists(scope, want string) bool {
 	return contains(strings.Fields(scope), want)
 }
 
+// responseScopeLists reports whether a token response's scope lists want.
+// RFC 6749 makes it a space-separated string, read with scopeLists. A JSON
+// array is read as a list (owner, 2026-12-02): it lists want when one of its
+// string items does, each item read with scopeLists too. A scope of any other
+// JSON type (number, object, bool, null), or none, is read as no scope, as
+// before.
+func responseScopeLists(scope any, want string) bool {
+	switch v := scope.(type) {
+	case string:
+		return scopeLists(v, want)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && scopeLists(s, want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // secret reads the client secret from its file at each use, so a rotated
 // Secret is picked up. A public client has none.
 func (p *Provider) secret() string {
@@ -471,12 +491,14 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		renderPage(w, http.StatusBadRequest, reasons.SignInLinkExpired, true)
 		return
 	}
-	// A sign-in should not keep an offline token. For now it is only warned
-	// about; a later release refuses it. Neither the token nor the response
-	// body is logged.
-	if scope, _ := tok.Extra("scope").(string); scopeLists(scope, "offline_access") {
+	// A sign-in must not keep an offline token in the browser's session, so
+	// a token response that lists offline_access makes no session (Q92).
+	// Neither the token nor the response body is logged.
+	if responseScopeLists(tok.Extra("scope"), "offline_access") {
 		slog.Warn("auth.offline_access_in_sign_in",
-			"detail", "the token response lists offline_access, which a later release will refuse: take it out of auth.oidc.scopes and keep it an optional scope of the client")
+			"detail", "the token response lists offline_access, so the sign-in is refused: keep offline_access an optional scope of the client, not a default one")
+		renderPage(w, http.StatusBadRequest, reasons.SignInLinkExpired, true)
+		return
 	}
 	claims.Issuer = p.cfg.Issuer
 	signed, err := p.host.Complete(r.Context(), claims, session.Session{

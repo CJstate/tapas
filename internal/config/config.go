@@ -5,7 +5,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1062,12 +1061,11 @@ func (p Platform) Validate() error {
 		}
 		positive("auth.oidc.revalidateInterval", o.RevalidateInterval)
 		positive("auth.oidc.outageGrace", o.OutageGrace)
-		// A sign-in should not ask for an offline token. Warned about for
-		// now, refused in a later release. The items are joined with spaces
-		// into the request's scope, so a word inside an item counts too.
+		// A sign-in must not ask for an offline token: the browser's session
+		// would keep it (Q92, Q99). The items are joined with spaces into the
+		// request's scope, so a word inside an item counts too.
 		if slices.Contains(strings.Fields(strings.Join(o.Scopes, " ")), "offline_access") {
-			slog.Warn("config.deprecated_scope", "key", "auth.oidc.scopes",
-				"detail", "offline_access will be refused in a later release")
+			bad("auth.oidc.scopes", "must not list offline_access: a sign-in would keep an offline token in the browser's session; remove it")
 		}
 	}
 	switch p.URLs.Mode {

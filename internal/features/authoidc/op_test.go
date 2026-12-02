@@ -82,6 +82,7 @@ type op struct {
 	revokeRedirect      int                  // when set, the revocation endpoint redirects to /landing with this status
 	exchangeRedirect    int                  // when set, the token exchange redirects to /landing with this status
 	refreshRedirect     int                  // when set, the refresh grant redirects to /landing with this status
+	tokenScopeJSON      json.RawMessage      // when set, the code grant's scope as raw JSON of any type, in place of tokenScope
 	// state
 	codes     map[string]grant
 	refresh   string
@@ -253,13 +254,16 @@ func (o *op) token(w http.ResponseWriter, r *http.Request) {
 		access := "at-" + rand.Text()
 		o.access[access] = claims["sub"].(string)
 		o.issued = append(o.issued, id, refresh, access)
-		scope := o.tokenScope
+		scope, scopeJSON := o.tokenScope, o.tokenScopeJSON
 		o.mu.Unlock()
 		out := map[string]any{
 			"access_token": access, "token_type": "Bearer", "expires_in": 300,
 			"refresh_token": refresh, "id_token": id,
 		}
-		if scope != "" {
+		switch {
+		case scopeJSON != nil:
+			out["scope"] = scopeJSON
+		case scope != "":
 			out["scope"] = scope
 		}
 		writeJSON(w, http.StatusOK, out)

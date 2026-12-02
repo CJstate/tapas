@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/nebari-dev/javo/internal/actions"
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/authz"
@@ -478,4 +480,38 @@ func (p *phased) Check(_ context.Context, in policy.Input) (policy.Decision, err
 		return policy.Decision{Effect: policy.RequireApproval}, nil
 	}
 	return policy.Decision{Effect: policy.Allow}, nil
+}
+
+// targets records the targets a forwarder was called with, then lets the
+// fake connector answer.
+type targets struct {
+	client.Forwarder
+	mu   sync.Mutex
+	seen []client.Target
+}
+
+func (r *targets) CallTool(ctx context.Context, t client.Target, bearer, name string, args json.RawMessage) (*sdk.CallToolResult, error) {
+	r.mu.Lock()
+	r.seen = append(r.seen, t)
+	r.mu.Unlock()
+	return r.Forwarder.CallTool(ctx, t, bearer, name, args)
+}
+
+// Only the call that applies an approved plan tells the connector it was
+// approved; a read the agent makes on its own does not.
+func TestOnlyAnApprovedCallIsMarkedApproved(t *testing.T) {
+	t.Parallel()
+	rec := &targets{Forwarder: &client.Client{HTTP: &http.Client{}}}
+	f := newFixture(t, options{forwarder: rec})
+	call(t, f, alice(), "fake__echo", `{}`)
+	pl, err := as(f, writer()).Plan(ctx, proposal(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := as(f, owner()).Apply(ctx, pl.Proposal); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.seen) != 2 || rec.seen[0].Approved || !rec.seen[1].Approved {
+		t.Fatalf("targets %+v", rec.seen)
+	}
 }

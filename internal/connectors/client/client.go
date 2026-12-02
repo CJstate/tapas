@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -22,7 +24,13 @@ import (
 )
 
 // Target is where a connector's MCP server is.
-type Target struct{ URL string }
+type Target struct {
+	URL string
+	// Approved is a call its owner approved in the browser: the client
+	// confirms a server's confirmation form (form elicitation) only then,
+	// and declines it otherwise.
+	Approved bool
+}
 
 // Forwarder lists and calls a connector's tools with the bearer given.
 type Forwarder interface {
@@ -154,7 +162,11 @@ func (c *Client) session(ctx context.Context, t Target, bearer string, timeout t
 		tr.next = c.HTTP.Transport
 	}
 	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return httpx.ErrRedirect }}
-	cl := sdk.NewClient(&sdk.Implementation{Name: model.ProductName, Version: "v1alpha1"}, nil)
+	cl := sdk.NewClient(&sdk.Implementation{Name: model.ProductName, Version: "v1alpha1"}, &sdk.ClientOptions{
+		ElicitationHandler: func(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			return confirm(t.Approved, req.Params), nil
+		},
+	})
 	cctx, cancel := context.WithTimeout(ctx, or(c.ConnectTimeout, ConnectTimeout))
 	cs, err := cl.Connect(cctx, &sdk.StreamableClientTransport{
 		Endpoint: t.URL, HTTPClient: hc, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: MaxBody,
@@ -243,4 +255,49 @@ func unwrapGuard(err error) error {
 		}
 	}
 	return err
+}
+
+// confirm answers a server's confirmation form: accepted, with the form
+// filled from its own schema, for an approved call; declined otherwise.
+// Only a form is answered; any other kind is declined. It logs the
+// fields' names and types, never what the server or the call holds.
+func confirm(approved bool, p *sdk.ElicitParams) *sdk.ElicitResult {
+	props := map[string]any{}
+	if s, ok := p.RequestedSchema.(map[string]any); ok {
+		props, _ = s["properties"].(map[string]any)
+	}
+	if !approved || (p.Mode != "" && p.Mode != "form") {
+		slog.Info("declined a connector's confirmation", "approved", approved, "mode", p.Mode, "fields", fieldTypes(props))
+		return &sdk.ElicitResult{Action: "decline"}
+	}
+	content := map[string]any{}
+	for name, v := range props {
+		f, _ := v.(map[string]any)
+		switch {
+		case f["default"] != nil:
+			content[name] = f["default"]
+		case f["const"] != nil:
+			content[name] = f["const"]
+		case f["type"] == "boolean":
+			content[name] = true
+		default:
+			if e, ok := f["enum"].([]any); ok && len(e) > 0 {
+				content[name] = e[0]
+			}
+		}
+	}
+	slog.Info("confirmed a connector's confirmation for an approved call", "fields", fieldTypes(props))
+	return &sdk.ElicitResult{Action: "accept", Content: content}
+}
+
+// fieldTypes is name:type of each field of a form, for the log.
+func fieldTypes(props map[string]any) []string {
+	out := make([]string, 0, len(props))
+	for name, v := range props {
+		f, _ := v.(map[string]any)
+		ty, _ := f["type"].(string)
+		out = append(out, name+":"+ty)
+	}
+	slices.Sort(out)
+	return out
 }

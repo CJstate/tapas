@@ -28,7 +28,7 @@ The patterns this codebase follows, confirmed against the code. Reviews check ch
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
 
 ### Work that spends a rotating refresh token is serialised per key in the process; those that waited re-read what the first one stored and do not ask the provider again
-`internal/gateway/authn/revalidate.go:63-96`, `:213-222`
+`internal/gateway/authn/revalidate.go:63-96`, `:213-222`; the agent token broker copies the lock (`internal/gateway/agenttoken/cache.go:64-99`, unexported in `authn`) and, under it, reads the row and its cache again (`internal/gateway/agenttoken/agenttoken.go:179`, `:211-222`). Because the broker runs in every replica, it also takes a refresh lease in the database before it spends the token (`store.OfflineTokens.Lease`, judged by the database's clock); a replica that loses re-reads the row until the lease is released or the row rotates, then uses the rotated token (`agenttoken.go:318-361`)
 
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
 

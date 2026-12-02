@@ -71,7 +71,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 5 | agentTokens config and scope order | tapas | #44 | Slice 4 | 9, 10 |
 | 6 | Offline token tables and the per-person lock | tapas | #45 | Slice 5 | 4, 11 |
 | 7 | Waiting revocations and the refresh lease in the store | tapas | #50 | Slice 6 | 7 |
-| 8 | OfflineMinter in authoidc | tapas | tapas#A8 | Slice 7 | 3 |
+| 8 | OfflineMinter in authoidc | tapas | #51 | Slice 7 | 3 |
 | 9 | Broker: Token | tapas | tapas#A9 | Slice 8 | 3, 5, 6, 8, 9, 11 |
 | 10 | Broker: collection and revocation | tapas | tapas#A10 | Slice 9 | 7 |
 | 11 | Janitor, switch-off Purge and person removal | tapas | tapas#A11 | Slice 10 | 4, 7, 9 |
@@ -385,7 +385,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 8: OfflineMinter in authoidc
 **Goal:** Given an offline token, the OIDC provider refreshes it, exchanges for one audience and scope, verifies what Keycloak issued, and revokes offline tokens with Q102's rule for final answers.
 **Repos / branches:** tapas: `slice/agent-tokens-08-minter` (base: `slice/agent-tokens-07-store-revocations`)
-**PRs:** tapas#A8 "Mint and revoke with an offline token"
+**PRs:** #51 "Mint and revoke with an offline token"
 **Depends on:** Slice 7
 **Contracts touched:** `authprovider.OfflineMinter` (`Mint`, `RevokeOffline`), `authprovider.Minted`, `authprovider.ErrExchangeRefused`, `authprovider.ErrUnverifiable`
 **Docs updated:** `docs/architecture/contracts.md` (`authprovider.OfflineMinter` and its errors)
@@ -469,6 +469,12 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 5:** Update `contracts.md` and the rotating-token entry in `patterns.md`. **Commit** `feat(agenttoken): mint a short-lived token per listed service`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-02, working tree on 9fe42c4):** `go test -count=1 -race ./internal/gateway/agenttoken/...`: ok (25 tests); stress `-count=30 -race` before the fix round and `-count=10 -race` after it: ok. `make test-postgres`: exit 0, but it runs only store and backup, so the two-broker tests were run on Postgres with `scripts/test/postgres-test.sh env JAVO_TEST_DB=postgres go test -count=1 -race ./internal/gateway/agenttoken/...`: ok. `make test-local`: exit 0; `go vet ./...`: exit 0. Slice 1's C6 branch taken: a revoke or `DeleteRev` landing during `Mint` answers `ErrSignInAgain`, caches nothing, and calls neither `AddRevoking` nor `RevokeOffline` (the fake minter fails the test on any `RevokeOffline`). The implementer broke the code 19 ways, one at a time; each break failed a test. Task review: one fix round (the writes after `Mint` run without the caller's cancel but are bounded at the lease's start plus `LeaseFor`, so a stalled database cannot hold the per-person lock), then approved; minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-02) No defect in the call stack's logic. C1 blocking: the sealing context string was `javo agent offline token v1` where spec line 453 says `javo person offline token v1`, unpinned by any test, and a stored format from Slice 13 on; fixed to the spec's string with a test pinning the bytes. C2 major, owner's decision: `make test-postgres` (`Makefile:39` `PG_PACKAGES`, also CI's list) does not run `internal/gateway/agenttoken`, so CI never runs the two-broker tests on Postgres. C3 minor, fixed: Mint's deadline was measured after `Lease` returned, so a slow lease commit could let the lease pass while Mint still talked to Keycloak (spec line 302); now measured from the lease's start. C4 minor, owner's decision: a caller that disconnects during Mint logs `agent_token.mint_failed reason=unavailable`. C5 minor, fixed: the `mint_failed` entry in `contracts.md` now says it is written when the call answered `ErrUnavailable`. C6 minor: queued calls for one person each wait their own `LeaseWait` behind a dead replica's lease; check Journey 19 in Slice 22 with several queued calls. C7 minor, fixed: a duplicate test row and a secret prefix in a test failure message. Undeclared deviations recorded in `## Deviations`.
+
+**Evidence addendum (2026-12-02, after the checkpoint fixes and the owner's two decisions):** the sealing context is the spec's `javo person offline token v1`, pinned by `TestVaultAssociatedDataIsTheSpecs`; Mint's deadline counts from the lease's start (`TestTokenMintDeadlineCountsFromTheLease`); a caller that went away during Mint gets its context's error and no `mint_failed` line (`TestTokenCancelledCallerIsNotMintFailed`); each new test failed before its change. `PG_PACKAGES` now includes `./internal/gateway/agenttoken/...`, so `make test-postgres`: exit 0 with `ok .../internal/gateway/agenttoken` among store and backup (the Validation row is met as written). `go test -count=5 -race ./internal/gateway/agenttoken/...`: ok (28 tests); `make test-local`: exit 0; `go vet ./...`: exit 0. Scoped re-reviews: all addressed.
 
 ## Slice 10: Broker: collection and revocation
 **Goal:** The broker stores a token a sign-in collected (unless the person is blocked), reports a person's agent access, and a person's or an admin's revoke stops agents at once while the token waits until Keycloak ends it.
@@ -1163,3 +1169,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 8 | 10 | `ErrExchangeRefused` when the provider answers the exchange with an error; `ErrUnavailable` when it did not answer | Every non-2xx exchange answer, 429 and 5xx included, is `ErrExchangeRefused` | The spec's literal text: a 5xx is an answer (task review fix round) | yes (2026-12-02) |
 | 8 | 10 | Exchange request: `grant_type`, `subject_token`, `audience`, `scope` | Also `subject_token_type` (RFC 8693 requires it) and `requested_token_type=access_token` (Keycloak's default); Slice 1's C3 request sent both | RFC 8693 form; matches the request checked against Keycloak | yes (2026-12-02) |
 | 8 | 10 | Step 3: errors through `errText` | The refresh path uses `errText`; the exchange, which has no `oauth2.RetrieveError`, builds the same shape of text by hand | The exchange is a plain form POST | yes (2026-12-02) |
+| 9 | 12 | Call stack: `Rotate` and `Release` after Mint, no context rule | Both run detached from the caller's cancel, with a deadline of the lease call's start plus `LeaseFor`; past it the call returns a wrapped error and a rotated token is dropped | A disconnecting agent must not lose a rotated token, and a stalled database must not hold the per-person lock (task review fix round) | yes (2026-12-02) |
+| 9 | 12 | Seams: a fake `OfflineMinter` and a real key | `Broker` also has unexported test-only fields (`leaseFor`, `rotate`, and a lease delay) set only in `New` | The deadline tests need to stall a write or the lease | yes (2026-12-02) |
+| 9 | 12 | Start over once; a second restart's outcome is not named | A second restart answers `ErrUnavailable` with no `mint_failed` line, also right after a successful Mint; the row is kept | Fails closed; bounded work per call | yes (2026-12-02) |
+| 9 | 12 | Files: the slice changes only `internal/gateway/agenttoken` and the docs | `Makefile` `PG_PACKAGES` gains `./internal/gateway/agenttoken/...`, so `make test-postgres` and CI's Postgres job run the two-broker tests (checkpoint C2) | Without it the Validation row's "two-broker tests on Postgres too" was not met and CI never ran them on Postgres | yes (2026-12-02) |
+| 9 | 12 | Layout: `vault.go` is seal and open over `store.OfflineTokens`; call stack names `vault.get`, `vault.rotate` | `vault` holds only the key; the row read and the rotate are `Broker.read` and `Broker.mint` | Keeps the store calls in one place with the lease and lock | yes (2026-12-02) |

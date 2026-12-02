@@ -854,11 +854,80 @@ const pendingPlans = [
 ]
 const decidedPlans = new Set<string>()
 
+/** An ISO time this many hours ago. */
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
+
 function reply(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(status === 204 ? null : JSON.stringify(body), {
     status,
     headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json', ...headers },
   })
+}
+
+// The chat's canned reply: reasoning, a tool call, then markdown with a code
+// block and a table, streamed a piece at a time like a real one.
+const CHAT_MARKDOWN = `The CSV has \`month\` and \`revenue\` columns, so one line chart fits.
+
+\`\`\`python
+import pandas as pd
+import streamlit as st
+
+df = pd.read_csv("sales.csv")
+st.line_chart(df, x="month", y="revenue")
+\`\`\`
+
+| File | Lines |
+| --- | --- |
+| app.py | 5 |
+| pixi.toml | 2 |
+`
+
+const chatHistory = [
+  { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Chart sales.csv by month' }] },
+  {
+    id: 'a1',
+    role: 'assistant',
+    parts: [
+      { type: 'step-start' },
+      { type: 'reasoning', text: 'Look at the columns first.', state: 'done' },
+      { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: 'month,revenue\n2026-01,120\n2026-02,135' }] } },
+      { type: 'text', text: CHAT_MARKDOWN, state: 'done' },
+    ],
+  },
+]
+
+function chatReply(): Response {
+  const id = `m${Date.now()}`
+  const words = CHAT_MARKDOWN.split(/(?<=\s)/)
+  const chunks: object[] = [
+    { type: 'start', messageId: id },
+    { type: 'start-step' },
+    { type: 'reasoning-start', id: 'r1' },
+    { type: 'reasoning-delta', id: 'r1', delta: 'Look at the columns first.' },
+    { type: 'reasoning-end', id: 'r1' },
+    { type: 'tool-input-available', toolCallId: `${id}-c1`, toolName: 'read', input: { path: 'sales.csv' }, dynamic: true },
+    { type: 'tool-output-available', toolCallId: `${id}-c1`, output: { content: [{ type: 'text', text: 'month,revenue\n2026-01,120' }] }, dynamic: true },
+    { type: 'finish-step' },
+    { type: 'start-step' },
+    { type: 'text-start', id: 't1' },
+    ...words.map((w) => ({ type: 'text-delta', id: 't1', delta: w })),
+    { type: 'text-end', id: 't1' },
+    { type: 'finish-step' },
+    { type: 'finish', finishReason: 'stop' },
+  ]
+  const enc = new TextEncoder()
+  let i = 0
+  const body = new ReadableStream<Uint8Array>({
+    async pull(c) {
+      await new Promise((r) => setTimeout(r, 40))
+      if (i < chunks.length) c.enqueue(enc.encode(`data: ${JSON.stringify(chunks[i++])}\n\n`))
+      else {
+        c.enqueue(enc.encode('data: [DONE]\n\n'))
+        c.close()
+      }
+    },
+  })
+  return new Response(body, { headers: { 'Content-Type': 'text/event-stream', 'X-Vercel-Ai-Ui-Message-Stream': 'v1' } })
 }
 
 const realFetch = window.fetch.bind(window)
@@ -874,7 +943,25 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (key === 'GET /api/ai/status') return reply(200, aiParams.get('ai') === 'off' ? aiOff : aiOn)
   // The coding agent has no model yet (Describe it says how to add one); ?agent=off has no agent at all.
   if (key === 'GET /api/ai/agent')
-    return reply(200, { available: aiParams.get('agent') !== 'off', mode: 'login', template: 'pi', templateName: 'pi coding agent' })
+    return reply(200, { available: aiParams.get('agent') !== 'off', mode: aiParams.get('model') === 'on' ? 'platform' : 'login', template: 'pi', templateName: 'pi coding agent' })
+  // Home is the chat unless ?chat=off; with no model (the default) it says how to add one, ?model=on chats.
+  if (key === 'GET /api/chat/status')
+    return reply(200, aiParams.get('chat') === 'off' ? { enabled: false } : { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
+  // Past conversations, newest first.
+  if (key === 'GET /api/chat/conversations')
+    return reply(200, {
+      items: [
+        { id: '11111111-2222-4333-8444-555555555555', title: 'Chart sales.csv by month', createdAt: hoursAgo(2), updatedAt: hoursAgo(1) },
+        { id: '22222222-2222-4333-8444-555555555555', title: 'Why does my Streamlit app not start?', createdAt: hoursAgo(30), updatedAt: hoursAgo(29) },
+        { id: '33333333-2222-4333-8444-555555555555', title: 'Write a FastAPI service for orders', createdAt: hoursAgo(80), updatedAt: hoursAgo(76) },
+      ],
+    })
+  const conv = url.pathname.match(/^\/api\/chat\/conversations\/([^/]+)(\/messages|\/stop|\/stream)?$/)
+  // No reply is streaming to follow after a reload.
+  if (conv?.[2] === '/stream') return reply(204, null)
+  if (conv && req.method === 'GET') return reply(200, { id: conv[1], messages: chatHistory })
+  if (conv?.[2] === '/stop') return reply(204, null)
+  if (conv?.[2] === '/messages') return chatReply()
   // Every app is shared with the people added, and a change is kept while the page is open.
   const sharing = url.pathname.match(/^\/api\/workspaces\/([^/]+)\/sharing$/)
   if (sharing) {

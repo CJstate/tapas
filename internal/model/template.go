@@ -262,6 +262,11 @@ type TemplateSpec struct {
 	// app and creating an app from it is refused. kind, port and command are
 	// still required by the schema; put placeholders there.
 	JobOnly bool `json:"jobOnly,omitempty"`
+
+	// Hidden keeps the template out of the template list and New App: apps
+	// are made from it by Tapas itself (the chat app Home creates). Creating
+	// an app from it is still allowed to whoever may use it.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // TemplateBuild is the build step of a template: the repository is built in

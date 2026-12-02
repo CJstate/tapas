@@ -185,6 +185,15 @@ describe('Settings for platform admins', () => {
     expect(screen.getByText(/only when it is shared with you/)).toBeTruthy()
   })
 
+  it('offers no Open for a running chat app, whose address refuses everyone', async () => {
+    const chat: AdminApp = { ...plots, id: 'a-4', app: ws('pi-chat', 'pi chat', 'Running', allReady(), { template: 'chat', kind: 'chat', url: '/u/alice/pi-chat/' }) }
+    admin({ 'GET /api/admin/apps': { body: { items: [plots, chat] } } })
+    renderApp('/settings/apps')
+    const table = await screen.findByRole('table', { name: 'All apps' })
+    expect(within(within(table).getByRole('row', { name: /Plots/ })).getByRole('link', { name: 'Open Plots' })).toBeTruthy()
+    expect(within(within(table).getByRole('row', { name: /pi chat/ })).queryByRole('link', { name: /Open/ })).toBeNull()
+  })
+
   it('says how long each running app has run, from when it last became ready', async () => {
     const minutes = (n: number) => new Date(Date.now() - n * 60000).toISOString()
     const running = (id: string, name: string, readyAt: string): AdminApp => ({

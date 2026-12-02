@@ -14,8 +14,9 @@
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities) source(none);
 
-/* Utilities are made from class names found in src only. */
+/* Utilities are made from class names found in src, and in the chat's markdown renderer (Streamdown), which draws its tables and code with Tailwind classes. */
 @source '../';
+@source '../../node_modules/streamdown/dist/*.js';
 
 /* Tailwind's default colors, fonts and radii are dropped: only the Tapas ones below exist. */
 @theme {
@@ -46,6 +47,10 @@
   --color-accent: var(--surface-2);
   --color-accent-foreground: var(--text);
   --color-destructive: var(--err);
+  /* Tapas status colors, for state icons (a tool call that ran, failed or waits). */
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-info: var(--info);
   --color-border: var(--border);
   --color-input: var(--border-strong);
   --color-ring: var(--accent);
@@ -73,11 +78,16 @@
   :where([data-slot], [data-slot] *)::before,
   :where([data-slot], [data-slot] *)::after {
     box-sizing: border-box;
-    border: 0 solid;
+    /* A bare border utility draws in the Tapas border color, not the text color. */
+    border: 0 solid var(--border);
     margin: 0;
     padding: 0;
   }
-  :where([data-slot], [data-slot] *):is(button, input, select, textarea) {
+  /* The chat's markdown (Streamdown) marks its parts with data-streamdown and draws their borders with bare border utilities too. */
+  :where([data-streamdown], [data-streamdown] *) {
+    border: 0 solid var(--border);
+  }
+  :where([data-slot], [data-slot] *, [data-streamdown], [data-streamdown] *):is(button, input, select, textarea) {
     font: inherit;
     letter-spacing: inherit;
     color: inherit;

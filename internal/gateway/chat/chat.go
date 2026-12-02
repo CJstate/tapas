@@ -25,12 +25,15 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/nebari-dev/javo/internal/activity"
+	"github.com/nebari-dev/javo/internal/authz"
 	"github.com/nebari-dev/javo/internal/chatbridge"
+	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/controller/workspace"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/problem"
@@ -50,6 +53,12 @@ const Kind = "chat"
 // API serves the chat routes.
 type API struct {
 	DB *store.Store
+	// Off is chat turned off (chat.enabled false): the status says so and
+	// every other route answers 404.
+	Off bool
+	// Roles binds groups to roles, for whether a person may use a chat
+	// template.
+	Roles config.Roles
 	// Addr is the host:port where an app's server listens (the executor's).
 	// Nil answers every chat request with 503.
 	Addr func(ctx context.Context, ref workload.Ref, port int32) (string, error)
@@ -62,6 +71,34 @@ type API struct {
 	// Client calls the chat app. Nil is a client of its own.
 	Client *http.Client
 	Log    *slog.Logger
+
+	// watching holds the chat apps (by id) asked at each flush whether a
+	// reply nobody follows is still running.
+	watching sync.Map
+}
+
+// ChatStatus is whether the person may chat, and the state of their chat
+// app. The UI opens Home on the chat when Enabled, and creates or starts
+// the app on the first message.
+type ChatStatus struct {
+	Enabled bool `json:"enabled" doc:"Chat is on and the person may use a chat template"`
+	// Template is the chat template to create the person's chat app from;
+	// empty when Enabled is false.
+	Template string `json:"template,omitempty"`
+	// App is the person's chat app, the running one first; absent when they
+	// have none.
+	App *ChatAppState `json:"app,omitempty"`
+}
+
+// ChatAppState is the person's chat app.
+type ChatAppState struct {
+	Name  string `json:"name" doc:"The app's short name, as in /api/workspaces/{name}"`
+	Phase string `json:"phase"`
+}
+
+type statusOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         ChatStatus
 }
 
 // ChatConversation is a saved conversation.
@@ -99,6 +136,9 @@ type ChatMessage struct {
 type ChatHistory struct {
 	ID       string        `json:"id"`
 	Messages []ChatMessage `json:"messages"`
+	// Replying is a reply streaming now: the messages end with the one it
+	// answers, and GET .../stream follows the reply from its start.
+	Replying bool `json:"replying,omitempty" doc:"A reply is streaming now. The messages end with the one it answers; GET .../stream follows the reply from its start."`
 }
 
 // partTypes are the message parts passed on; others are left out.
@@ -155,6 +195,13 @@ func (a *API) Register(api huma.API) {
 	}
 	tags := []string{"chat"}
 	huma.Register(api, huma.Operation{
+		OperationID: "getChatStatus", Method: http.MethodGet, Path: Route + "/status",
+		Summary: "Whether you may chat with pi, and your chat app", Tags: tags,
+		Description: "Enabled is false when an admin turned chat off or you may use no chat template. " +
+			"The app is absent until it is created.",
+		Errors: []int{http.StatusForbidden},
+	}, a.status)
+	huma.Register(api, huma.Operation{
 		OperationID: "listChatConversations", Method: http.MethodGet, Path: Route + "/conversations",
 		Summary: "Your saved conversations with pi, the most recent first", Tags: tags,
 		Errors: []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
@@ -182,6 +229,24 @@ func (a *API) Register(api huma.API) {
 		send = a.Streams.Op(api, send)
 	}
 	huma.Register(api, send, a.send)
+	resume := huma.Operation{
+		OperationID: "resumeChatReply", Method: http.MethodGet, Path: Route + "/conversations/{id}/stream",
+		Summary: "Follow the reply that is streaming, from its start", Tags: tags,
+		Description: "After a reload or a dropped connection: the reply streaming now, from its start, as the same " +
+			"UI message stream as sending a message gives. 204 when nothing is streaming, or your chat app is not running.",
+		Errors: []int{http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests, http.StatusBadGateway},
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "Server-sent events, each one chunk of the UI message stream, ending with data: [DONE]",
+				Content:     map[string]*huma.MediaType{"text/event-stream": {Schema: &huma.Schema{Type: "string"}}},
+			},
+			"204": {Description: "Nothing is streaming"},
+		},
+	}
+	if a.Streams != nil {
+		resume = a.Streams.Op(api, resume)
+	}
+	huma.Register(api, resume, a.resume)
 	huma.Register(api, huma.Operation{
 		OperationID: "stopChatReply", Method: http.MethodPost, Path: Route + "/conversations/{id}/stop",
 		Summary: "Stop the reply that is streaming", Tags: tags, DefaultStatus: http.StatusNoContent,
@@ -190,25 +255,29 @@ func (a *API) Register(api huma.API) {
 	}, a.stop)
 }
 
+// chatProblem is a chat problem whose reason is its message code
+// (ChatNotRunning, ChatBusy and so on), so a client can tell apart answers
+// that share a status without reading the title.
+func chatProblem(status int, code reasons.MessageCode) *problem.Details {
+	p := problem.New(status, reasons.Msg(code))
+	p.Reason = string(code)
+	return p
+}
+
 // target is the caller's chat app and where its bridge listens.
 type target struct {
 	app  model.App
 	base string
 }
 
-// chatApp finds the caller's chat app: their own app of a chat template,
-// the running one first. It never looks at anyone else's apps.
-func (a *API) chatApp(ctx context.Context) (target, error) {
-	if authn.ViaAppToken(ctx) {
-		return target{}, problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgChatNotForAppTokens))
-	}
-	if a.Addr == nil {
-		return target{}, problem.Unavailable()
-	}
+// findApp finds the caller's chat app: their own app of a chat template,
+// the running one first. It never looks at anyone else's apps. Nil when
+// they have none.
+func (a *API) findApp(ctx context.Context) (*model.App, *model.Template, error) {
 	owner := authn.User(ctx).ID
 	apps, err := a.DB.Apps().List(ctx, owner, false)
 	if err != nil {
-		return target{}, problem.Internal("listing apps", err)
+		return nil, nil, problem.Internal("listing apps", err)
 	}
 	kinds := map[string]*model.Template{}
 	var found *model.App
@@ -233,21 +302,82 @@ func (a *API) chatApp(ctx context.Context) (target, error) {
 			found, tpl = app, t
 		}
 	}
+	return found, tpl, nil
+}
+
+// refuse is the refusal of a chat request that is not the person's own, or
+// comes while chat is off; nil otherwise.
+func (a *API) refuse(ctx context.Context) error {
+	if authn.ViaAppToken(ctx) {
+		return chatProblem(http.StatusForbidden, reasons.MsgChatNotForAppTokens)
+	}
+	if a.Off {
+		return chatProblem(http.StatusNotFound, reasons.MsgChatOff)
+	}
+	return nil
+}
+
+// chatApp is the caller's running chat app and where its bridge listens.
+func (a *API) chatApp(ctx context.Context) (target, error) {
+	if err := a.refuse(ctx); err != nil {
+		return target{}, err
+	}
+	if a.Addr == nil {
+		return target{}, problem.Unavailable()
+	}
+	found, tpl, err := a.findApp(ctx)
+	if err != nil {
+		return target{}, err
+	}
 	switch {
 	case found == nil:
-		return target{}, problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatNoApp))
+		return target{}, chatProblem(http.StatusNotFound, reasons.MsgChatNoApp)
 	case found.Status.Phase != "Running":
-		return target{}, problem.New(http.StatusConflict, reasons.Msg(reasons.MsgChatNotRunning))
+		return target{}, chatProblem(http.StatusConflict, reasons.MsgChatNotRunning)
 	}
 	addr, err := a.Addr(ctx, workspace.RefOf(found), workspace.AppPortOf(found, tpl))
 	if err != nil {
 		a.Log.Warn("chat app address", "app", found.ID, "error", err)
-		return target{}, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return target{}, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	if a.Activity != nil {
 		a.Activity.Touch(found.ID)
 	}
 	return target{app: *found, base: "http://" + addr}, nil
+}
+
+func (a *API) status(ctx context.Context, _ *struct{}) (*statusOutput, error) {
+	out := &statusOutput{CacheControl: "no-store"}
+	if authn.ViaAppToken(ctx) {
+		return nil, chatProblem(http.StatusForbidden, reasons.MsgChatNotForAppTokens)
+	}
+	if a.Off {
+		return out, nil
+	}
+	tpls, err := a.DB.Templates().List(ctx)
+	if err != nil {
+		return nil, problem.Internal("listing templates", err)
+	}
+	u := authn.User(ctx)
+	roles := authz.RolesOf(u, a.Roles)
+	for i := range tpls {
+		t := &tpls[i]
+		if t.Spec.Kind == Kind && authz.Decide(u, roles, authz.ActUseTemplate, authz.Object{Template: t}).Allowed {
+			out.Body.Enabled, out.Body.Template = true, t.Name
+			break
+		}
+	}
+	if !out.Body.Enabled {
+		return out, nil
+	}
+	app, _, err := a.findApp(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if app != nil {
+		out.Body.App = &ChatAppState{Name: app.Name, Phase: app.Status.Phase}
+	}
+	return out, nil
 }
 
 // call sends a request to the chat app's bridge. An answer that is not
@@ -273,7 +403,7 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 		if ctx.Err() == nil {
 			a.Log.Warn("chat app did not answer", "app", t.app.ID, "error", err)
 		}
-		return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return nil, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	if resp.StatusCode < 300 {
 		return resp, nil
@@ -283,23 +413,23 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
 	switch e.Code {
 	case chatbridge.CodeNotFound:
-		return nil, problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatNotFound))
+		return nil, chatProblem(http.StatusNotFound, reasons.MsgChatNotFound)
 	case chatbridge.CodeBusy:
-		return nil, problem.New(http.StatusConflict, reasons.Msg(reasons.MsgChatBusy))
+		return nil, chatProblem(http.StatusConflict, reasons.MsgChatBusy)
 	case chatbridge.CodeTooMany:
-		return nil, problem.New(http.StatusTooManyRequests, reasons.Msg(reasons.MsgChatTooMany))
+		return nil, chatProblem(http.StatusTooManyRequests, reasons.MsgChatTooMany)
 	case chatbridge.CodeBadRequest:
 		return nil, problem.FieldError("body.text", reasons.MsgChatMessageInvalid, chatbridge.MaxMessage)
 	}
 	a.Log.Warn("chat app refused", "app", t.app.ID, "status", resp.StatusCode, "code", e.Code)
-	return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+	return nil, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 }
 
 // decode reads a JSON answer of the chat app into v.
 func decode(resp *http.Response, v any) error {
 	defer resp.Body.Close()
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(v); err != nil {
-		return problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	return nil
 }
@@ -344,7 +474,7 @@ func (a *API) get(ctx context.Context, in *idInput) (*historyOutput, error) {
 	if err := decode(resp, &h); err != nil {
 		return nil, err
 	}
-	out := &historyOutput{CacheControl: "no-store", Body: ChatHistory{ID: in.ID, Messages: []ChatMessage{}}}
+	out := &historyOutput{CacheControl: "no-store", Body: ChatHistory{ID: in.ID, Messages: []ChatMessage{}, Replying: h.Replying}}
 	for _, m := range h.Messages {
 		if m.Role != "user" && m.Role != "assistant" {
 			continue
@@ -394,10 +524,41 @@ func (a *API) send(ctx context.Context, in *sendInput) (*huma.StreamResponse, er
 	if err != nil {
 		return nil, err
 	}
+	return a.relayed(t, resp)
+}
+
+// nothing answers 204: no reply to follow.
+var nothing = &huma.StreamResponse{Body: func(hc huma.Context) { hc.SetStatus(http.StatusNoContent) }}
+
+func (a *API) resume(ctx context.Context, in *idInput) (*huma.StreamResponse, error) {
+	t, err := a.chatApp(ctx)
+	if err != nil {
+		// No chat app, or one that is not running, has no reply streaming.
+		var se huma.StatusError
+		if errors.As(err, &se) && (se.GetStatus() == http.StatusNotFound || se.GetStatus() == http.StatusConflict) && a.refuse(ctx) == nil {
+			return nothing, nil
+		}
+		return nil, err
+	}
+	resp, err := a.call(ctx, t, http.MethodGet, "/v1/conversations/"+in.ID+"/stream", nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNoContent {
+		resp.Body.Close()
+		return nothing, nil
+	}
+	return a.relayed(t, resp)
+}
+
+// relayed passes the bridge's stream resp on to the browser, the chat app
+// counted in use for as long as it lasts. A reply goes on in the chat app
+// when the browser leaves; it is then counted in use until it ends (watch).
+func (a *API) relayed(t target, resp *http.Response) (*huma.StreamResponse, error) {
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		resp.Body.Close()
-		a.Log.Warn("chat app answered a message without a stream", "app", t.app.ID)
-		return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		a.Log.Warn("chat app answered without a stream", "app", t.app.ID)
+		return nil, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	return &huma.StreamResponse{Body: func(hc huma.Context) {
 		defer resp.Body.Close()
@@ -409,14 +570,85 @@ func (a *API) send(ctx context.Context, in *sendInput) (*huma.StreamResponse, er
 		hc.SetHeader("X-Accel-Buffering", "no")
 		hc.SetHeader(chatbridge.StreamHeader, chatbridge.StreamVersion)
 		hc.SetStatus(http.StatusOK)
-		relay(hc.BodyWriter(), resp.Body)
+		if !relay(hc.BodyWriter(), resp.Body) {
+			a.watch(t)
+		}
 	}}, nil
+}
+
+// watchMisses is how many probes in a row may fail before a watch ends:
+// a chat app that stopped or went away has no reply running.
+const watchMisses = 3
+
+// watch counts the chat app in use at each flush while the chat app says
+// a reply is running (chatbridge.RouteReplying), then stops asking. One
+// watch per app at a time.
+func (a *API) watch(t target) {
+	if a.Activity == nil {
+		return
+	}
+	if _, already := a.watching.LoadOrStore(t.app.ID, true); already {
+		return
+	}
+	var (
+		mu     sync.Mutex
+		closed func()
+		misses int
+	)
+	end := func() {
+		mu.Lock()
+		c := closed
+		closed = nil
+		mu.Unlock()
+		if c != nil {
+			a.watching.Delete(t.app.ID)
+			c()
+		}
+	}
+	probe := func(ctx context.Context) (time.Time, error) {
+		n, err := a.replying(ctx, t)
+		mu.Lock()
+		if err != nil {
+			misses++
+		} else {
+			misses = 0
+		}
+		gone := misses >= watchMisses
+		mu.Unlock()
+		switch {
+		case err != nil && !gone:
+			// Counted in use at the flush, as for any probe that fails.
+			return time.Time{}, err
+		case err != nil || n == 0:
+			end()
+			return time.Time{}, nil
+		}
+		return time.Now(), nil
+	}
+	c := a.Activity.Watch(t.app.ID, probe)
+	mu.Lock()
+	closed = c
+	mu.Unlock()
+}
+
+// replying asks the chat app how many replies are running.
+func (a *API) replying(ctx context.Context, t target) (int, error) {
+	resp, err := a.call(ctx, t, http.MethodGet, "/v1/replying", nil)
+	if err != nil {
+		return 0, err
+	}
+	var r chatbridge.Replying
+	if err := decode(resp, &r); err != nil {
+		return 0, err
+	}
+	return r.Replying, nil
 }
 
 // relay passes a reply's stream from the chat app on to w, one known chunk
 // at a time. A stream that breaks off is ended with an error and a finish,
-// so the browser does not wait.
-func relay(w io.Writer, from io.Reader) {
+// so the browser does not wait. It reports whether the browser got the
+// reply to its end: false when it left first, or the stream broke off.
+func relay(w io.Writer, from io.Reader) bool {
 	flush := func() {
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
@@ -444,9 +676,9 @@ func relay(w io.Writer, from io.Reader) {
 			if !finished {
 				break
 			}
-			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			_, err := io.WriteString(w, "data: [DONE]\n\n")
 			flush()
-			return
+			return err == nil
 		}
 		var c map[string]any
 		if json.Unmarshal([]byte(data), &c) != nil {
@@ -461,7 +693,7 @@ func relay(w io.Writer, from io.Reader) {
 			continue
 		}
 		if !emit(c) {
-			return
+			return false
 		}
 		if typ == "finish" {
 			finished = true
@@ -473,6 +705,7 @@ func relay(w io.Writer, from io.Reader) {
 	}
 	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	flush()
+	return false
 }
 
 var errEventTooLarge = errors.New("event too large")

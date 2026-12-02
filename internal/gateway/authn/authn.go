@@ -523,6 +523,10 @@ func APIToken(ctx context.Context) (token.Token, bool) {
 	return tok, ok
 }
 
+// ViaToken reports whether the request came with an API token (a person's,
+// an app's or a job's) rather than a browser session.
+func ViaToken(ctx context.Context) bool { return viaToken(ctx) }
+
 // viaToken reports whether the request came with an API token.
 func viaToken(ctx context.Context) bool {
 	id, _ := ctx.Value(apiTokenKey{}).(string)

@@ -18,7 +18,7 @@ export function Templates() {
           templates.data && (
             <TemplateGroups
               heading
-              templates={templates.data}
+              templates={templates.data.filter((t) => !t.hidden)}
               card={(t) => (
                 <div key={t.name} className="card sample-card tpl-card">
                   <Link to={`/apps/new?template=${encodeURIComponent(t.name)}`} aria-label={`New ${t.displayName} app`}>

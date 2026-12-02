@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -510,6 +511,59 @@ func TestRefusesTheAppProxy(t *testing.T) {
 	}
 }
 
+// A web page on the person's machine cannot reach pi through the bridge:
+// a request with an Origin or Sec-Fetch-Site header, a request on loopback
+// under another name (DNS rebinding), or a message that is not JSON, is
+// refused before pi starts.
+func TestRefusesAWebPage(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir()}
+	_, srv := newBridge(t, f, nil)
+	url := srv.URL + "/v1/conversations/" + convID + "/messages"
+	for name, c := range map[string]struct {
+		header, value, ct, host string
+		want                    int
+	}{
+		"origin":         {"Origin", "https://evil.example", "application/json", "", http.StatusForbidden},
+		"sec-fetch-site": {"Sec-Fetch-Site", "cross-site", "application/json", "", http.StatusForbidden},
+		"rebound name":   {"", "", "application/json", "evil.example:7681", http.StatusForbidden},
+		"rebound bare":   {"", "", "application/json", "evil.example", http.StatusForbidden},
+		"plain text":     {"", "", "text/plain", "", http.StatusUnsupportedMediaType},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(`{"text":"hi"}`))
+		req.Header.Set("Content-Type", c.ct)
+		if c.header != "" {
+			req.Header.Set(c.header, c.value)
+		}
+		if c.host != "" {
+			req.Host = c.host
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != c.want {
+			t.Errorf("%s: status %d, want %d", name, resp.StatusCode, c.want)
+		}
+	}
+	if f.startCount() != 0 {
+		t.Error("pi started for a request from a web page")
+	}
+	// The gateway's own names for a bridge on loopback are taken.
+	for _, host := range []string{"localhost", "LOCALHOST:7681", "127.0.0.1:7681", "[::1]:7681"} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/conversations", nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("Host %s: status %d, want 200", host, resp.StatusCode)
+		}
+	}
+}
+
 func TestDialogsAreCanceled(t *testing.T) {
 	f := &fakePi{
 		t: t, sessions: t.TempDir(), reply: recordedReply(t, "stopped-reply.jsonl"),
@@ -656,4 +710,194 @@ func TestANewPiWaitsForTheOldToExit(t *testing.T) {
 	if n := f.startCount(); n != 2 {
 		t.Fatalf("%d starts, want 2", n)
 	}
+}
+
+// heldPi is a pi whose reply pauses in the middle of its text until abort,
+// as in TestStopEndsTheReply.
+func heldPi(t *testing.T) *fakePi {
+	events := recordedReply(t, "stopped-reply.jsonl")
+	hold := 100
+	var aborted [][]byte
+	for _, e := range events[hold:] {
+		if bytes.Contains(e, []byte(`"type":"message_end"`)) || bytes.Contains(e, []byte(`"type":"turn_end"`)) ||
+			bytes.Contains(e, []byte(`"type":"agent_settled"`)) {
+			aborted = append(aborted, e)
+		}
+	}
+	return &fakePi{t: t, sessions: t.TempDir(), reply: events, holdAt: hold, aborted: aborted, messages: getMessages(t, "reopen.jsonl")}
+}
+
+// A reply goes on when the request that sent the message leaves, and a new
+// request (a reload) follows it from its start to its end. While it runs,
+// the history ends with the message it answers.
+func TestAReplyIsFollowedFromANewRequest(t *testing.T) {
+	f := heldPi(t)
+	_, srv := newBridge(t, f, nil)
+	base := srv.URL + "/v1/conversations/" + convID
+
+	if resp, err := http.Get(base + "/stream"); err != nil || resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("stream with nothing replying: %v %v", resp.StatusCode, err)
+	}
+
+	// The browser sends, reads the start of the reply, and leaves.
+	ctx, leave := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/messages", strings.NewReader(`{"text":"Tell me about tapas"}`))
+	req.Header.Set("Content-Type", "application/json")
+	first, err := http.DefaultClient.Do(req)
+	if err != nil || first.StatusCode != http.StatusOK {
+		t.Fatalf("send: %v", err)
+	}
+	if _, err := first.Body.Read(make([]byte, 64)); err != nil {
+		t.Fatal(err)
+	}
+	leave()
+	first.Body.Close()
+
+	if n := replyingNow(t, srv.URL); n != 1 {
+		t.Errorf("replying after the browser left: %d, want 1", n)
+	}
+	var h History
+	if code := get(t, base, &h); code != http.StatusOK {
+		t.Fatalf("history while replying: status %d", code)
+	}
+	if last := h.Messages[len(h.Messages)-1]; !h.Replying || last.Role != "user" || textOf(last) != "Tell me about tapas" {
+		t.Fatalf("history while replying: replying %v, last %+v", h.Replying, last)
+	}
+
+	again, err := http.Get(base + "/stream")
+	if err != nil || again.StatusCode != http.StatusOK {
+		t.Fatalf("follow: %v", err)
+	}
+	defer again.Body.Close()
+	type result struct {
+		chunks []Chunk
+		done   bool
+	}
+	got := make(chan result, 1)
+	go func() {
+		c, d := readStream(t, again.Body)
+		got <- result{c, d}
+	}()
+	stop := post(t, base+"/stop", "")
+	stop.Body.Close()
+	select {
+	case r := <-got:
+		if !r.done || r.chunks[0]["type"] != "start" {
+			t.Fatalf("the followed reply: done %v, first %v", r.done, r.chunks[0])
+		}
+		checkDecodedStream(t, r.chunks)
+		if reason := r.chunks[len(r.chunks)-1]["finishReason"]; reason != "interrupted" {
+			t.Errorf("finish reason %v, want interrupted", reason)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the followed reply did not end")
+	}
+
+	if resp, _ := http.Get(base + "/stream"); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("stream after the reply ended: status %d", resp.StatusCode)
+	}
+	var after History
+	if code := get(t, base, &after); code != http.StatusOK || after.Replying {
+		t.Errorf("history after the reply: status %d, replying %v", code, after.Replying)
+	}
+	if n := replyingNow(t, srv.URL); n != 0 {
+		t.Errorf("replying after the reply ended: %d, want 0", n)
+	}
+}
+
+// replyingNow is RouteReplying's count.
+func replyingNow(t *testing.T, url string) int {
+	t.Helper()
+	resp, err := http.Get(url + "/v1/replying")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var r Replying
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&r) != nil {
+		t.Fatalf("replying: status %d", resp.StatusCode)
+	}
+	return r.Replying
+}
+
+// The reply's message is added to the history when pi has not saved it yet.
+func TestUpToAddsAMessagePiHasNotSaved(t *testing.T) {
+	msgs := []Message{
+		{ID: "m0", Role: "user", Parts: []Part{{"type": "text", "text": "first"}}},
+		{ID: "m1", Role: "assistant", Parts: []Part{{"type": "text", "text": "one"}}},
+		{ID: "m2", Role: "user", Parts: []Part{{"type": "text", "text": "second"}}},
+		{ID: "m3", Role: "assistant", Parts: []Part{{"type": "text", "text": "so far"}}},
+	}
+	for _, base := range []int{-1, 2} {
+		if got := upTo(msgs, "second", base); len(got) != 3 || got[2].ID != "m2" {
+			t.Errorf("saved, base %d: %+v", base, got)
+		}
+		if got := upTo(msgs[:2], "second", base); len(got) != 3 || got[2].Role != "user" || textOf(got[2]) != "second" {
+			t.Errorf("not saved yet, base %d: %+v", base, got)
+		}
+	}
+}
+
+// The same message sent twice: while pi has not saved the second, the
+// history keeps the first and its answer, and adds the second after them.
+func TestUpToTellsApartTheSameMessageSentTwice(t *testing.T) {
+	msgs := []Message{
+		{ID: "m0", Role: "user", Parts: []Part{{"type": "text", "text": "continue"}}},
+		{ID: "m1", Role: "assistant", Parts: []Part{{"type": "text", "text": "first answer"}}},
+	}
+	got := upTo(msgs, "continue", 2)
+	if len(got) != 3 || got[1].ID != "m1" || got[2].ID != "prompt" {
+		t.Errorf("not saved yet: %+v", got)
+	}
+	saved := append(append([]Message(nil), msgs...), Message{ID: "m2", Role: "user", Parts: []Part{{"type": "text", "text": "continue"}}})
+	if got := upTo(saved, "continue", 2); len(got) != 3 || got[2].ID != "m2" {
+		t.Errorf("saved: %+v", got)
+	}
+	if len(msgs) != 2 {
+		t.Error("upTo changed the messages it was given")
+	}
+}
+
+// A reply that answers a message the conversation already has, word for
+// word, is placed after the whole conversation, not after the first one.
+func TestHistoryWhileReplyingToARepeatedMessage(t *testing.T) {
+	f := heldPi(t)
+	_, srv := newBridge(t, f, nil)
+	base := srv.URL + "/v1/conversations/" + convID
+	before := Messages(f.messages)
+	var repeated string
+	for _, m := range before {
+		if m.Role == "user" {
+			repeated = textOf(m)
+			break
+		}
+	}
+	if repeated == "" || len(before) < 3 {
+		t.Fatalf("the recording needs a question and more: %d messages", len(before))
+	}
+	// pi saves the session on the first prompt; this one is not new.
+	f.save(convID, repeated)
+
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/messages", strings.NewReader(`{"text":`+strconv.Quote(repeated)+`}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("send: %v", err)
+	}
+	defer resp.Body.Close()
+	if _, err := resp.Body.Read(make([]byte, 64)); err != nil {
+		t.Fatal(err)
+	}
+
+	var h History
+	if code := get(t, base, &h); code != http.StatusOK || !h.Replying {
+		t.Fatalf("history while replying: status %d, replying %v", code, h.Replying)
+	}
+	if len(h.Messages) != len(before)+1 || textOf(h.Messages[len(h.Messages)-1]) != repeated {
+		t.Errorf("history while replying has %d messages, want the %d before and the one it answers", len(h.Messages), len(before))
+	}
+	stop := post(t, base+"/stop", "")
+	stop.Body.Close()
 }

@@ -33,7 +33,7 @@ describe('Settings, Memories', () => {
     setup({ 'GET /api/memories': { body: [] } })
     renderApp('/settings/memories')
     expect(await screen.findByText('Nothing remembered yet.')).toBeTruthy()
-    expect(screen.getAllByText(/remember that/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/remember: \.\.\./).length).toBeGreaterThan(0)
     expect(screen.queryByRole('list', { name: 'Memories' })).toBeNull()
   })
 

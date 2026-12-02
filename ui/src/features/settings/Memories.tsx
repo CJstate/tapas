@@ -9,7 +9,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { ApiError, problemText } from '../../lib/http'
 import { useDeleteMemory, useMemories } from '../../lib/queries'
 
-const HINT = 'Tell an agent "remember that ..." to add one.'
+const HINT = 'Tell an agent "remember: ..." to add one.'
 
 /** "27 Nov 2026". */
 function day(iso: string): string {

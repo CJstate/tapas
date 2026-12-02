@@ -329,7 +329,8 @@ export default function ChatSession({ id, first, onControls }: Props) {
     mutationFn: async () => (await openChatInTerminal({ path: { id }, throwOnError: true })).data,
     onSuccess: (ws) => {
       void refetch()
-      navigate(`/apps/${encodeURIComponent(ws.name)}`, { state: { building: true } })
+      // Not { building: true }: that banner is Build with Pi's, for an app pi is writing.
+      navigate(`/apps/${encodeURIComponent(ws.name)}`)
     },
   })
   const saved = loaded && messages.some((m) => m.role === 'assistant')

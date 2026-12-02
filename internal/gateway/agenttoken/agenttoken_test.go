@@ -1581,3 +1581,109 @@ func TestStatus(t *testing.T) {
 		})
 	}
 }
+
+// moves is the three ways a token is moved to the waiting revocations and
+// sent at once: a person's revoke, an admin's block, and a sign-in for a
+// person blocked after the host was asked. Each sets up its person and
+// makes the call; Keep's answer is ErrBlocked, the others' nil.
+var moves = []struct {
+	name    string
+	setup   func(t *testing.T, f *fixture)
+	call    func(b *Broker, ctx context.Context) error
+	wantErr error
+}{
+	{"Settings revoke",
+		func(t *testing.T, f *fixture) { f.collect("ada", "off-ada") },
+		func(b *Broker, ctx context.Context) error { return b.Revoke(ctx, actor, "ada") }, nil},
+	{"admin revoke",
+		func(t *testing.T, f *fixture) { f.collect("ada", "off-ada") },
+		func(b *Broker, ctx context.Context) error { return b.Block(ctx, actor, "ada") }, nil},
+	{"sign-in of a blocked person",
+		func(t *testing.T, f *fixture) {
+			if _, _, err := f.rows.Block(context.Background(), actor, "ada"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func(b *Broker, ctx context.Context) error { return b.Keep(ctx, "ada", "off-ada") }, ErrBlocked},
+}
+
+// cancelMinter cancels the caller's context as the provider is asked, as
+// a browser that went away right after the move would, and answers
+// ErrUnavailable when the context it is given has ended, as an HTTP client
+// would. Otherwise it passes the call on to the fake.
+type cancelMinter struct {
+	*fakeMinter
+	cancel   func()
+	deadline time.Duration // how long the context it was given had left; 0 for none
+}
+
+func (c *cancelMinter) RevokeOffline(ctx context.Context, offline string) error {
+	c.cancel()
+	if d, ok := ctx.Deadline(); ok {
+		c.deadline = time.Until(d)
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w: %v", authprovider.ErrUnavailable, ctx.Err())
+	}
+	return c.fakeMinter.RevokeOffline(ctx, offline)
+}
+
+// Owner decision (Slice 11 round): the moved token is sent, and its
+// waiting row deleted on a 2xx, although the caller's context ends right
+// after the move; the send runs within a bound.
+func TestMovedTokenSentAfterCallerCancels(t *testing.T) {
+	for _, tc := range moves {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.setup(t, f)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			m := &cancelMinter{fakeMinter: f.m, cancel: cancel}
+			b := f.broker(f.key, m, f.clock)
+			f.m.answerRevokes(nil)
+			if err := tc.call(b, ctx); !errors.Is(err, tc.wantErr) || tc.wantErr == nil && err != nil {
+				t.Fatalf("call = %v, want %v", err, tc.wantErr)
+			}
+			if got := f.m.revokeCalls(); len(got) != 1 || got[0] != "off-ada" {
+				t.Errorf("the provider received %q, want the moved token", got)
+			}
+			if n := len(f.waiting()); n != 0 {
+				t.Errorf("%d waiting rows after a 2xx, want none", n)
+			}
+			if m.deadline <= 0 || m.deadline > revokeSendFor {
+				t.Errorf("the send had %v left, want a deadline within %v", m.deadline, revokeSendFor)
+			}
+		})
+	}
+}
+
+// Owner decision (Slice 11 round): a store error after the move and a
+// final answer is one agent_token.revoke_waits warning and not an error:
+// Revoke and Block answer nil, Keep still ErrBlocked, and the waiting row
+// stays for the janitor. No token is logged.
+func TestMovedTokenDeleteFailsAfterFinalAnswer(t *testing.T) {
+	for _, tc := range moves {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			f := newFixture(t)
+			tc.setup(t, f)
+			f.b.deleteRevoking = func(context.Context, string, string) (bool, error) {
+				return false, errors.New("database is locked")
+			}
+			f.m.answerRevokes(nil)
+			err := tc.call(f.b, context.Background())
+			if err != tc.wantErr {
+				t.Fatalf("call = %v, want %v", err, tc.wantErr)
+			}
+			w := f.waiting()
+			if len(w) != 1 {
+				t.Fatalf("%d waiting rows, want the one the delete left", len(w))
+			}
+			lines := logs.lines("agent_token.revoke_waits")
+			if len(lines) != 1 || !strings.Contains(lines[0], "person=ada") || !strings.Contains(lines[0], "database is locked") {
+				t.Errorf("agent_token.revoke_waits lines %q, want one naming the person and the error", lines)
+			}
+			noSecretIn(t, "logs", logs.String(), "off-ada", w[0].Sealed)
+		})
+	}
+}

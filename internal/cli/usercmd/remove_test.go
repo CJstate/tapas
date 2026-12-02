@@ -371,3 +371,180 @@ func TestUserRemoveWithoutAClusterForgetsTheHomeAndNeverDeletesIt(t *testing.T) 
 		t.Fatalf("home rows left: %+v", left)
 	}
 }
+
+// Removing a person marks their stored offline token for revocation instead
+// of deleting it, so the gateway's janitor or Purge can end it at Keycloak
+// (Q96): the live row moves unchanged to person_offline_revocations with one
+// agent_access.revoke audit row as system:cli (Q94). Waiting rows they
+// already had and a block stay (Q60), the command needs no sessions key, and
+// the summary says "agent access revoked" only when a row was moved.
+func TestUserRemoveMarksTheirAgentTokenForRevocation(t *testing.T) {
+	ctx := context.Background()
+	cli := model.Actor{System: model.SystemCLI}
+	tests := []struct {
+		name string
+		// setup gives alice her token state and returns the waiting rows
+		// she has before the remove.
+		setup func(t *testing.T, o *store.OfflineTokens, person string) []store.OfflineRevocation
+		// live is the sealed value of her live row when the remove starts;
+		// empty for none.
+		live    string
+		blocked bool
+	}{
+		{
+			name: "a live token is moved",
+			setup: func(t *testing.T, o *store.OfflineTokens, person string) []store.OfflineRevocation {
+				putOffline(t, o, person, "v1.alice-live")
+				return nil
+			},
+			live: "v1.alice-live",
+		},
+		{
+			name: "no token moves nothing",
+			setup: func(t *testing.T, o *store.OfflineTokens, person string) []store.OfflineRevocation {
+				return nil
+			},
+		},
+		{
+			name: "a waiting row they already had stays beside the moved one",
+			setup: func(t *testing.T, o *store.OfflineTokens, person string) []store.OfflineRevocation {
+				putOffline(t, o, person, "v1.alice-old")
+				waiting, err := o.MarkRevoking(ctx, model.Actor{Person: person}, person)
+				if err != nil {
+					t.Fatal(err)
+				}
+				putOffline(t, o, person, "v1.alice-new")
+				return []store.OfflineRevocation{waiting}
+			},
+			live: "v1.alice-new",
+		},
+		{
+			name: "a blocked person keeps the block and the waiting row it left",
+			setup: func(t *testing.T, o *store.OfflineTokens, person string) []store.OfflineRevocation {
+				putOffline(t, o, person, "v1.alice-blocked")
+				waiting, moved, err := o.Block(ctx, model.Actor{Person: "admin"}, person)
+				if err != nil || !moved {
+					t.Fatalf("Block: moved %v, %v", moved, err)
+				}
+				return []store.OfflineRevocation{waiting}
+			},
+			blocked: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			alice := ssoPerson(t, e, "s-1", "alice", "alice@example.com")
+			bob := ssoPerson(t, e, "s-2", "bob", "bob@example.com")
+			o := e.db.OfflineTokens()
+			before := tt.setup(t, o, alice.Name)
+			putOffline(t, o, bob.Name, "v1.bob-live")
+			revokesBefore := map[string]bool{}
+			for _, ev := range revokeAudits(t, e.db, alice.Name) {
+				revokesBefore[ev.ID] = true
+			}
+
+			out, _, err := runUser(t, e, "remove", alice.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := o.Get(ctx, alice.Name); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("alice's live row: %v", err)
+			}
+			if tok, err := o.Get(ctx, bob.Name); err != nil || tok.Sealed != "v1.bob-live" {
+				t.Errorf("bob's live row: %+v, %v", tok, err)
+			}
+			waiting := revokingOf(t, o, alice.Name)
+			wantWaiting := len(before)
+			if tt.live != "" {
+				wantWaiting++
+			}
+			if len(waiting) != wantWaiting {
+				t.Fatalf("alice's waiting rows: %+v, want %d", waiting, wantWaiting)
+			}
+			for _, b := range before {
+				if !containsRevocation(waiting, b) {
+					t.Errorf("waiting row %+v she already had is gone: %+v", b, waiting)
+				}
+			}
+			if tt.live != "" {
+				var moved bool
+				for _, w := range waiting {
+					moved = moved || w.Sealed == tt.live
+				}
+				if !moved {
+					t.Errorf("her live token %q is not waiting unchanged: %+v", tt.live, waiting)
+				}
+			}
+
+			var added []store.AuditEvent
+			for _, ev := range revokeAudits(t, e.db, alice.Name) {
+				if !revokesBefore[ev.ID] {
+					added = append(added, ev)
+				}
+			}
+			if tt.live == "" && len(added) != 0 {
+				t.Errorf("nothing was moved, yet audited: %+v", added)
+			}
+			if tt.live != "" && (len(added) != 1 || added[0].Actor != cli.System || added[0].Via != "system") {
+				t.Errorf("audit rows for the move: %+v, want one as %s", added, cli.System)
+			}
+
+			if says := strings.Contains(out, "agent access revoked"); says != (tt.live != "") {
+				t.Errorf("summary says agent access revoked: %v, a row moved: %v\n%s", says, tt.live != "", out)
+			}
+			if blocked, err := o.Blocked(ctx, alice.Name); err != nil || blocked != tt.blocked {
+				t.Errorf("alice blocked: %v, %v; want %v", blocked, err, tt.blocked)
+			}
+		})
+	}
+}
+
+func putOffline(t *testing.T, o *store.OfflineTokens, person, sealed string) {
+	t.Helper()
+	if _, err := o.Put(context.Background(), person, sealed); err != nil {
+		t.Fatalf("Put(%s): %v", person, err)
+	}
+}
+
+// revokingOf is the person's waiting revocations.
+func revokingOf(t *testing.T, o *store.OfflineTokens, person string) []store.OfflineRevocation {
+	t.Helper()
+	all, err := o.Revoking(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine []store.OfflineRevocation
+	for _, r := range all {
+		if r.Person == person {
+			mine = append(mine, r)
+		}
+	}
+	return mine
+}
+
+func containsRevocation(rows []store.OfflineRevocation, want store.OfflineRevocation) bool {
+	for _, r := range rows {
+		if r.ID == want.ID && r.Gen == want.Gen && r.Sealed == want.Sealed {
+			return true
+		}
+	}
+	return false
+}
+
+// revokeAudits is the person's agent_access.revoke audit rows.
+func revokeAudits(t *testing.T, s *store.Store, person string) []store.AuditEvent {
+	t.Helper()
+	events, err := s.Audit().List(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []store.AuditEvent
+	for _, ev := range events {
+		if ev.Action == "agent_access.revoke" && ev.ObjectName == person {
+			out = append(out, ev)
+		}
+	}
+	return out
+}

@@ -180,6 +180,16 @@ func (r remover) remove(ctx context.Context, who string) (string, error) {
 	if _, err := (&token.DBStore{Tokens: r.db.Tokens()}).DeleteFor(ctx, cliActor, m.name); err != nil {
 		return "", failed("revoking their API tokens", err)
 	}
+	// Marked, not deleted: the gateway's janitor (or Purge with agent
+	// tokens off) ends it at Keycloak, which this process cannot reach
+	// (Q96). Moving the sealed value needs no key. Waiting rows and a
+	// block stay (Q60).
+	agentRevoked := true
+	if _, err := r.db.OfflineTokens().MarkRevoking(ctx, cliActor, m.name); errors.Is(err, store.ErrNotFound) {
+		agentRevoked = false
+	} else if err != nil {
+		return "", failed("revoking their agent access", err)
+	}
 	// The controller removes each app's and job's objects, then its row.
 	for _, a := range apps {
 		if err := r.db.Apps().MarkDeleted(ctx, cliActor, a.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -219,7 +229,11 @@ func (r remover) remove(ctx context.Context, who string) (string, error) {
 		return "", failed("forgetting their home", err)
 	}
 
-	done := []string{"signed out", "API tokens revoked", "secrets deleted"}
+	done := []string{"signed out", "API tokens revoked"}
+	if agentRevoked {
+		done = append(done, "agent access revoked")
+	}
+	done = append(done, "secrets deleted")
 	if m.account != "" {
 		done = append([]string{"local account deleted"}, done...)
 	}

@@ -50,6 +50,12 @@ var ErrScopeTooLow = errors.New("agent token scope below the service's minimum")
 // LeaseWait 5 s.
 const LeaseFor, MintDeadline, LeaseRecheck, LeaseWait = 30 * time.Second, 25 * time.Second, 250 * time.Millisecond, 5 * time.Second
 
+// revokeSendFor bounds sending a token a revoke, a block or a blocked
+// sign-in just moved, and deleting its waiting row after, on a context the
+// caller's cancel does not reach (owner, Slice 11): the provider client's
+// own timeout is 10 s, and the rest is the delete.
+const revokeSendFor = 15 * time.Second
+
 // AgentApp is the kind of an agent that is an app; its ID is the app's
 // "namespace/name". The only kind until agentic jobs exist (Q45).
 const AgentApp = "app"
@@ -116,7 +122,9 @@ type Broker struct {
 	rotate func(ctx context.Context, person, rev, sealed string) (string, error)
 	// takeLease is rows.Lease; a test makes it slow.
 	takeLease func(ctx context.Context, person, rev string, leaseFor time.Duration) (bool, error)
-	locks     keyedLock
+	// deleteRevoking is rows.DeleteRevoking; a test makes it fail.
+	deleteRevoking func(ctx context.Context, person, id string) (bool, error)
+	locks          keyedLock
 }
 
 // New makes a broker. It refuses a nil Key, Rows or Minter, and a MaxAge
@@ -143,6 +151,7 @@ func New(c Config) (*Broker, error) {
 	}
 	b.rotate = b.rows.Rotate
 	b.takeLease = b.rows.Lease
+	b.deleteRevoking = b.rows.DeleteRevoking
 	if b.now == nil {
 		b.now = time.Now
 	}
@@ -173,8 +182,8 @@ func (b *Broker) Wanted(ctx context.Context, person string) (bool, error) {
 // ended at Keycloak (Q70), and waiting revocations are left as they are
 // (Q95). For a person an admin blocked after the host was asked (Q46) the
 // store keeps no live row and adds the token to the waiting revocations;
-// Keep then sends it to the provider and answers ErrBlocked (Q98, Q109). A
-// nil broker is ErrOff and stores nothing.
+// Keep then sends it to the provider (sendMoved) and answers ErrBlocked
+// (Q98, Q109). A nil broker is ErrOff and stores nothing.
 func (b *Broker) Keep(ctx context.Context, person, offline string) error {
 	if b == nil {
 		return ErrOff
@@ -186,9 +195,7 @@ func (b *Broker) Keep(ctx context.Context, person, offline string) error {
 	w, err := b.rows.Put(ctx, person, sealed)
 	switch {
 	case errors.Is(err, store.ErrBlocked):
-		if err := b.end(ctx, w, offline); err != nil {
-			return fmt.Errorf("%w: %w", ErrBlocked, err)
-		}
+		b.sendMoved(ctx, w, offline)
 		return ErrBlocked
 	case err != nil:
 		return fmt.Errorf("agenttoken: store the collected token: %w", err)
@@ -226,9 +233,11 @@ func (b *Broker) Status(ctx context.Context, person string) (Status, error) {
 // Revoke is a person's own revoke (Q17, Q42): it moves their live row to
 // the waiting revocations with an agent_access.revoke audit row (Q87, Q94),
 // drops their cached tokens, so from here Token answers ErrSignInAgain, and
-// sends the moved token to the provider (end). Whether the provider could
-// be asked does not change the answer (Q87). No live row is nil: a token an
-// earlier revoke moved still waits. A nil broker does nothing.
+// sends the moved token to the provider (sendMoved). Whether the provider
+// could be asked, and a store error after the move, do not change the
+// answer (Q87); a store error before the move is returned. No live row is
+// nil: a token an earlier revoke moved still waits. A nil broker does
+// nothing.
 func (b *Broker) Revoke(ctx context.Context, actor model.Actor, person string) error {
 	if b == nil {
 		return nil
@@ -241,14 +250,16 @@ func (b *Broker) Revoke(ctx context.Context, actor model.Actor, person string) e
 		return fmt.Errorf("agenttoken: mark the stored token for revocation: %w", err)
 	}
 	b.cache.drop(person)
-	return b.endMoved(ctx, w)
+	b.sendMoved(ctx, w, "")
+	return nil
 }
 
 // Block is an admin's revoke (Q46): the store sets a lasting block and, in
 // the same transaction, moves the person's live row to the waiting
 // revocations, with an agent_access.revoke audit row whether or not there
-// was one. Then as Revoke: the cache is dropped and a moved token is sent.
-// A nil broker does nothing.
+// was one. Then as Revoke: the cache is dropped and a moved token is sent,
+// and only a store error from the block itself is returned. A nil broker
+// does nothing.
 func (b *Broker) Block(ctx context.Context, actor model.Actor, person string) error {
 	if b == nil {
 		return nil
@@ -258,10 +269,10 @@ func (b *Broker) Block(ctx context.Context, actor model.Actor, person string) er
 		return fmt.Errorf("agenttoken: block the person: %w", err)
 	}
 	b.cache.drop(person)
-	if !moved {
-		return nil
+	if moved {
+		b.sendMoved(ctx, w, "")
 	}
-	return b.endMoved(ctx, w)
+	return nil
 }
 
 // Unblock clears an admin's block, audited as agent_access.unblock when
@@ -277,9 +288,32 @@ func (b *Broker) Unblock(ctx context.Context, actor model.Actor, person string) 
 	return nil
 }
 
+// sendMoved ends a token that a revoke, a block or a blocked sign-in has
+// just moved to the waiting revocations: end with offline, or endMoved
+// when offline is "". It runs on a context the caller's cancel does not
+// reach, within revokeSendFor, so a caller that goes away after the move
+// does not leave the token for the janitor (owner, Slice 11). The move has
+// already taken effect, so a store error after it is one slog.Warn
+// agent_token.revoke_waits with person and err, the waiting row is left
+// for the janitor, and nothing is returned.
+func (b *Broker) sendMoved(ctx context.Context, w store.OfflineRevocation, offline string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeSendFor)
+	defer cancel()
+	var err error
+	if offline == "" {
+		_, err = b.endMoved(ctx, w)
+	} else {
+		_, err = b.end(ctx, w, offline)
+	}
+	if err != nil {
+		slog.Warn("agent_token.revoke_waits", "person", w.Person, "err", err)
+	}
+}
+
 // endMoved opens a token a revoke moved and ends it (end). A value that
-// does not open is deleted without asking the provider.
-func (b *Broker) endMoved(ctx context.Context, w store.OfflineRevocation) error {
+// does not open is deleted without asking the provider. gone is whether
+// this call deleted the waiting row.
+func (b *Broker) endMoved(ctx context.Context, w store.OfflineRevocation) (gone bool, err error) {
 	offline, err := b.vault.open(w.Person, w.Sealed)
 	if err != nil {
 		return b.forget(ctx, w)
@@ -287,29 +321,69 @@ func (b *Broker) endMoved(ctx context.Context, w store.OfflineRevocation) error 
 	return b.end(ctx, w, offline)
 }
 
-// end sends a waiting revocation's token to the provider. A final answer
-// (Q102: a 2xx, or no revocation endpoint, which is one slog.Warn) deletes
-// the waiting row. authprovider.ErrUnavailable, a refusal among them, keeps
-// it for the janitor with one slog.Warn whose err names the HTTP status
-// (Q87, Q79's rule). Only a store error is returned.
-func (b *Broker) end(ctx context.Context, w store.OfflineRevocation, offline string) error {
-	err := b.minter.RevokeOffline(ctx, offline)
-	switch {
-	case errors.Is(err, authprovider.ErrUnavailable):
-		slog.Warn("agent_token.revoke_waits", "person", w.Person, "err", err)
-		return nil
-	case err != nil: // final: the OfflineMinter contract's only other error is no revocation endpoint (Q102)
-		slog.Warn("agent_token.revoke_not_sent", "person", w.Person, "err", err)
+// end sends a waiting revocation's token to the provider (ask). A final
+// answer deletes the waiting row; authprovider.ErrUnavailable, a refusal
+// among them, keeps it for the janitor (Q87, Q79's rule). Only a store
+// error is returned. gone is whether this call deleted the waiting row.
+func (b *Broker) end(ctx context.Context, w store.OfflineRevocation, offline string) (gone bool, err error) {
+	if b.ask(ctx, w.Person, offline) == answerWaits {
+		return false, nil
 	}
 	return b.forget(ctx, w)
 }
 
-// forget deletes a waiting revocation; not audited (Q94).
-func (b *Broker) forget(ctx context.Context, w store.OfflineRevocation) error {
-	if _, err := b.rows.DeleteRevoking(ctx, w.Person, w.ID); err != nil {
-		return fmt.Errorf("agenttoken: delete a waiting revocation: %w", err)
+// ask sends offline to the provider (revokeOffline) and logs what is not a
+// 2xx: agent_token.revoke_waits for ErrUnavailable, whose err names the
+// HTTP status (Q102), and agent_token.revoke_not_sent for no revocation
+// endpoint. Each is one slog.Warn with person and err.
+func (b *Broker) ask(ctx context.Context, person, offline string) answer {
+	a, err := revokeOffline(ctx, b.minter, offline)
+	switch a {
+	case answerWaits:
+		slog.Warn("agent_token.revoke_waits", "person", person, "err", err)
+	case answerNotSent:
+		slog.Warn("agent_token.revoke_not_sent", "person", person, "err", err)
 	}
-	return nil
+	return a
+}
+
+// forget deletes a waiting revocation; not audited (Q94).
+func (b *Broker) forget(ctx context.Context, w store.OfflineRevocation) (bool, error) {
+	gone, err := b.deleteRevoking(ctx, w.Person, w.ID)
+	if err != nil {
+		return false, fmt.Errorf("agenttoken: delete a waiting revocation: %w", err)
+	}
+	return gone, nil
+}
+
+// answer is what the provider's answer to RevokeOffline means for the row
+// whose token was sent (Q102).
+type answer int
+
+const (
+	// answerRevoked is a 2xx: final, the row is deleted.
+	answerRevoked answer = iota
+	// answerNotSent is a provider with no revocation endpoint: final, the
+	// row is deleted although the token may still be live (Q73).
+	answerNotSent
+	// answerWaits is authprovider.ErrUnavailable (no answer, or any answer
+	// but a 2xx): the row is kept and asked about again later (Q79, Q102).
+	answerWaits
+)
+
+// revokeOffline sends offline to m and says what the answer means. err is
+// the provider's error, for a log line; it carries no token (the
+// OfflineMinter contract).
+func revokeOffline(ctx context.Context, m authprovider.OfflineMinter, offline string) (answer, error) {
+	err := m.RevokeOffline(ctx, offline)
+	switch {
+	case err == nil:
+		return answerRevoked, nil
+	case errors.Is(err, authprovider.ErrUnavailable):
+		return answerWaits, err
+	}
+	// The OfflineMinter contract's only other error is no revocation endpoint (Q102).
+	return answerNotSent, err
 }
 
 // Token hands the request's agent a token for the named service only (its

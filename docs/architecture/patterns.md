@@ -73,9 +73,11 @@ The patterns this codebase follows, confirmed against the code. Reviews check ch
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
 
 ### Clean-up that repeats is a `RunJanitor(ctx, every)` loop over a `Sweep`, started with `go` in `servercmd`; every gateway replica runs it and its deletes are idempotent; a failed sweep is one `slog.Error`
-`internal/auth/session/store.go:410-425`, `internal/auth/token/token.go:403-415`, `internal/cli/servercmd/gateway.go:207-209`
+`internal/auth/session/store.go:410-425`, `internal/auth/token/token.go:403-415`, `internal/cli/servercmd/gateway.go:207-209`, `internal/gateway/agenttoken/janitor.go:12-17`, `internal/gateway/agenttoken/janitor.go:75-107`
 
-**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+The agent token janitor, `agenttoken.Broker.RunJanitor(ctx, first, every)`, takes a first-sweep delay as well: it sweeps once `first` after start (`agenttoken.JanitorFirst`, 2 minutes, the time discovery is given to finish) and then every `every` (`agenttoken.JanitorEvery`, one hour), where the session and token janitors first sweep one interval after start; this is so rows that expired or waited while no gateway ran are not left for an hour after a restart, and a sweep at the moment of start would find the minter not ready. Its deletes are idempotent across replicas through `DeleteGen` and `DeleteRevoking`. It is started with `go` in `servercmd`, in every gateway replica with the switch on, from Slice 15 on; until then nothing starts it.
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md); agent token janitor 2026-12-02
 
 ### `store.Open` picks what differs by engine once (the change notifier, the backup method, the migration locker), and nothing else branches on the engine; SQL that only one engine has is run on the transaction by hand, outside sqlc, as `pg_notify` is; every query sqlc generates runs on both engines
 `internal/store/open.go:94-103`, `internal/store/notify_local.go:9-10`, `internal/store/notify_postgres.go:53`, `internal/store/sqlc.yaml:3-5`

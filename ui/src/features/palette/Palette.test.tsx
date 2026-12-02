@@ -43,6 +43,8 @@ async function open() {
   return screen.findByRole('dialog', { name: 'Search and commands' })
 }
 
+const names = (group: HTMLElement) => within(group).getAllByRole('option').map((o) => o.querySelector('.pal-title')?.textContent)
+
 async function search(text: string) {
   const dialog = await open()
   await userEvent.type(within(dialog).getByRole('combobox'), text)
@@ -253,6 +255,19 @@ describe('Palette', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('offers no hidden template, such as the chat app\u2019s, to create or try', async () => {
+    const chat = { ...templates[0], name: 'chat', displayName: 'pi chat', kind: 'chat', category: 'other', hidden: true }
+    // Alone in its category: were it offered, it would be that category's Create item.
+    api({ 'GET /api/templates': { body: { items: [chat, ...templates], categories: templateCategories } } })
+    renderApp('/templates')
+    const dialog = await open()
+    const create = await within(dialog).findByRole('group', { name: 'Create an app' })
+    await waitFor(() => expect(names(create)).toContain('Create JupyterLab app'))
+    expect(names(create)).not.toContain('Create pi chat app')
+    await userEvent.type(within(dialog).getByRole('combobox'), 'pi chat')
+    await waitFor(() => expect(within(dialog).queryAllByRole('option').some((o) => /pi chat/.test(o.textContent ?? ''))).toBe(false))
+  })
+
   it('works without storage', async () => {
     api()
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
@@ -268,8 +283,6 @@ describe('Palette', () => {
     await waitFor(() => expect(location()).toBe('/settings'))
     vi.restoreAllMocks()
   })
-
-  const names = (group: HTMLElement) => within(group).getAllByRole('option').map((o) => o.querySelector('.pal-title')?.textContent)
 
   it('matches words and substrings, not scattered letters', async () => {
     api()

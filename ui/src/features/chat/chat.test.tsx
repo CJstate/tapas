@@ -435,6 +435,22 @@ describe('links in a reply', () => {
     expect(ownAddress('/%E0%A4%A/', 'u-1')).toBe(false)
   })
 
+  it('asks before opening a link in pi\u2019s reasoning', async () => {
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: conv([
+        asked,
+        { id: 'a1', role: 'assistant', parts: [{ type: 'reasoning', text: 'See [the docs](https://example.com/docs).', state: 'done' }, { type: 'text', text: 'Small plates.', state: 'done' }] },
+      ]),
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.click(screen.getByRole('button', { name: /Thought for/ }))
+    await userEvent.click(await (await log()).findByRole('button', { name: 'the docs' }))
+    expect(await screen.findByRole('alertdialog', { name: 'Open this link?' })).toBeTruthy()
+    expect(opened).not.toHaveBeenCalled()
+    opened.mockRestore()
+  })
 })
 
 const conv = (messages: object[], replying = false) => ({ body: { id: CONV, messages, ...(replying ? { replying: true } : {}) } })
@@ -561,6 +577,36 @@ describe('a conversation that goes wrong, or is reloaded mid-reply', () => {
     expect(screen.queryByText(/did not answer/)).toBeNull()
     await userEvent.type(await composer(), 'More')
     await waitFor(() => expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('creates the chat app again when it was deleted while the page was open, then sends the message', async () => {
+    let app: { name: string; phase: string } | undefined = { name: 'pi-chat', phase: 'Running' }
+    const calls = api(
+      { enabled: true, template: 'chat' },
+      {
+        'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', ...(app ? { app } : {}) } }),
+        [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+        [`POST /api/chat/conversations/${CONV}/messages`]: [
+          () => {
+            app = undefined
+            return { status: 404, body: { title: 'You have no chat app.', reason: 'ChatNoApp' } }
+          },
+          reply('Made again.'),
+        ],
+        'POST /api/workspaces': () => {
+          app = { name: 'pi-chat', phase: 'Running' }
+          return { status: 201, body: chatApp('Starting') }
+        },
+        'GET /api/workspaces/pi-chat': () => ({ body: chatApp(app?.phase ?? 'Starting') }),
+        'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'And churros?{Enter}')
+    expect(await (await log()).findByText('Made again.', {}, { timeout: 3000 })).toBeTruthy()
+    expect(calls.count('POST', '/api/workspaces')).toBe(1)
+    expect(calls.count('POST', `/api/chat/conversations/${CONV}/messages`)).toBe(2)
   })
 
   it('follows the reply another tab is streaming', async () => {

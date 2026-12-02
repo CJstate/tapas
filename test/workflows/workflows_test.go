@@ -4,8 +4,8 @@
 //   - every action is pinned to a full commit SHA (a tag can be moved);
 //   - the workflow-wide token is read-only: write scopes go on the job that
 //     needs them;
-//   - only main writes caches, so no branch, pull request or tag can plant
-//     a cache that main then restores;
+//   - only main writes caches (Actions cache or image layer cache), so no
+//     branch, pull request or tag can plant a cache that main then restores;
 //   - a job in the release environment restores no cache (Actions cache or
 //     image layer cache): what it signs is built from the tagged commit alone;
 //   - repository and organisation secrets (anything but GITHUB_TOKEN) and
@@ -169,6 +169,9 @@ func problems(file string, src []byte) []string {
 			action, _, _ := strings.Cut(s.Uses, "@")
 			cond, _ := s.If.(string)
 			_, layerCache := s.With["cache-from"]
+			if to, _ := s.With["cache-to"].(string); to != "" && !mainOnly.MatchString(cond) && !mainOnly.MatchString(to) {
+				add("%s: saves a cache outside main (cache-to needs github.ref == 'refs/heads/main')", where)
+			}
 			if env == "release" && (layerCache || action == "actions/cache" || action == "actions/cache/restore") {
 				add("%s: restores a cache in the release environment; what is signed is built from the tagged commit alone", where)
 			}
@@ -249,6 +252,10 @@ func TestTheRulesCatchWhatTheyAreFor(t *testing.T) {
 			"permissions: {contents: read}\njobs:\n  a:\n    steps:\n      - uses: actions/cache/save@" + sha + "\n        if: github.ref != 'refs/heads/main'\n",
 			"saves a cache outside main",
 		},
+		"image layer cache saved from any ref": {
+			"permissions: {contents: read}\njobs:\n  a:\n    steps:\n      - uses: docker/build-push-action@" + sha + "\n        with:\n          cache-to: type=gha,mode=max\n",
+			"saves a cache outside main",
+		},
 		"release built on a restored cache": {
 			"permissions: {contents: read}\njobs:\n  a:\n    environment: release\n    steps:\n      - uses: actions/cache/restore@" + sha + "\n",
 			"restores a cache in the release environment",
@@ -292,6 +299,7 @@ func TestTheRulesCatchWhatTheyAreFor(t *testing.T) {
 		"      - uses: actions/checkout@" + sha + "\n        with:\n          persist-credentials: false\n" +
 		"      - uses: actions/cache/restore@" + sha + "\n" +
 		"      - uses: actions/cache/save@" + sha + "\n        if: github.ref == 'refs/heads/main' && steps.c.outputs.cache-hit != 'true'\n" +
+		"      - uses: docker/build-push-action@" + sha + "\n        with:\n          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}\n" +
 		"      - run: echo\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n" +
 		"  release:\n    environment: {name: release}\n    permissions: {id-token: write, packages: write}\n    steps:\n" +
 		"      - uses: docker://alpine@sha256:" + strings.Repeat("a", 64) + "\n" +

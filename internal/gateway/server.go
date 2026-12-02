@@ -272,7 +272,7 @@ type Server struct {
 	// exp and uiHost send requests for another host to apps.
 	exp    exposure.Backend
 	uiHost string
-	// internalHost serves /api/ like uiHost (Config.InternalHost).
+	// internalHost serves /api/ and /mcp like uiHost (Config.InternalHost).
 	internalHost string
 	apps         http.Handler
 	// ui is the built UI's files (nil without one): on one host they are
@@ -545,7 +545,7 @@ func (s *Server) forApps(r *http.Request) bool {
 		return false
 	}
 	_, isApp := s.exp.Match(r)
-	if s.internalHost != "" && strings.HasPrefix(r.URL.Path, "/api/") {
+	if s.internalHost != "" && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp") {
 		if h, _, err := net.SplitHostPort(r.Host); (err == nil && strings.EqualFold(h, s.internalHost)) || strings.EqualFold(r.Host, s.internalHost) {
 			return false
 		}

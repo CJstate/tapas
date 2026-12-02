@@ -34,6 +34,24 @@ func (q *Queries) DeleteAgentBlock(ctx context.Context, person string) (int64, e
 	return result.RowsAffected()
 }
 
+const deleteOfflineRevocation = `-- name: DeleteOfflineRevocation :execrows
+DELETE FROM person_offline_revocations WHERE id = $1 AND person = $2
+`
+
+type DeleteOfflineRevocationParams struct {
+	ID     string
+	Person string
+}
+
+// The waiting row with that id; person too, as the caller holds that person's lock.
+func (q *Queries) DeleteOfflineRevocation(ctx context.Context, arg DeleteOfflineRevocationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteOfflineRevocation, arg.ID, arg.Person)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteOfflineToken = `-- name: DeleteOfflineToken :execrows
 DELETE FROM person_offline_tokens WHERE person = $1
 `
@@ -174,6 +192,40 @@ func (q *Queries) InsertOfflineRevocation(ctx context.Context, arg InsertOffline
 	return err
 }
 
+const listOfflineRevocations = `-- name: ListOfflineRevocations :many
+SELECT id, gen, person, sealed, requested_at FROM person_offline_revocations ORDER BY requested_at, id
+`
+
+// Every waiting row, for the janitor and Purge: the oldest request first.
+func (q *Queries) ListOfflineRevocations(ctx context.Context) ([]PersonOfflineRevocation, error) {
+	rows, err := q.db.QueryContext(ctx, listOfflineRevocations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PersonOfflineRevocation
+	for rows.Next() {
+		var i PersonOfflineRevocation
+		if err := rows.Scan(
+			&i.ID,
+			&i.Gen,
+			&i.Person,
+			&i.Sealed,
+			&i.RequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOfflineTokens = `-- name: ListOfflineTokens :many
 SELECT person, sealed, rev, gen, collected_at, updated_at, refreshing_until FROM person_offline_tokens ORDER BY person
 `
@@ -207,6 +259,22 @@ func (q *Queries) ListOfflineTokens(ctx context.Context) ([]PersonOfflineToken, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const releaseOfflineToken = `-- name: ReleaseOfflineToken :exec
+UPDATE person_offline_tokens SET refreshing_until = 0 WHERE person = $1 AND rev = $2
+`
+
+type ReleaseOfflineTokenParams struct {
+	Person string
+	Rev    string
+}
+
+// Clears the lease where the row still has rev; Lease is in offline_tokens.go,
+// as its clock is the engine's own (nowMillisSQL).
+func (q *Queries) ReleaseOfflineToken(ctx context.Context, arg ReleaseOfflineTokenParams) error {
+	_, err := q.db.ExecContext(ctx, releaseOfflineToken, arg.Person, arg.Rev)
+	return err
 }
 
 const rotateOfflineToken = `-- name: RotateOfflineToken :execrows

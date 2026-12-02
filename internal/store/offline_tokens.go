@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/nebari-dev/javo/internal/model"
@@ -199,6 +200,117 @@ func (o *OfflineTokens) Block(ctx context.Context, actor model.Actor, person str
 		return OfflineRevocation{}, false, err
 	}
 	return moved, moved.ID != "", nil
+}
+
+// MarkRevoking moves the person's live row into person_offline_revocations:
+// it deletes the row with DELETE ... RETURNING and inserts exactly the row
+// that gave back, its gen and sealed value unchanged, with a new id (Q101,
+// Q108), and writes agent_access.revoke, all in one transaction under the
+// person's write lock (Q94, Q100). It needs no key (Q96). ErrNotFound, with
+// no audit row, when there is no live row.
+func (o *OfflineTokens) MarkRevoking(ctx context.Context, actor model.Actor, person string) (OfflineRevocation, error) {
+	var moved OfflineRevocation
+	err := o.s.mutatePerson(ctx, actor, person, func(q *sqlcgen.Queries) (effect, error) {
+		row, err := q.TakeOfflineToken(ctx, person)
+		if errors.Is(err, sql.ErrNoRows) {
+			return effect{}, ErrNotFound
+		}
+		if err != nil {
+			return effect{}, err
+		}
+		moved = OfflineRevocation{ID: newID(), Gen: row.Gen, Person: person, Sealed: row.Sealed, RequestedAt: dbtime.From(now()).Time()}
+		if err := insertRevocation(ctx, q, moved); err != nil {
+			return effect{}, err
+		}
+		return revokeEffect(person, true), nil
+	})
+	if err != nil {
+		return OfflineRevocation{}, err
+	}
+	return moved, nil
+}
+
+// AddRevoking adds a waiting row for a token a mint rotated after a revoke
+// moved the person's row (Q103): sealed for the person, with the gen the
+// mint read and a new id, beside any row with the same gen (Q108). Not
+// audited.
+func (o *OfflineTokens) AddRevoking(ctx context.Context, person, gen, sealed string) (OfflineRevocation, error) {
+	added := OfflineRevocation{ID: newID(), Gen: gen, Person: person, Sealed: sealed}
+	err := o.s.mutatePerson(ctx, model.Actor{}, person, func(q *sqlcgen.Queries) (effect, error) {
+		added.RequestedAt = dbtime.From(now()).Time()
+		return effect{}, insertRevocation(ctx, q, added)
+	})
+	if err != nil {
+		return OfflineRevocation{}, err
+	}
+	return added, nil
+}
+
+// DeleteRevoking deletes the person's waiting row with that id, once
+// Keycloak gave a final answer for it or its value does not open; false when
+// there is none. person is for the write lock (Q100). Not audited: the
+// revoke was audited when it was marked (Q94).
+func (o *OfflineTokens) DeleteRevoking(ctx context.Context, person, id string) (bool, error) {
+	var gone bool
+	err := o.s.mutatePerson(ctx, model.Actor{}, person, func(q *sqlcgen.Queries) (effect, error) {
+		n, err := q.DeleteOfflineRevocation(ctx, sqlcgen.DeleteOfflineRevocationParams{ID: id, Person: person})
+		gone = n > 0
+		return effect{}, err
+	})
+	return gone, err
+}
+
+// Revoking returns every waiting row, oldest request first, for the janitor
+// and Purge (Q87, Q96). Live tokens are not in it.
+func (o *OfflineTokens) Revoking(ctx context.Context) ([]OfflineRevocation, error) {
+	rows, err := o.s.q.ListOfflineRevocations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OfflineRevocation, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, OfflineRevocation{ID: r.ID, Gen: r.Gen, Person: r.Person, Sealed: r.Sealed, RequestedAt: r.RequestedAt.Time()})
+	}
+	return out, nil
+}
+
+// Lease takes the refresh lease (Q89): one conditional update, under the
+// person's write lock, that sets refreshing_until to the database's now plus
+// leaseFor where the row still has rev and its lease is before the
+// database's now. The database reads now inside the update (Q105), so the
+// caller passes only the length and replicas whose clocks differ judge a
+// lease alike. It changes neither rev nor gen. False when another holds the
+// lease, the row has another rev or there is no live row, also after a
+// revoke moved it (Q95). Not audited.
+//
+// A by-hand statement, as lockPerson's is: the clock expression is the
+// engine's own (nowMillisSQL), so sqlc cannot write it for both.
+func (o *OfflineTokens) Lease(ctx context.Context, person, rev string, leaseFor time.Duration) (bool, error) {
+	query := "UPDATE person_offline_tokens SET refreshing_until = " + o.s.nowMillisSQL + " + $1" +
+		" WHERE person = $2 AND rev = $3 AND refreshing_until < " + o.s.nowMillisSQL
+	var taken bool
+	err := o.s.mutateFirst(ctx, model.Actor{}, func(tx *sql.Tx) error {
+		if err := o.s.lockPerson(ctx, tx, person); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, query, leaseFor.Milliseconds(), person, rev)
+		if err != nil {
+			return fmt.Errorf("lease: %w", err)
+		}
+		n, err := res.RowsAffected()
+		taken = n > 0
+		return err
+	}, func(*sqlcgen.Queries) (effect, error) { return effect{}, nil })
+	return taken, err
+}
+
+// Release clears the refresh lease where the row still has rev, for a mint
+// that did not rotate; it does nothing to a row with another rev or to no
+// row (Q89). Not audited.
+func (o *OfflineTokens) Release(ctx context.Context, person, rev string) error {
+	return o.s.mutatePerson(ctx, model.Actor{}, person, func(q *sqlcgen.Queries) (effect, error) {
+		return effect{}, q.ReleaseOfflineToken(ctx, sqlcgen.ReleaseOfflineTokenParams{Person: person, Rev: rev})
+	})
 }
 
 // Unblock clears the person's block and writes agent_access.unblock when a

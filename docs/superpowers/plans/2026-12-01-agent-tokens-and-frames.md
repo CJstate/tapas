@@ -69,7 +69,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 3 | Warn about offline_access in sign-in (expand) | tapas | #42 | Slice 2 | none (rationale: compat step of a breaking contract; operators see the warning before the refusal ships) |
 | 4 | Upgrade notes for offline_access (migrate) | tapas | #43 | Slice 3 | none (rationale: docs that move installs off the old form) |
 | 5 | agentTokens config and scope order | tapas | #44 | Slice 4 | 9, 10 |
-| 6 | Offline token tables and the per-person lock | tapas | tapas#A6 | Slice 5 | 4, 11 |
+| 6 | Offline token tables and the per-person lock | tapas | #45 | Slice 5 | 4, 11 |
 | 7 | Waiting revocations and the refresh lease in the store | tapas | tapas#A7 | Slice 6 | 7 |
 | 8 | OfflineMinter in authoidc | tapas | tapas#A8 | Slice 7 | 3 |
 | 9 | Broker: Token | tapas | tapas#A9 | Slice 8 | 3, 5, 6, 8, 9, 11 |
@@ -278,7 +278,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 6: Offline token tables and the per-person lock
 **Goal:** `internal/store` keeps one sealed offline token per person and admin blocks, every write for one person is serialised on both engines, and a sign-in racing a block never leaves a blocked person a live token.
 **Repos / branches:** tapas: `slice/agent-tokens-06-store-tokens` (base: `slice/agent-tokens-05-config`)
-**PRs:** tapas#A6 "Store offline tokens and agent blocks"
+**PRs:** #45 "Store offline tokens and agent blocks"
 **Depends on:** Slice 5
 **Contracts touched:** Tables `person_offline_tokens`, `person_offline_revocations` and `person_agent_blocks`, and `store.OfflineTokens`, Per-person write lock and the lease's database clock in `internal/store`, Audit action `agent_access.revoke`, Audit action `agent_access.unblock`
 **Docs updated:** `docs/architecture/contracts.md` (the tables and `store.OfflineTokens`; the per-person lock; both audit actions), `docs/architecture/patterns.md` (Write transactions: SQLite takes the write lock when the transaction begins (`_txlock=immediate`), so its writes are serialised; Postgres runs at the driver's default isolation, READ COMMITTED (`BeginTx(ctx, nil)`); no store write takes an advisory lock, and every time a query compares with is passed in from Go (`now()`), so no query reads the database's clock: amended for the per-person lock)
@@ -377,6 +377,10 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 5:** Update `contracts.md`. **Commit** `feat(store): a refresh lease judged by the database clock`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-02, working tree on 2d3b6c1):** `go test -count=1 -race ./internal/store/...`: ok; `make test-postgres` (Docker): exit 0, store, dbtime, storetest, backup and restic all ok, including the new Postgres lock-first rows for MarkRevoking, AddRevoking, DeleteRevoking, Lease and Release, the MarkRevoking-versus-Put race and the concurrent MarkRevoking test; sqlc drift: generated files staged, `make generate-sql` (with the `shasum` shim), then `git diff --exit-code internal/store/sqlcgen`: exit 0 (staging undone afterwards; the checkpoint review's read-only `bin/sqlc diff` also prints nothing). Stress: `go test -run 'TestOfflineTokensLease/a_lease_taken_for_a_moment' -count=3000` failed once before the fix round (the test's wait used a different engine clock function than Lease); after it, `-count=5000`: ok. Task reviews: Task 8 approved first time; Task 9 approved after one fix round; minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-02) no blocking code findings. C1 (process): the Task 8 deviation (`DeleteRevoking` matches `id` and `person`) needs the owner's approval; if approved, `contracts.md` says "for that person" too. C2 minor: the sqlc row needs the generated files staged on an uncommitted tree (evidence notes it). C3 minor: `Lease` truncates `leaseFor` to whole milliseconds; the only planned caller passes 30 s. C4 minor, for Slice 9: `OfflineToken.RefreshingUntil` is on the database's clock, so the broker must never compare it with its own clock (Q105). C5 minor, for Slice 9: `Lease` can answer `(true, err)` when the commit fails, as `Delete` does; the broker checks `err` first. Four undeclared deviations recorded in `## Deviations`.
 
 ## Slice 8: OfflineMinter in authoidc
 **Goal:** Given an offline token, the OIDC provider refreshes it, exchanges for one audience and scope, verifies what Keycloak issued, and revokes offline tokens with Q102's rule for final answers.
@@ -1143,3 +1147,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 6 | 6 | Files list does not name `sqlc.yaml` | `collected_at`, `requested_at`, `blocked_at` mapped to `dbtime.Time` | `TestTimeColumnsUseDBTime` requires it, as for every other `*_at` column | yes (2026-12-01) |
 | 6 | 6 | Files list does not name `export_test.go`; `queries/offline_tokens.sql` to be created | Test exports added (`MigrateDownTo`, `PersonLockKey`, `MutatePerson`, `DBNowMillis`); the query file created in Task 7, where its queries are | The repo's way to test unexported store helpers; Task 6 needed no query | yes (2026-12-01) |
 | 6 | 7 | Review Focus 4: the surviving row has the last commit's `gen` | The test checks one complete row holding one of the two values; it cannot name the last commit's `gen` | `Put` returns no `gen` (spec signature); one upsert under the person lock writes `sealed`, `rev` and `gen` together | yes (2026-12-01) |
+| 7 | 8 | `DeleteRevoking`: "the waiting row with that id; person for the lock" | The delete matches `id` and `person`, so a caller passing the wrong person deletes nothing | A wrong person holds the wrong lock (Q100); ids are unique, so correct callers see no difference | yes (2026-12-02) |
+| 7 | 9 | Files: `offline_tokens.go` and `offline_tokens_test.go` | Also a sqlc query `ReleaseOfflineToken` and its generated code | `Release` is a plain conditional update; only `Lease` needs the engine's clock fragment by hand | yes (2026-12-02) |
+| 7 | 9 | Files do not name `write.go` | The "not audited by design" comment in `write.go` lists `Lease` and `Release` | The comment lists every unaudited write | yes (2026-12-02) |
+| 7 | 8 | Spec: `Revoking` answers every waiting row (no order) | `ORDER BY requested_at, id`; `contracts.md` promises oldest request first | A stable order for the janitor and `Purge`; `requested_at` is a replica's clock, so the order is approximate across replicas | yes (2026-12-02) |
+| 7 | 9 | Spec: every write goes through the helper that takes the lock (`mutatePerson`) | `Lease` calls `mutateFirst` and `lockPerson` directly and runs its update in the `first` hook; lock first, one transaction; the contracts verify grep matches `lockPerson(` | `mutatePerson`'s `fn` gets no `*sql.Tx` for the hand-written clock statement | yes (2026-12-02) |

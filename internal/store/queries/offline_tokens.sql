@@ -13,6 +13,11 @@ SELECT * FROM person_offline_tokens WHERE person = $1;
 UPDATE person_offline_tokens SET sealed = $1, rev = $2, updated_at = $3, refreshing_until = 0
 WHERE person = $4 AND rev = $5;
 
+-- Clears the lease where the row still has rev; Lease is in offline_tokens.go,
+-- as its clock is the engine's own (nowMillisSQL).
+-- name: ReleaseOfflineToken :exec
+UPDATE person_offline_tokens SET refreshing_until = 0 WHERE person = $1 AND rev = $2;
+
 -- name: DeleteOfflineToken :execrows
 DELETE FROM person_offline_tokens WHERE person = $1;
 
@@ -34,6 +39,14 @@ SELECT * FROM person_offline_tokens WHERE collected_at < $1 ORDER BY person;
 
 -- name: InsertOfflineRevocation :exec
 INSERT INTO person_offline_revocations (id, gen, person, sealed, requested_at) VALUES ($1, $2, $3, $4, $5);
+
+-- Every waiting row, for the janitor and Purge: the oldest request first.
+-- name: ListOfflineRevocations :many
+SELECT * FROM person_offline_revocations ORDER BY requested_at, id;
+
+-- The waiting row with that id; person too, as the caller holds that person's lock.
+-- name: DeleteOfflineRevocation :execrows
+DELETE FROM person_offline_revocations WHERE id = $1 AND person = $2;
 
 -- A second block keeps the first one's admin and time.
 -- name: InsertAgentBlock :exec

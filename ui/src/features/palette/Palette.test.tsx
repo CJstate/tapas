@@ -170,6 +170,17 @@ describe('Palette', () => {
     await waitFor(() => expect(calls.count('POST', '/api/workspaces/sales/stop')).toBe(1))
   })
 
+  it('offers no Open for a running chat app, whose address refuses everyone', async () => {
+    const chat = ws('pi-chat', 'pi chat', 'Running', allReady(), { template: 'chat', kind: 'chat', url: '/u/alice/pi-chat/' })
+    api({ 'GET /api/workspaces': { body: { items: [sales, chat] } } })
+    renderApp('/templates')
+    const dialog = await search('pi chat')
+    await waitFor(() => expect(within(dialog).getAllByRole('option')[0].textContent).toContain('pi chat'))
+    await userEvent.keyboard('{Tab}')
+    const actions = await within(dialog).findByRole('group', { name: 'pi chat' })
+    expect(within(actions).getAllByRole('option').map((o) => o.textContent)).toEqual(['Stop'])
+  })
+
   it('goes back from the actions list with Backspace on an empty field, and Escape too', async () => {
     api()
     renderApp('/templates')

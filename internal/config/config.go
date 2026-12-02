@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -226,7 +228,8 @@ type EnvironmentsCfg struct {
 	Location string `json:"location,omitempty"`
 	// Node holds the settings of location node.
 	Node NodeEnvironments `json:"node,omitempty"`
-	// Mirror is the cluster's package mirror (filled in by a later change).
+	// Mirror is the cluster's package mirror: pods install through it, with
+	// conda-forge as pixi's second channel. Kubernetes only.
 	Mirror EnvironmentMirror `json:"mirror,omitempty"`
 }
 
@@ -247,9 +250,36 @@ type NodeEnvironments struct {
 	SizeLimit *resource.Quantity `json:"sizeLimit,omitempty"`
 }
 
-// EnvironmentMirror is the settings of the package mirror; its fields come
-// with the mirror itself.
-type EnvironmentMirror struct{}
+// Defaults of the mirror's trust bundle, filled in only when a mirror url is
+// set.
+const (
+	DefaultTrustBundleConfigMap = "nebari-trust-bundle"
+	DefaultTrustBundleKey       = "ca-certificates.crt"
+)
+
+// EnvironmentMirror is the settings of the package mirror. With no URL there
+// is no mirror and pods install from conda-forge directly.
+type EnvironmentMirror struct {
+	// URL is the mirror's address, with scheme oci or https, such as
+	// oci://mirror.oci-mirror.svc/channel-mirrors/conda-forge.
+	URL string `json:"url,omitempty"`
+	// TrustBundle names the ConfigMap key holding the CA certificates that
+	// vouch for the mirror. Pods mount it when the ConfigMap exists; without
+	// it they install without the bundle and pixi falls back to conda-forge.
+	TrustBundle TrustBundle `json:"trustBundle,omitempty"`
+}
+
+// TrustBundle is a ConfigMap key holding a CA bundle. Defaults to
+// nebari-trust-bundle and ca-certificates.crt, filled in only with a mirror
+// url.
+type TrustBundle struct {
+	ConfigMap string `json:"configMap,omitempty"`
+	Key       string `json:"key,omitempty"`
+}
+
+// trustKeyRe is the charset of a ConfigMap key. The key is baked into a shell
+// script, so nothing else may reach it.
+var trustKeyRe = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)
 
 // ThumbnailsCfg configures pictures on app cards. While Enabled is false the
 // picture routes are not served, app views carry no thumbnail and the cards
@@ -869,12 +899,22 @@ func Parse(name string, data []byte) (Platform, error) {
 		return p, fmt.Errorf("decode %s: %w", name, errors.Join(strict...))
 	}
 	// What is set is only known before the defaults fill the rest in.
-	misplaced := p.misplaced()
+	misplaced := errors.Join(p.misplaced(), p.mirrorTrustWithoutURL())
 	p.applyDefaults()
 	if err := errors.Join(misplaced, p.Validate()); err != nil {
 		return p, fmt.Errorf("%s: %w", name, err)
 	}
 	return p, nil
+}
+
+// mirrorTrustWithoutURL is an error when a trust bundle is set and no mirror
+// url is. It reads the file as written, before any default is filled in.
+func (p Platform) mirrorTrustWithoutURL() error {
+	m := p.Environments.Mirror
+	if m.URL == "" && m.TrustBundle != (TrustBundle{}) {
+		return errors.New("environments.mirror.trustBundle: is set without environments.mirror.url, so it means nothing")
+	}
+	return nil
 }
 
 func (p *Platform) applyDefaults() {
@@ -901,6 +941,10 @@ func (p *Platform) applyDefaults() {
 	if p.Environments.Location == EnvironmentsNode && p.Environments.Node.SizeLimit == nil {
 		v := resource.MustParse(DefaultEnvsSize)
 		p.Environments.Node.SizeLimit = &v
+	}
+	if m := &p.Environments.Mirror; m.URL != "" {
+		setStr(&m.TrustBundle.ConfigMap, DefaultTrustBundleConfigMap)
+		setStr(&m.TrustBundle.Key, DefaultTrustBundleKey)
 	}
 	p.Branding.applyDefaults()
 	p.Limits.applyDefaults()
@@ -1137,6 +1181,17 @@ func (p Platform) Validate() error {
 	default:
 		bad("environments.location", "%q is not home or node", p.Environments.Location)
 	}
+	if m := p.Environments.Mirror; m.URL != "" {
+		if err := validMirrorURL(m.URL); err != nil {
+			bad("environments.mirror.url", "%v", err)
+		}
+		if errs := validation.IsDNS1123Subdomain(m.TrustBundle.ConfigMap); len(errs) > 0 {
+			bad("environments.mirror.trustBundle.configMap", "%q is not a ConfigMap name: %s", m.TrustBundle.ConfigMap, strings.Join(errs, "; "))
+		}
+		if !trustKeyRe.MatchString(m.TrustBundle.Key) {
+			bad("environments.mirror.trustBundle.key", "%q must be a ConfigMap key: letters, digits, '-', '_' or '.'", m.TrustBundle.Key)
+		}
+	}
 	if d := p.Source.Previews.PollInterval.Duration; d < MinPreviewPoll {
 		bad("source.previews.pollInterval", "%s is below the minimum %s", d, MinPreviewPoll)
 	}
@@ -1187,4 +1242,26 @@ func (u URLs) URLScheme() string {
 		return "https"
 	}
 	return u.Scheme
+}
+
+// validMirrorURL is an error unless raw is an oci or https url with a host
+// and no whitespace, quotes or control characters (it ends up in a shell
+// script and in pixi's config).
+func validMirrorURL(raw string) error {
+	for _, r := range raw {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\"'`", r) {
+			return fmt.Errorf("%q has a space, quote or control character", raw)
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%q is not a url: %w", raw, err)
+	}
+	if u.Scheme != "oci" && u.Scheme != "https" {
+		return fmt.Errorf("%q must start with oci:// or https://", raw)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("%q has no host", raw)
+	}
+	return nil
 }

@@ -100,6 +100,15 @@ func volume(v workload.Volume) corev1.Volume {
 			src.DefaultMode = ptr.To[int32](0o444)
 		}
 		out.Secret = src
+	case v.ConfigMap != nil:
+		src := &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: v.ConfigMap.Name}}
+		for _, k := range v.ConfigMap.Keys {
+			src.Items = append(src.Items, corev1.KeyToPath{Key: k, Path: k})
+		}
+		if v.ConfigMap.Optional {
+			src.Optional = ptr.To(true)
+		}
+		out.ConfigMap = src
 	case v.Source != "":
 		out.PersistentVolumeClaim = &corev1.PersistentVolumeClaimVolumeSource{ClaimName: v.Source, ReadOnly: v.ReadOnly}
 	default:

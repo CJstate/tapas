@@ -188,6 +188,8 @@ func environmentOptions(e config.EnvironmentsCfg) pixienv.Options {
 		limit := e.Node.SizeLimit.DeepCopy()
 		o.EnvsLimit = &limit
 	}
+	m := e.Mirror
+	o.Mirror = pixienv.Mirror{URL: m.URL, ConfigMap: m.TrustBundle.ConfigMap, Key: m.TrustBundle.Key}
 	return o
 }
 

@@ -8,6 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/nebari-dev/javo/internal/config"
+	"github.com/nebari-dev/javo/internal/pixienv"
 )
 
 func TestPublicURLIsTheUIHostElseThePublicHost(t *testing.T) {
@@ -53,12 +54,17 @@ func TestEnvironmentOptionsFollowTheConfiguredLocation(t *testing.T) {
 		name      string
 		cfg       config.EnvironmentsCfg
 		wantLimit *resource.Quantity
+		wantMir   pixienv.Mirror
 	}{
-		{"home keeps the environments in the home", config.EnvironmentsCfg{Location: config.EnvironmentsHome, Node: config.NodeEnvironments{SizeLimit: &eight}}, nil},
-		{"an unset location keeps them in the home", config.EnvironmentsCfg{}, nil},
-		{"node puts them on the node at the size limit", config.EnvironmentsCfg{Location: config.EnvironmentsNode, Node: config.NodeEnvironments{SizeLimit: &eight}}, &eight},
+		{"home keeps the environments in the home", config.EnvironmentsCfg{Location: config.EnvironmentsHome, Node: config.NodeEnvironments{SizeLimit: &eight}}, nil, pixienv.Mirror{}},
+		{"an unset location keeps them in the home", config.EnvironmentsCfg{}, nil, pixienv.Mirror{}},
+		{"node puts them on the node at the size limit", config.EnvironmentsCfg{Location: config.EnvironmentsNode, Node: config.NodeEnvironments{SizeLimit: &eight}}, &eight, pixienv.Mirror{}},
+		{"a mirror is passed through with its trust bundle", config.EnvironmentsCfg{Mirror: config.EnvironmentMirror{URL: "oci://m.ns.svc/x", TrustBundle: config.TrustBundle{ConfigMap: "cm", Key: "k"}}}, nil, pixienv.Mirror{URL: "oci://m.ns.svc/x", ConfigMap: "cm", Key: "k"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if m := environmentOptions(tc.cfg).Mirror; m != tc.wantMir {
+				t.Fatalf("Mirror = %+v, want %+v", m, tc.wantMir)
+			}
 			got := environmentOptions(tc.cfg).EnvsLimit
 			switch {
 			case tc.wantLimit == nil && got != nil:

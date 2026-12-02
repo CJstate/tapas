@@ -761,3 +761,17 @@ func TestNewRefusesAPixiOrFilesThatAreNotThere(t *testing.T) {
 		}
 	}
 }
+
+func TestProcessRefusesAConfigMapVolume(t *testing.T) {
+	for _, tc := range []struct{ name, volume string }{
+		{"a ConfigMap volume named trust", "trust"},
+		{"a ConfigMap volume named certs", "certs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x, _ := build(t, process.Options{})
+			s := app("sleep 300")
+			s.Volumes = []workload.Volume{{Name: tc.volume, ConfigMap: &workload.ConfigMapFiles{Name: "nebari-trust-bundle", Keys: []string{"ca-certificates.crt"}}}}
+			refused(t, x, s, "", "the volume "+tc.volume)
+		})
+	}
+}

@@ -8,6 +8,12 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 **Errors:** the controller refuses to start when the location is not `home` or `node`, when `node.sizeLimit` is not positive, when `storage.scratch.diskLimit` cannot hold the `envs` volume (see the next entry), and with executor `docker` or `process` (the keys are Kubernetes only, refused by `misplaced()` naming the key).
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 
+### Chart value `config.environments.mirror`
+**Owner:** tapas chart (`config.EnvironmentMirror`, `config.TrustBundle`) · **Consumers:** operators' values files; `servercmd` (`environmentOptions`, which fills `pixienv.Options.Mirror`) (verified: `rg -n 'EnvironmentMirror|environments.mirror' internal deploy`)
+**Promises:** with `url` set (`oci://` or `https://`, with a host), pods install their pixi environments through the mirror, which the rendered pixi config lists before `https://conda.anaconda.org/conda-forge`. `trustBundle.configMap` and `trustBundle.key` default to `nebari-trust-bundle` and `ca-certificates.crt`, filled in only when `url` is set. With no `url` nothing changes. Known limit: a package missing from the mirror answers 404, which does not fall back to conda-forge; an unreachable mirror does.
+**Errors:** the controller refuses to start when `url` is not an `oci` or `https` url with a host, or has whitespace, a quote (`"`, `'` or a backtick) or a control character; when `trustBundle` is set without `url`; when `trustBundle.configMap` is not a DNS-1123 subdomain; when `trustBundle.key` is empty or outside `[-._a-zA-Z0-9]`; and with executor `docker` or `process` (`misplaced()`). Each error names the key.
+**Since:** 2026-12-02 (nebari-dev/tapas#25)
+
 ### Reason `EnvsFull`
 **Owner:** `internal/reasons` (`EnvsFull`), `internal/executor/kube` (`ClassifyPod`, `isEnvsEviction`) · **Consumers:** the app and job status shown in the UI and API; admins reading the reason (verified: `rg -n 'EnvsFull' internal`)
 **Promises:** when the kubelet evicts a pod with `Usage of EmptyDir volume "envs" exceeds the limit ...`, the Started condition is False with reason `EnvsFull`, the kubelet's line as evidence, blamed on the platform. The title is "The environment is bigger than the space for environments"; the copy says restarting will not help and names `config.environments.node.sizeLimit`. The volume name is matched exactly (`pixienv.EnvsVolume`, quoted), so other emptyDir volumes still give `ScratchFull`.
@@ -27,15 +33,15 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 
 ### Install step environment variables (implicit)
-**Owner:** `internal/pixienv` · **Consumers:** the install `script` in `internal/pixienv/pixienv.go` (verified: `rg -n 'JAVO_ENV_ROOT|PIXI_CACHE_DIR' internal pod`)
-**Promises:** the step reads `JAVO_ENV_ROOT` (where environments are installed), `PIXI_CACHE_DIR` (pixi's cache) and `JAVO_ENV_DIR` (where the activation file is written). In the home they are `~/.javo/envs`, `~/.javo/pixi-cache` and `/opt/javo-env`; with `location: node` they are `/opt/envs/envs`, `/opt/envs/pixi-cache` and `/opt/javo-env`. The names are read only inside the step.
+**Owner:** `internal/pixienv` · **Consumers:** the install `script` in `internal/pixienv/pixienv.go`, `runner install` in `internal/cli/podcmd/runner.go`, telemetry reading `TAPAS_PIXI_MIRROR` (verified: `rg -n 'JAVO_ENV_ROOT|PIXI_CACHE_DIR|TAPAS_' internal pod`)
+**Promises:** the step reads `JAVO_ENV_ROOT` (where environments are installed), `PIXI_CACHE_DIR` (pixi's cache) and `JAVO_ENV_DIR` (where the activation file is written). In the home they are `~/.javo/envs`, `~/.javo/pixi-cache` and `/opt/javo-env`; with `location: node` they are `/opt/envs/envs`, `/opt/envs/pixi-cache` and `/opt/javo-env`. The names are read only inside the step. With a package mirror configured, the install step and the app container also carry `TAPAS_PIXI_MIRROR` (the configured mirror URL without a trailing `/`, the same URL the rendered config names, so telemetry can tell "no mirror" from "configured but unused"); the install step carries `TAPAS_TRUST_FILE` (`/etc/nebari/trust/<key>`) when a trust bundle ConfigMap is configured; and only the `env-tools` step carries `TAPAS_PIXI_CONFIG`, pixi's `config.toml` in standard base64 (mirror first, `https://conda.anaconda.org/conda-forge` second). With no mirror none of the three is set.
 **Errors:** none; a step that cannot write `JAVO_ENV_ROOT` fails the install.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 
 ### `env-tools` step: `runner install` flags (implicit)
 **Owner:** `internal/cli/podcmd` · **Consumers:** `pixienv.AddAt` (`internal/pixienv/pixienv.go`) and the runner install in `internal/controller/jobs/build.go` (verified: `rg -n '"runner", "install"' internal`)
-**Promises:** `javo runner install --to <path>` copies the platform's binary to `<path>`, where the install step finds it as `JAVO_TOOL`.
-**Errors:** a non-zero exit fails the `env-tools` step, and the pod does not start.
+**Promises:** `javo runner install --to <path>` copies the platform's binary to `<path>`, where the install step finds it as `JAVO_TOOL`. With `--pixi-config DIR` it also writes `$TAPAS_PIXI_CONFIG`, decoded from base64, to `DIR/config.toml` with mode 0644, and writes nothing when the variable is unset or empty. pixienv passes `--pixi-config /opt/javo-env/pixi` only with a mirror configured; the install step and the app mount that folder read-only at `/etc/pixi` (pixi's system config layer); only `env-tools` writes it.
+**Errors:** a non-zero exit fails the `env-tools` step, and the pod does not start. A `TAPAS_PIXI_CONFIG` that is not base64 is such an exit, with an error naming the variable.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 
 ### `activate.sh` holds the environment's absolute path (implicit)
@@ -58,19 +64,19 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 
 ### `workload.Volume` kinds
 **Owner:** `internal/workload` · **Consumers:** kube `volume()` in `internal/executor/kube/layout.go`, kube `place.go`, docker `dockerVolume` in `internal/executor/docker/body.go` and `files.go`, process `volume()` in `internal/executor/process/spec.go` (verified: `rg -n 'workload\.Volume\b|v\.Secret != nil|\.Secret != nil' internal/executor`)
-**Promises:** a volume is one of three kinds: a named source (a home or a group folder, optionally read-only), an empty folder (`Limit` bounds it; nil is no limit), or files holding the values of a secret bundle (`Secret`). The `envs` volume is the second kind with a limit.
-**Errors:** an executor that cannot make a kind returns an error naming the volume.
+**Promises:** a volume is one of four kinds: a named source (a home or a group folder, optionally read-only), an empty folder (`Limit` bounds it; nil is no limit), files holding the values of a secret bundle (`Secret`), or files holding keys of a ConfigMap (`ConfigMap`; kube only, `Optional` starts the pod without it). The `envs` volume is the second kind with a limit.
+**Errors:** an executor that cannot make a kind returns an error naming the volume: docker and process refuse a ConfigMap volume.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 
 ### Per-pod activation `$JAVO_ENV_DIR/activate.sh` (implicit)
 **Owner:** `internal/pixienv` · **Consumers:** `pod/files/pod-user.sh`, `pod/files/javo.bashrc`, `pod/files/agents/chat-start.sh` (verified: `rg -ln 'JAVO_ENV_DIR|javo-env/activate' pod/files`)
-**Promises:** a one-line file that sources the installed environment's `activate.sh`; sourcing it puts the environment's `bin` first on `PATH`, sets `CONDA_PREFIX` and runs its activation scripts. A picked environment installed beside the template's adds `JUPYTER_PATH` to it.
+**Promises:** a POSIX sh file that sources the installed environment's `activate.sh`; sourcing it puts the environment's `bin` first on `PATH`, sets `CONDA_PREFIX` and runs its activation scripts. Without a trust bundle it is one line. A picked environment installed beside the template's adds `JUPYTER_PATH` to it. With a trust bundle (`TAPAS_TRUST_FILE` set in the install step) it notes whether `SSL_CERT_FILE` was set and not empty before sourcing, sources the environment, and then exports `SSL_CERT_FILE` as the bundle's path only when it was not set before and the bundle file exists. Deciding after sourcing keeps an environment's own activation (conda-forge's openssl) from replacing the bundle, while a person's own `SSL_CERT_FILE` is kept. The install step applies the same rule before `pixi install`.
 **Errors:** a missing or unreadable file leaves the shell without the environment; the scripts above skip it silently.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 
 ### Reserved env names (implicit)
 **Owner:** `internal/model` (`reservedEnv`, `ProductEnvPrefix`) · **Consumers:** secret and env validation for apps and jobs (verified: `rg -n 'func Test.*VariablesAreReserved' internal`)
-**Promises:** a person's secret or variable may not use a name the platform sets in a container: the names in `reservedEnv` (which include `PIXI_CACHE_DIR`) and anything starting with `JAVO_` or `KUBERNETES_`. `TestPlatformVariablesAreReserved` and `TestRunVariablesAreReserved` keep the list complete by reading every variable of a built pod, init containers included.
+**Promises:** a person's secret or variable may not use a name the platform sets in a container: the names in `reservedEnv` (which include `PIXI_CACHE_DIR`, and `TAPAS_PIXI_MIRROR`, `TAPAS_PIXI_CONFIG` and `TAPAS_TRUST_FILE` for the package mirror) and anything starting with `JAVO_` or `KUBERNETES_`. `TestPlatformVariablesAreReserved` and `TestRunVariablesAreReserved` keep the list complete by reading every variable of a built pod, init containers included.
 **Errors:** `EnvNameReserved`, shown on the form and by the API.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 

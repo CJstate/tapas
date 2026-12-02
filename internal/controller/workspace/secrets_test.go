@@ -13,10 +13,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/nebari-dev/javo/internal/model"
+	"github.com/nebari-dev/javo/internal/pixienv"
 	"github.com/nebari-dev/javo/internal/podspec"
 	"github.com/nebari-dev/javo/internal/reasons"
 	"github.com/nebari-dev/javo/internal/secrets"
-	"github.com/nebari-dev/javo/internal/sizes"
 	"github.com/nebari-dev/javo/internal/store"
 	"github.com/nebari-dev/javo/internal/store/storetest"
 )
@@ -264,35 +264,58 @@ func TestUnreadableSecretsFailTheApp(t *testing.T) {
 }
 
 // Every variable the platform sets in an app's container is one a secret may
-// not become, so a secret can never replace one.
+// not become, so a secret can never replace one: with and without an
+// environment installed through a package mirror.
 func TestPlatformVariablesAreReserved(t *testing.T) {
 	t.Parallel()
 	fx := newEnv(t)
-	ws := &model.App{Namespace: fx.ns, Name: "all", Owner: "alice", Template: "t", Command: "run {{.Home}}", File: "app.py",
-		Source: &model.Source{URL: "https://github.com/example-org/site", Ref: "main"}}
-	tpl := &model.Template{Name: "t", Spec: model.TemplateSpec{Kind: "streamlit", Image: "example.com/i:1", Port: 8501, UserCommand: model.UserCommandOptional}}
-	s, err := planOf(ws, tpl, "/u/alice/all/", "example.com", testLayout(FixedUID), sizes.Size{}, testImages)
-	if err != nil {
-		t.Fatal(err)
-	}
-	addAPIToken(&s, tpl, Inputs{APIAccess: model.APIAccessReadWrite, APIURL: "https://javo.example.com"}, containerPlaces)
-	addGitToken(&s, ws, ws.ObjectName(), "1")
-	pod := podOf(s)
-	var names []string
-	for _, c := range append(pod.Spec.InitContainers, pod.Spec.Containers...) {
-		for _, e := range c.Env {
-			names = append(names, e.Name)
-		}
-	}
-	if len(names) < 3 {
-		t.Fatalf("only %v", names)
-	}
-	for _, n := range names {
-		if slices.ContainsFunc(podspec.ColorEnv(), func(e corev1.EnvVar) bool { return e.Name == n }) {
-			continue // a default the app's or job's own variable replaces
-		}
-		if model.EnvNameProblem(n) != model.EnvNameReserved {
-			t.Errorf("the platform sets %s, which a secret may become", n)
-		}
+	mirror := pixienv.Options{Mirror: pixienv.Mirror{URL: "oci://m.ns.svc/channel-mirrors/conda-forge", ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}}
+	for _, tc := range []struct {
+		name        string
+		environment string
+		envs        pixienv.Options
+		want        []string // names that must be among those set
+	}{
+		{"no environment", "", pixienv.Options{}, nil},
+		{"an environment from a mirror", "streamlit", mirror, []string{"TAPAS_PIXI_MIRROR", pixienv.PixiConfigEnv, "TAPAS_TRUST_FILE"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := &model.App{Namespace: fx.ns, Name: "all", Owner: "alice", Template: "t", Command: "run {{.Home}}", File: "app.py",
+				Source: &model.Source{URL: "https://github.com/example-org/site", Ref: "main"}}
+			tpl := &model.Template{Name: "t", Spec: model.TemplateSpec{Kind: "streamlit", Image: "example.com/i:1", Port: 8501, UserCommand: model.UserCommandOptional, Environment: tc.environment}}
+			in := Inputs{App: ws, Template: tpl, BaseURL: "/u/alice/all/", PublicHost: "example.com", Layout: testLayout(FixedUID), Images: testImages, Envs: tc.envs}
+			s, err := planRun(in, containerPlaces)
+			if err != nil {
+				t.Fatal(err)
+			}
+			addAPIToken(&s, tpl, Inputs{APIAccess: model.APIAccessReadWrite, APIURL: "https://javo.example.com"}, containerPlaces)
+			addGitToken(&s, ws, ws.ObjectName(), "1")
+			if err := addEnvironment(&s, ws, tpl, in, containerPlaces); err != nil {
+				t.Fatal(err)
+			}
+			pod := podOf(s)
+			var names []string
+			for _, c := range append(pod.Spec.InitContainers, pod.Spec.Containers...) {
+				for _, e := range c.Env {
+					names = append(names, e.Name)
+				}
+			}
+			if len(names) < 3 {
+				t.Fatalf("only %v", names)
+			}
+			for _, n := range tc.want {
+				if !slices.Contains(names, n) {
+					t.Fatalf("the pod sets %v, want %s among them", names, n)
+				}
+			}
+			for _, n := range names {
+				if slices.ContainsFunc(podspec.ColorEnv(), func(e corev1.EnvVar) bool { return e.Name == n }) {
+					continue // a default the app's or job's own variable replaces
+				}
+				if model.EnvNameProblem(n) != model.EnvNameReserved {
+					t.Errorf("the platform sets %s, which a secret may become", n)
+				}
+			}
+		})
 	}
 }

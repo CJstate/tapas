@@ -1,6 +1,7 @@
 package podcmd
 
 import (
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,6 +36,65 @@ func TestRunnerInstallCopiesTheBinary(t *testing.T) {
 	}
 	if got.Size() != want.Size() || got.Mode().Perm() != 0o755 {
 		t.Errorf("installed size %d mode %v, want size %d mode 0755", got.Size(), got.Mode().Perm(), want.Size())
+	}
+}
+
+// With a mirror the tools step also writes pixi's config, carried in
+// TAPAS_PIXI_CONFIG, to DIR/config.toml for every user of the pod to read;
+// without the variable it writes none.
+func TestRunnerInstallWritesPixisConfig(t *testing.T) {
+	const conf = "[mirrors]\n\"https://conda.anaconda.org/conda-forge\" = [\n  \"oci://m.ns.svc/channel-mirrors/conda-forge\",\n  \"https://conda.anaconda.org/conda-forge\",\n]\n"
+	for _, tc := range []struct {
+		name string
+		env  string // TAPAS_PIXI_CONFIG; "" leaves it unset
+		want string // config.toml; "" for no file
+	}{
+		{"a mirror", base64.StdEncoding.EncodeToString([]byte(conf)), conf},
+		{"no mirror", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv("TAPAS_PIXI_CONFIG", tc.env)
+			} else {
+				t.Setenv("TAPAS_PIXI_CONFIG", "")
+				_ = os.Unsetenv("TAPAS_PIXI_CONFIG")
+			}
+			dir := t.TempDir()
+			to, pixiDir := filepath.Join(dir, "javo"), filepath.Join(dir, "pixi")
+			root := clitest.Root(NewRunner(wiring.Engines()))
+			root.SetArgs([]string{"runner", "install", "--to", to, "--pixi-config", pixiDir})
+			if err := root.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(to); err != nil {
+				t.Errorf("the binary was not copied: %v", err)
+			}
+			file := filepath.Join(pixiDir, "config.toml")
+			got, err := os.ReadFile(file)
+			if tc.want == "" {
+				if !os.IsNotExist(err) {
+					t.Fatalf("%s: %q, %v, want no file", file, got, err)
+				}
+				return
+			}
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("%s: %q, %v, want %q", file, got, err, tc.want)
+			}
+			if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o644 {
+				t.Fatalf("%s mode %v, %v, want 0644", file, fi.Mode().Perm(), err)
+			}
+		})
+	}
+}
+
+// A TAPAS_PIXI_CONFIG that is not base64 fails the step and says why.
+func TestRunnerInstallRefusesABrokenPixiConfig(t *testing.T) {
+	t.Setenv("TAPAS_PIXI_CONFIG", "not base64!")
+	dir := t.TempDir()
+	root := clitest.Root(NewRunner(wiring.Engines()))
+	root.SetArgs([]string{"runner", "install", "--to", filepath.Join(dir, "javo"), "--pixi-config", filepath.Join(dir, "pixi")})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "TAPAS_PIXI_CONFIG") {
+		t.Fatalf("err = %v, want one naming TAPAS_PIXI_CONFIG", err)
 	}
 }
 

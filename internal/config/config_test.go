@@ -804,3 +804,69 @@ func TestEnvironmentsLocation(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvironmentsMirror(t *testing.T) {
+	const mirror = "environments:\n  mirror:\n"
+	tests := []struct {
+		name    string
+		yaml    string
+		want    EnvironmentMirror
+		wantErr []string
+	}{
+		{name: "no mirror is zero", yaml: localAuth},
+		{
+			name: "an oci url gets the trust defaults", yaml: localAuth + mirror + "    url: oci://m.ns.svc/channel-mirrors/conda-forge\n",
+			want: EnvironmentMirror{URL: "oci://m.ns.svc/channel-mirrors/conda-forge", TrustBundle: TrustBundle{ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}},
+		},
+		{
+			name: "an https url is accepted", yaml: localAuth + mirror + "    url: https://m.example.com/conda-forge\n",
+			want: EnvironmentMirror{URL: "https://m.example.com/conda-forge", TrustBundle: TrustBundle{ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}},
+		},
+		{
+			name: "a set trust bundle is kept", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      configMap: my-ca\n      key: ca.pem\n",
+			want: EnvironmentMirror{URL: "oci://m.ns.svc/x", TrustBundle: TrustBundle{ConfigMap: "my-ca", Key: "ca.pem"}},
+		},
+		{
+			name: "a half-set trust bundle gets the other default", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      configMap: my-ca\n",
+			want: EnvironmentMirror{URL: "oci://m.ns.svc/x", TrustBundle: TrustBundle{ConfigMap: "my-ca", Key: "ca-certificates.crt"}},
+		},
+		{name: "an http url is refused", yaml: localAuth + mirror + "    url: http://x\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url with no host is refused", yaml: localAuth + mirror + "    url: oci://\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url with a space is refused", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/a b\"\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url with a quote is refused", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/a\\\"b\"\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url with a newline is refused", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/a\\nb\"\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url that does not parse is refused", yaml: localAuth + mirror + "    url: \"oci://%zz\"\n", wantErr: []string{"environments.mirror.url"}},
+		{
+			name: "a trust bundle without a url is refused", yaml: localAuth + mirror + "    trustBundle:\n      configMap: x\n",
+			want: EnvironmentMirror{TrustBundle: TrustBundle{ConfigMap: "x"}}, wantErr: []string{"environments.mirror.trustBundle"},
+		},
+		{
+			name: "a configMap that is not a DNS name is refused", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      configMap: Bad_Name\n",
+			wantErr: []string{"environments.mirror.trustBundle.configMap"},
+		},
+		{
+			name: "a key with a quote is refused", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      key: 'a\"b'\n",
+			wantErr: []string{"environments.mirror.trustBundle.key"},
+		},
+		{
+			name: "a key with a slash is refused", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      key: a/b\n",
+			wantErr: []string{"environments.mirror.trustBundle.key"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := load(t, tt.yaml)
+			if len(tt.wantErr) == 0 && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			for _, w := range tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), w) {
+					t.Errorf("error %v does not name %s", err, w)
+				}
+			}
+			if len(tt.wantErr) == 0 && p.Environments.Mirror != tt.want {
+				t.Errorf("mirror %+v, want %+v", p.Environments.Mirror, tt.want)
+			}
+		})
+	}
+}

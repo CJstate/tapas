@@ -581,6 +581,9 @@ const listed = new URLSearchParams(window.location.search).get('empty') === '1' 
 // alice's API tokens; ?tokens=none shows the empty list, ?docs=0 hides the API docs link.
 const tokenParams = new URLSearchParams(window.location.search)
 const aiParams = tokenParams
+// Whether a pi terminal app holds the chat's conversation (Open in terminal; ?terminal=held starts so).
+let chatHeld = aiParams.get('terminal') === 'held'
+if (chatHeld) Object.assign(apps.find((a) => a.name === 'churn-notebook')!, { phase: 'Running', steps: allReady() })
 let sharingView = {
   access: 'Restricted',
   maxAccess: 'Public',
@@ -956,10 +959,23 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         { id: '33333333-2222-4333-8444-555555555555', title: 'Write a FastAPI service for orders', createdAt: hoursAgo(80), updatedAt: hoursAgo(76) },
       ],
     })
-  const conv = url.pathname.match(/^\/api\/chat\/conversations\/([^/]+)(\/messages|\/stop|\/stream)?$/)
+  const conv = url.pathname.match(/^\/api\/chat\/conversations\/([^/]+)(\/messages|\/stop|\/stream|\/terminal)?$/)
   // No reply is streaming to follow after a reload.
   if (conv?.[2] === '/stream') return reply(204, null)
-  if (conv && req.method === 'GET') return reply(200, { id: conv[1], messages: chatHistory })
+  // Open in terminal hands the conversation to the Churn analysis notebook (a pi app); ?terminal=held starts that way.
+  if (conv?.[2] === '/terminal') {
+    chatHeld = true
+    const pi = apps.find((a) => a.name === 'churn-notebook')!
+    Object.assign(pi, { phase: 'Running', steps: allReady() })
+    return reply(200, pi)
+  }
+  if (conv && req.method === 'GET') {
+    const pi = apps.find((a) => a.name === 'churn-notebook')!
+    if (chatHeld && pi.phase === 'Stopping') Object.assign(pi, { phase: 'Stopped', steps: allStopped() })
+    else if (chatHeld && pi.phase === 'Stopped') chatHeld = false
+    const terminal = { name: pi.name, displayName: pi.displayName, phase: pi.phase, holds: chatHeld }
+    return reply(200, { id: conv[1], messages: chatHistory, ...(chatHeld ? { terminal } : {}) })
+  }
   if (conv?.[2] === '/stop') return reply(204, null)
   if (conv?.[2] === '/messages') return chatReply()
   // Every app is shared with the people added, and a change is kept while the page is open.
@@ -1067,6 +1083,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const w = apps.find((a) => a.name === verb[1])
     if (!w) return reply(404, { title: 'No app with that name.' })
     const answer = { ...w, phase: verb[2] === 'stop' ? 'Stopping' : 'Starting' }
+    // The terminal app that holds the chat's conversation stops over the next two looks.
+    if (verb[2] === 'stop' && w.name === 'churn-notebook') Object.assign(w, { phase: 'Stopping' })
     // A started app is up by the next look, so its page shows the ready card.
     if (verb[2] === 'start') Object.assign(w, { phase: 'Running', steps: allReady() })
     return reply(200, answer)

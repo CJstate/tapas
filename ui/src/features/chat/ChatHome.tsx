@@ -27,7 +27,7 @@ import { withTransition } from './shell'
 const loadSession = () => import('./ChatSession')
 
 /** The composer's state while the open conversation's code loads: nothing can be sent yet. */
-const LOADING: ChatControls = { busy: true, streaming: false, send: () => {}, stop: () => {} }
+const LOADING: ChatControls = { busy: true, streaming: false, held: false, send: () => {}, stop: () => {} }
 const ChatSession = lazy(loadSession)
 
 /** "Good morning", "Good afternoon" or "Good evening", by the person's clock. */
@@ -46,6 +46,7 @@ interface ComposerProps {
 function Composer({ controls, onSend, build }: ComposerProps) {
   const { textInput } = usePromptInputController()
   const busy = controls?.busy ?? false
+  const held = controls?.held ?? false
   const empty = textInput.value.trim() === ''
   return (
     <PromptInput className="chat-composer" onSubmit={({ text }) => (text.trim() && !busy ? onSend(text) : undefined)}>
@@ -61,7 +62,7 @@ function Composer({ controls, onSend, build }: ComposerProps) {
       >
         <PromptInputTextarea
           aria-label="Message pi"
-          placeholder="Ask pi to build or explain something"
+          placeholder={held ? 'Resume here to send a message' : 'Ask pi to build or explain something'}
           // Load the conversation's code now, so the move to it does not wait on a download.
           onFocus={() => void loadSession()}
         />
@@ -86,7 +87,7 @@ function Composer({ controls, onSend, build }: ComposerProps) {
         {controls?.streaming ? (
           <PromptInputSubmit status="streaming" type="button" aria-label="Stop the reply" onClick={controls.stop} />
         ) : (
-          <PromptInputSubmit status={busy ? 'submitted' : 'ready'} aria-label="Send" disabled={busy || empty} />
+          <PromptInputSubmit status={busy && !held ? 'submitted' : 'ready'} aria-label="Send" disabled={busy || empty} />
         )}
       </PromptInputFooter>
     </PromptInput>

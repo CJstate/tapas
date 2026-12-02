@@ -704,6 +704,89 @@ describe('past conversations', () => {
   })
 })
 
+describe('a conversation in a pi terminal app', () => {
+  const terminalApp = ws('plan-the-sales-dashboard', 'Plan the sales dashboard', 'Starting', stepsAt(1, 'Starting'), { template: 'pi', kind: 'pi' })
+  const heldBy = (phase: string, holds = true) => ({ name: 'plan-the-sales-dashboard', displayName: 'Plan the sales dashboard', phase, holds })
+  const fromTerminal = { id: 'a2', role: 'assistant', parts: [{ type: 'text', text: 'Done in the terminal.', state: 'done' }] }
+
+  it('opens the conversation in a terminal app from the header, and opens its page', async () => {
+    const calls = api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+      [`POST /api/chat/conversations/${CONV}/terminal`]: { body: terminalApp },
+      'GET /api/workspaces/plan-the-sales-dashboard': { body: terminalApp },
+      'GET /api/workspaces/plan-the-sales-dashboard/events': { body: { items: [] } },
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.click(await screen.findByRole('button', { name: 'Open in terminal' }))
+    await waitFor(() => expect(location()).toBe('/apps/plan-the-sales-dashboard'))
+    expect(calls.count('POST', `/api/chat/conversations/${CONV}/terminal`)).toBe(1)
+  })
+
+  it('offers no terminal before pi has replied', async () => {
+    api(running, { [`GET /api/chat/conversations/${CONV}`]: conv([asked]) })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Tell me about tapas')
+    expect(screen.queryByRole('button', { name: 'Open in terminal' })).toBeNull()
+  })
+
+  it('says why the terminal did not open', async () => {
+    api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+      [`POST /api/chat/conversations/${CONV}/terminal`]: { status: 409, body: { title: 'A reply is still streaming. Wait for it to finish, or stop it.', reason: 'ChatBusy' } },
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.click(await screen.findByRole('button', { name: 'Open in terminal' }))
+    expect(await screen.findByText('A reply is still streaming. Wait for it to finish, or stop it.')).toBeTruthy()
+    expect(location()).toBe(`/chat/${CONV}`)
+  })
+
+  it('shows a held conversation read-only, and resumes it here once the terminal app has stopped', async () => {
+    let phase = 'Running'
+    const calls = api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: () =>
+        phase === 'Stopped'
+          ? { body: { id: CONV, messages: [asked, answered, fromTerminal], terminal: heldBy('Stopped', false) } }
+          : { body: { id: CONV, messages: [asked, answered, fromTerminal], terminal: heldBy(phase) } },
+      'POST /api/workspaces/plan-the-sales-dashboard/stop': () => {
+        phase = 'Stopping'
+        return { body: { ...terminalApp, phase: 'Stopping' } }
+      },
+    })
+    renderApp(`/chat/${CONV}`)
+    const l = await log()
+    expect(await l.findByText('Done in the terminal.')).toBeTruthy()
+    expect(l.getByText('This conversation continues in Plan the sales dashboard.')).toBeTruthy()
+    expect(l.getByRole('link', { name: 'Open Plan the sales dashboard' }).getAttribute('href')).toBe('/apps/plan-the-sales-dashboard')
+    // Nothing can be sent while the terminal app has it.
+    const box = await composer()
+    expect(box.placeholder).toBe('Resume here to send a message')
+    await userEvent.type(box, 'more')
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+    // The header opens the terminal app instead.
+    expect(await screen.findByRole('button', { name: 'Open terminal' })).toBeTruthy()
+
+    await userEvent.click(l.getByRole('button', { name: 'Resume here' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Resume here?' })
+    expect(within(dialog).getByText('This stops Plan the sales dashboard. Work pi is doing there ends.')).toBeTruthy()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stop and resume here' }))
+    expect(await l.findByRole('button', { name: 'Stopping the terminal app…' })).toBeTruthy()
+    expect(calls.count('POST', '/api/workspaces/plan-the-sales-dashboard/stop')).toBe(1)
+
+    // Its pod is gone: chat has the conversation again, with what the terminal added.
+    phase = 'Stopped'
+    await waitFor(() => expect(l.queryByText('This conversation continues in Plan the sales dashboard.')).toBeNull(), { timeout: 6000 })
+    expect(l.getByText('Done in the terminal.')).toBeTruthy()
+    expect((await composer()).placeholder).toBe('Ask pi to build or explain something')
+  }, 10_000)
+
+  it('names the action for a message refused because a terminal app took the conversation', () => {
+    const err = Object.assign(new Error('x'), { responseBody: JSON.stringify({ title: 'This conversation continues in the terminal app "Plan".', reason: 'ChatHeld' }) })
+    expect(failureOf(err, 'ChatHeld')).toMatchObject({ label: 'Show the conversation', action: 'reconnect' })
+  })
+})
+
 describe('titleOf', () => {
   it('is the first line, cut to 80 characters', () => {
     expect(titleOf('  Chart sales\nby month')).toBe('Chart sales')

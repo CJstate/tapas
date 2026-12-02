@@ -71,6 +71,7 @@ const PAGES = [
   { path: '/', name: 'Home, the chat, with no model' },
   { path: '/?model=on', name: 'Home, the chat, empty' },
   { path: '/chat/11111111-2222-4333-8444-555555555555?model=on', name: 'a conversation with reasoning, a tool call, code and a table' },
+  { path: '/chat/11111111-2222-4333-8444-555555555555?model=on&terminal=held', name: 'a conversation a pi terminal app holds, with Resume here' },
   { path: '/apps?chat=off', name: 'Apps, where Home goes when chat is off' },
   { path: '/apps' },
   { path: '/apps/plots' },

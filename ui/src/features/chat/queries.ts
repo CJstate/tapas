@@ -110,6 +110,8 @@ export const Reason = {
   NotRunning: 'ChatNotRunning',
   NoApp: 'ChatNoApp',
   Busy: 'ChatBusy',
+  /** A pi terminal app has the conversation: chat only shows it. */
+  Held: 'ChatHeld',
 } as const
 
 /**

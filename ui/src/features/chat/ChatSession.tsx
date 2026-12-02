@@ -3,13 +3,13 @@
 // this view stays mounted through Home's transition, so the stream is never
 // owned by something that unmounts.
 import { useChat } from '@ai-sdk/react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
-import { Link } from 'react-router'
+import { ExternalLink, SquareTerminal } from 'lucide-react'
+import { Link, useNavigate } from 'react-router'
 import type { LinkSafetyConfig, LinkSafetyModalProps } from 'streamdown'
-import { getChatConversation, stopChatReply } from '../../api'
+import { getChatConversation, openChatInTerminal, stopChatReply, stopWorkspace } from '../../api'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message'
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
@@ -21,10 +21,11 @@ import { Card } from '../../components/Card'
 import { Confirm } from '../../components/Confirm'
 import { ApiError, problemText } from '../../lib/http'
 import { useMe } from '../../lib/queries'
+import { useAgentStatus } from '../ai/ai'
 import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
 import { Reason, reasonOf, useChatApp } from './queries'
-import { setChatTitle, titleOf } from './shell'
+import { setChatAction, setChatTitle, titleOf } from './shell'
 
 /** What the composer, which Home owns, needs from the conversation. */
 export interface ChatControls {
@@ -32,6 +33,8 @@ export interface ChatControls {
   busy: boolean
   /** A reply streams: the composer's button stops it. */
   streaming: boolean
+  /** A pi terminal app has the conversation: nothing can be sent until it is resumed here. */
+  held: boolean
   send: (text: string) => void
   stop: () => void
 }
@@ -44,6 +47,9 @@ interface Props {
 }
 
 const HEADERS = { 'X-Javo-Request': '1' }
+
+/** How often a conversation a terminal app holds is read again, in milliseconds. */
+const HELD_POLL = 4000
 
 /** The text of a message's text parts. */
 function textOf(m: UIMessage | undefined): string {
@@ -112,6 +118,8 @@ function useLinks(): LinkSafetyConfig {
 /** A failed send or reply, in words a person can act on, and what trying again does. */
 export function failureOf(err: Error, reason: string | undefined): { text: string; label: string; action: 'follow' | 'reconnect' | 'retry' } {
   if (reason === Reason.Busy) return { text: errorWords(err), label: 'Follow the reply', action: 'follow' }
+  // A terminal app took the conversation since it loaded: read it again, which shows where it went.
+  if (reason === Reason.Held) return { text: errorWords(err), label: 'Show the conversation', action: 'reconnect' }
   // fetch's own failure: the browser lost the connection, the gateway never answered.
   if (err.name === 'TypeError') return { text: 'The connection to your chat app dropped.', label: 'Reconnect', action: 'reconnect' }
   // A refused request (too many replies at once, pi failed), or the reply's
@@ -219,6 +227,9 @@ export default function ChatSession({ id, first, onControls }: Props) {
     retry: false,
     staleTime: Infinity,
     gcTime: 0,
+    // While a terminal app has it, the conversation is read again now and
+    // then, so what pi does there shows here.
+    refetchInterval: (q) => (q.state.data?.terminal?.holds ? HELD_POLL : false),
     queryFn: async () => (await getChatConversation({ path: { id }, throwOnError: true })).data,
   })
   const [loaded, setLoaded] = useState(fresh)
@@ -228,6 +239,17 @@ export default function ChatSession({ id, first, onControls }: Props) {
     announced.current = [...old].reverse().find((m) => m.role === 'assistant')?.id
     setMessages(old)
     setLoaded(true)
+  }, [history.data, loaded, setMessages])
+
+  // A terminal app holds the conversation: the messages follow what it
+  // saves, and once it lets go, the conversation as chat's pi has it.
+  const terminal = fresh ? undefined : history.data?.terminal
+  const held = terminal?.holds === true
+  const wasHeld = useRef(false)
+  useEffect(() => {
+    if (!loaded || !history.data) return
+    if (history.data.terminal?.holds || wasHeld.current) setMessages(history.data.messages as UIMessage[])
+    wasHeld.current = history.data.terminal?.holds === true
   }, [history.data, loaded, setMessages])
 
   // A reply that was streaming when the conversation loaded (a reload, or a
@@ -296,12 +318,55 @@ export default function ChatSession({ id, first, onControls }: Props) {
 
   const failed = app.state.phase === 'failed'
   const streaming = status === 'submitted' || status === 'streaming'
-  const busy = streaming || restarting || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
+  const busy = streaming || restarting || held || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
+
+  // Open in terminal: the conversation goes on in a pi terminal app, whose
+  // page opens. While that app has it, the header's button opens the app.
+  const navigate = useNavigate()
+  const agent = useAgentStatus().data
+  const refetch = history.refetch
+  const openTerminal = useMutation({
+    mutationFn: async () => (await openChatInTerminal({ path: { id }, throwOnError: true })).data,
+    onSuccess: (ws) => {
+      void refetch()
+      navigate(`/apps/${encodeURIComponent(ws.name)}`, { state: { building: true } })
+    },
+  })
+  const saved = loaded && messages.some((m) => m.role === 'assistant')
+  const canOpen = agent?.available === true && saved && !streaming && pending.length === 0
+  const heldName = held ? terminal.name : undefined
+  const openPending = openTerminal.isPending
+  const openMutate = openTerminal.mutate
+  useEffect(() => {
+    if (!canOpen && !heldName) {
+      setChatAction(undefined)
+      return
+    }
+    setChatAction(
+      heldName
+        ? { label: 'Open terminal', pending: false, run: () => navigate(`/apps/${encodeURIComponent(heldName)}`) }
+        : { label: 'Open in terminal', pending: openPending, run: () => openMutate() },
+    )
+  }, [canOpen, heldName, openPending, openMutate, navigate])
+  useEffect(() => () => setChatAction(undefined), [])
+
+  // Resume here: the terminal app is stopped, and chat takes the
+  // conversation back once its pod is gone (the history stops saying held).
+  const [asking, setAsking] = useState(false)
+  const resume = useMutation({
+    mutationFn: async (name: string) => (await stopWorkspace({ path: { name }, throwOnError: true })).data,
+    onSuccess: () => {
+      setAsking(false)
+      void refetch()
+    },
+  })
+  const stopping = held && (resume.isSuccess || terminal.phase === 'Stopping')
 
   const controls = useRef<ChatControls>(null!)
   controls.current = {
     busy,
     streaming,
+    held,
     send: (text) => {
       setPending((p) => [...p, text])
       // A chat app that stopped since is started again when the send is refused (see above).
@@ -314,7 +379,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
   }
   useEffect(() => {
     onControls({ ...controls.current })
-  }, [busy, streaming, failed, onControls])
+  }, [busy, streaming, held, failed, onControls])
 
   const failure = error && !restarting ? failureOf(error, reason) : undefined
   const act = failure && {
@@ -397,6 +462,18 @@ export default function ChatSession({ id, first, onControls }: Props) {
               </Button>
             </Banner>
           )}
+          {held && (
+            <Banner tone="info" title={`This conversation continues in ${terminal.displayName}.`}>
+              <p className="small">What pi does there shows here. To send messages from chat again, stop the terminal app and resume here.</p>
+              <span className="chat-actions">
+                <Button size="sm" disabled={stopping} onClick={() => setAsking(true)}>
+                  {stopping ? 'Stopping the terminal app…' : 'Resume here'}
+                </Button>
+                <Link to={`/apps/${encodeURIComponent(terminal.name)}`}>Open {terminal.displayName}</Link>
+              </span>
+            </Banner>
+          )}
+          {openTerminal.isError && <Banner tone="err" title={problemText(openTerminal.error)} />}
           {failure && (
             <Banner tone="err" title={failure.text}>
               <Button size="sm" onClick={act}>
@@ -410,6 +487,18 @@ export default function ChatSession({ id, first, onControls }: Props) {
       <p className="sr-only" aria-live="polite">
         {said}
       </p>
+      {asking && terminal && (
+        <Confirm
+          title="Resume here?"
+          body={`This stops ${terminal.displayName}. Work pi is doing there ends.`}
+          confirm="Stop and resume here"
+          icon={SquareTerminal}
+          busy={resume.isPending}
+          error={resume.error}
+          onConfirm={() => resume.mutate(terminal.name)}
+          onCancel={() => setAsking(false)}
+        />
+      )}
     </TooltipProvider>
   )
 }

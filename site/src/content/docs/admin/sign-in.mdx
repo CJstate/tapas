@@ -88,6 +88,16 @@ https://<ui host>/auth/oidc/callback
 
 </Steps>
 
+### The second request, with agent tokens on
+
+With [agent tokens](/admin/agent-tokens/) on (`config.agentTokens.enabled`), a sign-in through Keycloak makes one more request once the person has their session. Tapas sends the browser back to Keycloak's authorization endpoint with `scope=openid offline_access` and `prompt=none`, to the same callback address, so nothing more is registered. Keycloak answers without a screen, and Tapas stores the offline token it gets. The person lands where they were going. Three things follow:
+
+- The sign-in itself never asks for `offline_access`, and the first token response must not list it (the next section).
+- The person is signed in whether or not the second request works. If it fails, they have no agent access, and the gateway logs `agent_token.collect_failed` with a reason.
+- A person an admin blocked gets no second request. With the switch off, none is made.
+
+The client needs `offline_access` as an **optional** scope and, for the exchange, more settings. The steps are in [Agent tokens](/admin/agent-tokens/#set-up-keycloak).
+
 ### Upgrading: take `offline_access` out of sign-in
 
 Tapas refuses `offline_access` at sign-in, in two places:

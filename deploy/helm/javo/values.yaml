@@ -117,8 +117,10 @@ secrets:
   # its own, so a copy of the database holds no live session. By default the
   # gateway makes it on its first start, in the Secret javo-sessions-key
   # (32 random bytes, never changed; the chart does not render it). Losing it
-  # only signs everyone out. Name a Secret whose key "key" holds 32 random
-  # bytes to use that instead; the gateway then only reads it.
+  # only signs everyone out, and with agentTokens on it also loses the
+  # offline tokens it seals, which people then collect again by signing in.
+  # Name a Secret whose key "key" holds 32 random bytes to use that instead;
+  # the gateway then only reads it.
   existingSessionsKeySecret: ""
   # The controller fingerprints each secret value (its length and an
   # HMAC-SHA256) under a key kept outside the database, and the gateway looks
@@ -778,6 +780,21 @@ config:
   # from there) on a first start.
   environments:
     pixiImage: ghcr.io/prefix-dev/pixi:0.83.0-trixie-slim@sha256:e68dfe75f1cc276c65163a4bea38d964b5bf59fd7966bf9a433ee0498b095a95
+  # Agent tokens: lets a coding agent's app ask for a token of its owner for
+  # another service (such as Frames), exchanged at the identity provider.
+  # Off by default. Needs auth.oidc, and Keycloak set up as the admin docs
+  # say; nothing uses it until Frames is in.
+  # agentTokens:
+  #   enabled: true
+  #   services:
+  #     - name: frames
+  #       audience: frames # a Keycloak client id; Frames' OIDC_MCP_AUDIENCE is the same
+  #       # What the exchange asks for. Each entry names the optional client
+  #       # scope whose audience mapper makes the audience available.
+  #       scope: openid email frames-audience
+  #       # The lowest scope of the agent's Tapas token this service is minted
+  #       # for: read, propose or read-write (the default).
+  #       minTokenScope: read
 
 # The Secret holding the model API key (used only with config.ai.enabled). A
 # key a platform admin saves in Settings > AI is used in its place.

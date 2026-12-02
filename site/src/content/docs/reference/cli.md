@@ -1031,7 +1031,7 @@ Usage:
 
 Available Commands:
   add         Create a local account with a generated password
-  remove      Remove a person (local account or single sign-on): end their sessions, revoke their API tokens, delete their secrets and forget their home
+  remove      Remove a person (local account or single sign-on): end their sessions, revoke their API tokens and agent access, delete their secrets and forget their home
 
 Flags:
       --database-dsn-file string   file holding the Postgres connection string

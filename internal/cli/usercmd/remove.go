@@ -28,7 +28,7 @@ func newUserRemoveCmd(newClaims homeclaims.Factory, openStore dbflag.Opener) *co
 	var cluster func() (executor string, onCluster bool, err error)
 	cmd := &cobra.Command{
 		Use:   "remove <identity name | username | email>",
-		Short: "Remove a person (local account or single sign-on): end their sessions, revoke their API tokens, delete their secrets and forget their home",
+		Short: "Remove a person (local account or single sign-on): end their sessions, revoke their API tokens and agent access, delete their secrets and forget their home",
 		Long: "Finds the person by identity name (such as alice-1a2b3c4d), by local account name, or by the " +
 			"username or email they sign in with (ignoring case). When more than one person matches, nothing is " +
 			"removed and the command lists them; rerun with the identity name of the one to remove.\n\n" +

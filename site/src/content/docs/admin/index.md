@@ -16,6 +16,7 @@ Tapas is configured through the values of its Helm chart (the Docker Compose ins
 - [Storage](/admin/storage/): home folders, group folders and scratch space.
 - [Backups and restore](/admin/backups/): database copies, home folders, an S3 bucket.
 - [Secrets and keys](/admin/secrets-and-keys/): the key that protects people's secrets.
+- [Agent tokens](/admin/agent-tokens/): let coding agents act for a person in other services, and set up Keycloak for it.
 - [AI](/admin/ai/): connect a model.
 - [Nebi environments](/admin/nebi/) (optional).
 - [Memory](/admin/memory/) (optional): keep memory for agents with the mem0 pack.

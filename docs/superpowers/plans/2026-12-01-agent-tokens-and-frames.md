@@ -81,7 +81,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 15 | Wiring and gateway start | tapas | #67 | Slice 14 | 9, 10 |
 | 16 | Agent-access routes | tapas | #68 | Slice 15 | 4, 7 |
 | 17 | Agent access in the UI | tapas | #69 | Slice 16 | 7 |
-| 18 | Backups and restores hold no offline token | tapas | tapas#A18 | Slice 7 | 4 |
+| 18 | Backups and restores hold no offline token | tapas | #82 | Slice 7 | 4 |
 | 19 | Dev realm, chart values and broker admin docs | tapas | tapas#A19 | Slice 18 | 10 |
 | 20 | Frames config, template flag and Frames cap | tapas | tapas#A20 | Slice 19 | 17, 18 |
 | 21 | The Frames MCP forwarder | tapas | tapas#A21 | Slice 20 | 14, 16, 19 |
@@ -816,7 +816,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 18: Backups and restores hold no offline token
 **Goal:** No database backup Tapas writes, copies to the bucket, or keeps aside at restore holds an offline token, and a restore is never blocked by the clean-up.
 **Repos / branches:** tapas: `slice/agent-tokens-18-backups` (base: `slice/agent-tokens-17-ui`)
-**PRs:** tapas#A18 "Keep offline tokens out of backups"
+**PRs:** #82 "Keep offline tokens out of backups"
 **Depends on:** Slice 7
 **Contracts touched:** The SQLite backup file that `store.Store.Backup` writes, The database copy in the backup bucket (what `backup.DatabaseCopier` uploads), `store.RestoreSQLite` and the `<database>.before-restore` file it keeps, The chart's Postgres backup (`pg_dump` in the `javo-db-backup` CronJob)
 **Docs updated:** `docs/architecture/contracts.md` (The SQLite backup file that `store.Store.Backup` writes; The database copy in the backup bucket (what `backup.DatabaseCopier` uploads); `store.RestoreSQLite` and the `<database>.before-restore` file it keeps; The chart's Postgres backup (`pg_dump` in the `javo-db-backup` CronJob)), `docs/architecture/patterns.md` (A database backup is one file: `javo-*.db` from `VACUUM INTO` with SQLite, `javo-*.dump` from the chart's `pg_dump --format=custom` with Postgres. Every copy to the bucket goes through `backup.DatabaseCopier.copy`, which streams the file as it is; code that opens a backup as a store works on a scratch copy beside it, a check that only reads opens the file itself read-only, and neither changes the backup: the strip and the read-only check), `site/src/content/docs/reference/cli.md` (regenerated)
@@ -909,6 +909,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 4:** Update `contracts.md`. **Commit** `docs: agent tokens admin guide`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-02, working tree on 68540da):** Dev realm (Task 26): on the dev Keycloak 26.8.1 the second request's response lists `offline_access` with an `Offline` refresh token, and an exchange with `scope=openid email frames-audience` answers 200 with `aud: frames`, `email` and `groups`, while `scope=openid email` answers 400 "Requested audience not available" (Slice 1's C3 again); the realm import needed the built-in client scopes listed, an `offline_access` role scope mapping and default realm roles on the dev users, all now in the file. The stored-row half moves to Slice 25 Step 3c (host helm 3.18 could not run `make dev-up`). helm: `go test -count=1 ./test/helm/...`: ok. docs: `make docs` not run (local Node below Astro's floor); CI's Docs build is the check. issue: nebari-dev/tapas#37 (filed with the plan, owner-approved text) is linked from `agent-tokens.md`; no new issue. Task reviews: Task 26 approved first time; Task 27 approved after one docs fix round (a log claim the code did not back, and four accuracy fixes); minors in the ledger.
 
 ## Slice 20: Frames config, template flag and Frames cap
 **Goal:** An admin can turn Frames on in config (refused at load without a usable `agentTokens` entry), a template can opt its apps into Frames, and such an app's token counts as a coding agent's for the broker.
@@ -1178,6 +1180,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 2:** Run the narrated checks: Journeys 1, 2 (realm SSO idle 2 minutes, SSO max 5 minutes), 3 (decoded token; Frames refuses a token minted for the second test audience), 4 and 15 (container and log greps), 7 (the Keycloak-side revoke), 8, 12, 13, 14, 16, 18 (first-use log lines), 19 (Frames scaled to 0), plus the Frames spec's Design Risks hand checks (paused token in pi, a trusted project's `.pi/mcp.json`, a Frame worded as an instruction).
 - [ ] **Step 3:** Re-run the automated checks of every row on this branch and paste results.
 - [x] **Step 3b:** On the test realm, sign in, let the second `prompt=none` request collect the offline token, then refresh the first sign-in's refresh token: expect 200 (Slice 13 checkpoint C3). Run early on 2026-12-02 with curl as check C12 in the Keycloak checks file: pass. Re-confirm through Tapas itself here.
+- [ ] **Step 3c:** With the gateway's `agentTokens` on, sign in once and confirm a stored row for the person (Slice 19's Dev realm row: the realm half passed on the dev Keycloak, the stored-row half needs a deployed gateway; host helm 3.18 could not run `make dev-up`).
 - [ ] **Step 4:** Fill the Evidence column for rows 1-20 with dated transcripts. A row that fails blocks the completion claim; fix in the owning slice's branch and restack.
 - [ ] **Step 5: Commit** `docs: Frames setup corrections from the test cluster` (doc fixes and the plan's evidence).
 
@@ -1247,3 +1250,4 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 18 | 25 | Spec 312, 535-538: `CheckNoOfflineTokens` opens read-only as `checkSQLiteFile` does; a WAL file without `-shm` is refused with the open error | Opens `mode=ro&immutable=1` and reads the main file alone, so such a file is judged by its rows; spec updated | Those are the bytes the copier uploads; a plain read-only open read the `-wal` too and could create files beside the backup (task review, reproduced) | yes (2026-12-02) |
 | 18 | 24 | Spec 318, 320, 542, 687, 1046: strip before the rename | Rename to `<target>.before-restore` first, then strip that file; spec updated | Owner decision 2026-12-02 | yes (2026-12-02) |
 | 18 | 24 | Task 24 Files list | Also `internal/store/export_test.go` (`FailRestoreRename`) and a package-level `rename` seam in `backup.go` | Tests for the error paths that must never say "delete" | yes (2026-12-02) |
+| 19 | 26 | Validation "dev realm": a stored row, and an exchanged token with the dev `aud`, `email`, `groups` | The realm half passed on the dev Keycloak (second request lists `offline_access`; exchange with `frames-audience` gives `aud: frames`, `email`, `groups`); the stored row is checked in Slice 25 Step 3c | `make dev-up` stopped at helm: host helm 3.18 lacks `--force-conflicts`, so no gateway ran | |

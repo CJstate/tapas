@@ -94,8 +94,7 @@ What each promoted component contract promises today, in the code as it is now. 
 
 ### Sign-in page query parameters (`next`, `error`, `signedOut`) gain `agents`
 **Owner:** `ui/src/features/auth/Login.tsx` · **Consumers:** `ui/src/app/AppShell.tsx`, the only place that sets `signedOut` (verified: `grep -rn 'signedOut' --include='*.ts' --include='*.tsx' --exclude='*.test.tsx' ui/src`)
-**Promises:** The sign-in page reads `next` (where to go after, checked by `safeNext`), `error` (`SignInLinkExpired` shows a message) and `signedOut` (`1` shows "You signed out." and stops the automatic redirect to a single provider). `AppShell` navigates to `/login?signedOut=1` after sign-out.
-**Planned change:** The page also reads `agents`, set by `AppShell` from the org-wide switch, lands in a later slice.
+**Promises:** The sign-in page reads `next` (where to go after, checked by `safeNext`), `error` (`SignInLinkExpired` shows a message) and `signedOut` (`1` shows "You signed out." and stops the automatic redirect to a single provider). `AppShell` navigates to `/login?signedOut=1` after sign-out, or to `/login?signedOut=1&agents=1` when `GET /api/auth/agent-access` said `enabled` (the org-wide switch, whether or not the person has a token). The page reads `agents` only together with `signedOut`: `1` adds "Agents you allowed can still act for you. Turn that off in Settings." under "You signed out." The automatic redirect stays off after a sign-out either way. The sign-in page has no session, so `agents` carries nothing about the person's agents.
 **Since:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
 
 ### The database copy in the backup bucket (what `backup.DatabaseCopier` uploads)

@@ -10,7 +10,7 @@ import { useIdpOutage } from '../lib/idp'
 import { ThemeSwitch } from '../components/ThemeSwitch'
 import { UserMenu } from './UserMenu'
 import { features, type NavEntry } from '../features'
-import { useLogout, useMe, useServerInfo, useWarmHome } from '../lib/queries'
+import { useAgentAccess, useLogout, useMe, useServerInfo, useWarmHome } from '../lib/queries'
 import { buildLink } from '../lib/github'
 import { SlidingNav } from './NavHover'
 import { BrandLogo, BrandName } from '../components/BrandLogo'
@@ -40,6 +40,7 @@ function FeatureNavLink({ entry: { to, label, icon: Icon, useCount = noCount } }
 export function AppShell() {
   const navigate = useNavigate()
   const logout = useLogout()
+  const agentAccess = useAgentAccess()
   const me = useMe().data
   // Signed in: the file picker may be opened any moment.
   useWarmHome(!!me)
@@ -139,7 +140,11 @@ export function AppShell() {
               <UserMenu
                 name={me.displayName || me.username}
                 picture={me.picture}
-                onSignOut={() => logout.mutate(undefined, { onSettled: () => navigate('/login?signedOut=1') })}
+                onSignOut={() => {
+                  // Read now: signing out clears the cache. The org-wide switch, not the person's token.
+                  const agents = agentAccess.data?.enabled === true
+                  logout.mutate(undefined, { onSettled: () => navigate(agents ? '/login?signedOut=1&agents=1' : '/login?signedOut=1') })
+                }}
               />
             )}
           </div>

@@ -79,7 +79,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 13 | Collect the offline token at sign-in | tapas | #64 | Slice 12 | 8, 9 |
 | 14 | AgentRequest and RequireAgentToken | tapas | #66 | Slice 13 | 11 |
 | 15 | Wiring and gateway start | tapas | #67 | Slice 14 | 9, 10 |
-| 16 | Agent-access routes | tapas | tapas#A16 | Slice 15 | 4, 7 |
+| 16 | Agent-access routes | tapas | #68 | Slice 15 | 4, 7 |
 | 17 | Agent access in the UI | tapas | tapas#A17 | Slice 16 | 7 |
 | 18 | Backups and restores hold no offline token | tapas | tapas#A18 | Slice 7 | 4 |
 | 19 | Dev realm, chart values and broker admin docs | tapas | tapas#A19 | Slice 18 | 10 |
@@ -744,7 +744,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 16: Agent-access routes
 **Goal:** A person can see and turn off their own agent access, and an admin can look up, revoke and allow again another person's, from a browser session only, with audit rows and never a token in a response.
 **Repos / branches:** tapas: `slice/agent-tokens-16-routes` (base: `slice/agent-tokens-15-wiring`)
-**PRs:** tapas#A16 "Agent access routes"
+**PRs:** #68 "Agent access routes"
 **Depends on:** Slice 15
 **Contracts touched:** `GET /api/auth/agent-access`, `DELETE /api/auth/agent-access`, `DELETE /api/admin/people/{name}/agent-access`, `DELETE /api/admin/people/{name}/agent-access/block`, `GET /api/admin/people/{name}/agent-access`, `authn.sessionOnlyRoutes` gains the agent-access paths
 **Docs updated:** `docs/architecture/contracts.md` (the five routes; `authn.sessionOnlyRoutes` gains the agent-access paths)
@@ -810,6 +810,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 5:** Update `contracts.md`. **Commit** `feat(ui): agent access in Settings, admin Agents and sign-out`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-02, working tree on 25b8728):** `pnpm typecheck`: ok; `pnpm exec vitest run --maxWorkers=4`: 92 files, 891 tests passed (the default worker count times out in unrelated files under this host's load; CI's UI workflow is the check for the default run); `make local`: exit 0. Settings shows the four states and "Turn off for this session" with the line that it lasts until the next sign-in, which can happen without a click, and that turning it off also signs you out (Slice 1's C6); the admin form resolves the typed text through the people directory (3 characters at least) and acts on the identity name; signing out with agent access on says agents keep working. Task review: one fix round (the 3-character minimum), then approved; minors in the ledger.
 
 ## Slice 18: Backups and restores hold no offline token
 **Goal:** No database backup Tapas writes, copies to the bucket, or keeps aside at restore holds an offline token, and a restore is never blocked by the clean-up.
@@ -1236,3 +1238,4 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 15 | 21 | Task 21 Files list | Also new test files (`servercmd/agenttokens_test.go`, `gateway/agent_tokens_test.go`), `keys_cluster_test.go`, `wiring/auth_oidc_test.go`, comment-only edits in `store/offline_tokens.go`, and `purge.go`/`purge_test.go` for the Purge-by-gen decision | The tests the Start row needs, and the owner's Purge decision | |
 | 16 | 22 | Spec 286: the admin routes answer 404 for an unknown person, and the call stacks look the person up first | With the switch off all five routes return before any lookup: an unknown name gets `{enabled: false}` or 204, never 404 | The same paragraph says that with the switch off the reads "read nothing else" and the deletes "do nothing"; a name lookup is a read | |
 | 16 | 22 | Task 22 Files list | Also adds `apitest.Options.AgentTokenServices` to the shared fixture | The scope test needs a service with a higher minimum than the fixture's default | |
+| 17 | 23 | Spec: the admin types the person's name | The admin form searches the people directory for the typed text (username, email or name; at least 3 characters) and calls the admin routes with the chosen person's identity name | The admin routes take the identity name (Slice 16), which admins do not know | |

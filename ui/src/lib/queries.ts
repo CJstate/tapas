@@ -48,6 +48,8 @@ import {
   reasonCopy,
   revokeToken,
   searchDirectory,
+  getAgentAccess,
+  revokeAgentAccess,
   serverInfo,
   setSharing,
   startWorkspace,
@@ -99,6 +101,7 @@ const keys = {
   shared: ['shared'] as const,
   sharing: (name: string) => ['workspaces', name, 'sharing'] as const,
   directory: (q: string) => ['directory', q] as const,
+  agentAccess: ['agent-access'] as const,
   files: (place: string, path: string) => ['files', place, path] as const,
   storage: ['storage'] as const,
   placement: (template: string, size: string) => ['storage', 'placement', template, size] as const,
@@ -737,5 +740,24 @@ export function useEnvironments() {
     queryKey: keys.environments,
     queryFn: async () => (await listEnvironments({ throwOnError: true })).data,
     retry: false,
+  })
+}
+
+/** Whether the platform lets agents act for people, and whether they can act for the signed-in person now. */
+export function useAgentAccess() {
+  return useQuery({
+    queryKey: keys.agentAccess,
+    queryFn: async () => (await getAgentAccess({ throwOnError: true })).data,
+  })
+}
+
+/** Turn agent access off until the next sign-in; the state is read again after. */
+export function useRevokeAgentAccess() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      await revokeAgentAccess({ throwOnError: true })
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.agentAccess }),
   })
 }

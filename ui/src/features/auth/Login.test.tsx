@@ -110,6 +110,28 @@ describe('Login', () => {
     expect(assign).not.toHaveBeenCalled()
   })
 
+  it('says agents keep working after a sign-out, when the platform switch is on', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, origin: window.location.origin, assign })
+    mockApi({ 'GET /api/auth/options': { body: [keycloak] } })
+    renderApp('/login?signedOut=1&agents=1')
+    await screen.findByRole('link', { name: 'Sign in with Keycloak' })
+    expect(screen.getByText('You signed out.')).toBeTruthy()
+    expect(screen.getByText('Agents you allowed can still act for you. Turn that off in Settings.')).toBeTruthy()
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('has no agents line without agents=1, or without signedOut', async () => {
+    mockApi({ 'GET /api/auth/options': { body: [local] } })
+    const first = renderApp('/login?signedOut=1')
+    await screen.findByText('You signed out.')
+    expect(screen.queryByText(/Agents you allowed/)).toBeNull()
+    first.unmount()
+    renderApp('/login?agents=1')
+    await screen.findByLabelText('Username')
+    expect(screen.queryByText(/Agents you allowed/)).toBeNull()
+  })
+
   it('does not go to the provider on its own while a sign-in problem is shown', async () => {
     const assign = vi.fn()
     vi.stubGlobal('location', { ...window.location, origin: window.location.origin, assign })

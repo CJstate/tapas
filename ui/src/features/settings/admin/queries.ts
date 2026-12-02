@@ -4,6 +4,9 @@ import {
   adminBackUpEverythingNow,
   adminGetAiSettings,
   adminGetAgentSettings,
+  adminGetAgentAccess,
+  adminRevokeAgentAccess,
+  adminAllowAgentAccess,
   adminSetAgentSettings,
   adminResetAiSettings,
   adminSetAiSettings,
@@ -32,6 +35,7 @@ const keys = {
   restores: ['admin', 'restores'] as const,
   ai: ['admin', 'ai'] as const,
   agents: ['admin', 'agents'] as const,
+  agentAccessOf: (name: string) => ['admin', 'agent-access', name] as const,
 }
 
 /** Whether the signed-in person is a platform admin (GET /api/me roles). */
@@ -247,5 +251,37 @@ export function useResetAISettings() {
       void qc.invalidateQueries({ queryKey: keys.ai })
       void qc.invalidateQueries({ queryKey: ['ai'] })
     },
+  })
+}
+
+/** One person's agent access, by their identity name; nothing is asked for an empty name. */
+export function useAgentAccessOf(name: string) {
+  return useQuery({
+    queryKey: keys.agentAccessOf(name),
+    enabled: name !== '',
+    retry: false,
+    queryFn: async () => (await adminGetAgentAccess({ path: { name }, throwOnError: true })).data,
+  })
+}
+
+/** Revoke a person's agent access and block it until an admin allows it again; the state is read again after. */
+export function useRevokeAgentAccessFor() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (name: string) => {
+      await adminRevokeAgentAccess({ path: { name }, throwOnError: true })
+    },
+    onSuccess: (_, name) => qc.invalidateQueries({ queryKey: keys.agentAccessOf(name) }),
+  })
+}
+
+/** Clear the block, so the person's next sign-in collects a token again; the state is read again after. */
+export function useAllowAgentAccessFor() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (name: string) => {
+      await adminAllowAgentAccess({ path: { name }, throwOnError: true })
+    },
+    onSuccess: (_, name) => qc.invalidateQueries({ queryKey: keys.agentAccessOf(name) }),
   })
 }

@@ -40,8 +40,12 @@ type auditRow struct {
 // spends and sweep, usage intervals and cluster facts (the controller's own
 // bookkeeping at high volume), offline token collection at sign-in
 // (OfflineTokens.Put, including a collection a block refused and the waiting
-// row it adds), rotation (OfflineTokens.Rotate) and deletion of a token
-// Keycloak refused (OfflineTokens.DeleteRev). Sign-in and sign-out (ui session create and
+// row it adds), rotation (OfflineTokens.Rotate), deletion of a token
+// Keycloak refused (OfflineTokens.DeleteRev), the refresh lease
+// (OfflineTokens.Lease and Release), adding a token a mint rotated
+// after a revoke (OfflineTokens.AddRevoking) and deletion of a waiting row
+// once Keycloak answered for a revoke already audited when it was marked
+// (OfflineTokens.DeleteRevoking). Sign-in and sign-out (ui session create and
 // delete), sign-out everywhere (Sessions.DeleteFor), gid allocation
 // (Groups.Ensure), token creation and revocation and run history deletion (Jobs.PruneRuns) are audited.
 

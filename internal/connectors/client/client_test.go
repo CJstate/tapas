@@ -172,3 +172,17 @@ func TestAToolListPastTheTotalCapIsRefused(t *testing.T) {
 		t.Fatalf("%d tools, %v", len(got), err)
 	}
 }
+
+// A connector that fails names its HTTP status in the error, for the log,
+// and never what it wrote.
+func TestAFailureKeepsTheConnectorsReason(t *testing.T) {
+	t.Parallel()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "Calendar MCP has not been used in project 123", http.StatusForbidden)
+	}))
+	t.Cleanup(s.Close)
+	_, err := newClient().ListTools(ctx, client.Target{URL: s.URL + "/mcp"}, "tok")
+	if !errors.Is(err, client.ErrUpstream) || !strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), "Calendar MCP") {
+		t.Fatalf("err %v", err)
+	}
+}

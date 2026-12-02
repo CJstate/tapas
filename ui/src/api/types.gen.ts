@@ -463,6 +463,70 @@ export type Change = {
     to: string;
 };
 
+export type ChatAppState = {
+    /**
+     * The app's short name, as in /api/workspaces/{name}
+     */
+    name: string;
+    phase: string;
+};
+
+export type ChatConversation = {
+    createdAt: string;
+    /**
+     * The conversation's id, a UUID
+     */
+    id: string;
+    /**
+     * The conversation's name, or the start of its first message
+     */
+    title: string;
+    updatedAt: string;
+};
+
+export type ChatHistory = {
+    id: string;
+    messages: Array<ChatMessage> | null;
+    /**
+     * A reply is streaming now. The messages end with the one it answers; GET .../stream follows the reply from its start.
+     */
+    replying?: boolean;
+};
+
+export type ChatMessage = {
+    id: string;
+    metadata?: ChatMessageMetadata;
+    /**
+     * The AI SDK's message parts: text, reasoning, step-start and dynamic-tool
+     */
+    parts: Array<{
+        [key: string]: unknown;
+    }> | null;
+    role: 'user' | 'assistant';
+};
+
+export type ChatMessageMetadata = {
+    usage: ChatUsage;
+};
+
+export type ChatStatus = {
+    app?: ChatAppState;
+    /**
+     * Chat is on and the person may use a chat template
+     */
+    enabled: boolean;
+    template?: string;
+};
+
+export type ChatUsage = {
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    inputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+    totalTokens: number;
+};
+
 export type ClusterReport = {
     rows: Array<ClusterRow> | null;
 };
@@ -1272,6 +1336,10 @@ export type ListOutputBody = {
     items: Array<AdminConnector> | null;
 };
 
+export type ListOutputBody1 = {
+    items: Array<ChatConversation> | null;
+};
+
 export type LockPlace = {
     means?: string;
     mode?: 'read' | 'write';
@@ -1868,6 +1936,13 @@ export type SelfTestResult = {
     structuredOutput: boolean;
 };
 
+export type SendInputBody = {
+    /**
+     * The message. Only the new message is sent: pi keeps the conversation.
+     */
+    text: string;
+};
+
 export type SharedApp = {
     agentPrompt?: string;
     createdAt?: string;
@@ -2115,6 +2190,7 @@ export type Template = {
     displayName: string;
     fileExtensions: Array<string> | null;
     fromRepo: 'None' | 'Optional' | 'Required';
+    hidden?: boolean;
     jobOnly?: boolean;
     jobs?: TemplateJobs;
     kind: string;
@@ -4466,6 +4542,288 @@ export type GetBrandingResponses = {
 };
 
 export type GetBrandingResponse = GetBrandingResponses[keyof GetBrandingResponses];
+
+export type ListChatConversationsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/chat/conversations';
+};
+
+export type ListChatConversationsErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+    /**
+     * Bad Gateway
+     */
+    502: ErrorModel;
+};
+
+export type ListChatConversationsError = ListChatConversationsErrors[keyof ListChatConversationsErrors];
+
+export type ListChatConversationsResponses = {
+    /**
+     * OK
+     */
+    200: ListOutputBody1;
+};
+
+export type ListChatConversationsResponse = ListChatConversationsResponses[keyof ListChatConversationsResponses];
+
+export type GetChatConversationData = {
+    body?: never;
+    path: {
+        /**
+         * The conversation's id: a UUID in lower case. A new id starts a new conversation.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/chat/conversations/{id}';
+};
+
+export type GetChatConversationErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Too Many Requests
+     */
+    429: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+    /**
+     * Bad Gateway
+     */
+    502: ErrorModel;
+};
+
+export type GetChatConversationError = GetChatConversationErrors[keyof GetChatConversationErrors];
+
+export type GetChatConversationResponses = {
+    /**
+     * OK
+     */
+    200: ChatHistory;
+};
+
+export type GetChatConversationResponse = GetChatConversationResponses[keyof GetChatConversationResponses];
+
+export type SendChatMessageData = {
+    body: SendInputBody;
+    path: {
+        /**
+         * The conversation's id: a UUID in lower case. A new id starts a new conversation.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/chat/conversations/{id}/messages';
+};
+
+export type SendChatMessageErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Too Many Requests
+     */
+    429: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+    /**
+     * Bad Gateway
+     */
+    502: ErrorModel;
+};
+
+export type SendChatMessageError = SendChatMessageErrors[keyof SendChatMessageErrors];
+
+export type SendChatMessageResponses = {
+    /**
+     * Server-sent events, each one chunk of the UI message stream, ending with data: [DONE]
+     */
+    200: string;
+};
+
+export type SendChatMessageResponse = SendChatMessageResponses[keyof SendChatMessageResponses];
+
+export type StopChatReplyData = {
+    body?: never;
+    path: {
+        /**
+         * The conversation's id: a UUID in lower case. A new id starts a new conversation.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/chat/conversations/{id}/stop';
+};
+
+export type StopChatReplyErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+    /**
+     * Bad Gateway
+     */
+    502: ErrorModel;
+};
+
+export type StopChatReplyError = StopChatReplyErrors[keyof StopChatReplyErrors];
+
+export type StopChatReplyResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type StopChatReplyResponse = StopChatReplyResponses[keyof StopChatReplyResponses];
+
+export type ResumeChatReplyData = {
+    body?: never;
+    path: {
+        /**
+         * The conversation's id: a UUID in lower case. A new id starts a new conversation.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/chat/conversations/{id}/stream';
+};
+
+export type ResumeChatReplyErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Too Many Requests
+     */
+    429: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+    /**
+     * Bad Gateway
+     */
+    502: ErrorModel;
+};
+
+export type ResumeChatReplyError = ResumeChatReplyErrors[keyof ResumeChatReplyErrors];
+
+export type ResumeChatReplyResponses = {
+    /**
+     * Server-sent events, each one chunk of the UI message stream, ending with data: [DONE]
+     */
+    200: string;
+    /**
+     * Nothing is streaming
+     */
+    204: void;
+};
+
+export type ResumeChatReplyResponse = ResumeChatReplyResponses[keyof ResumeChatReplyResponses];
+
+export type GetChatStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/chat/status';
+};
+
+export type GetChatStatusErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type GetChatStatusError = GetChatStatusErrors[keyof GetChatStatusErrors];
+
+export type GetChatStatusResponses = {
+    /**
+     * OK
+     */
+    200: ChatStatus;
+};
+
+export type GetChatStatusResponse = GetChatStatusResponses[keyof GetChatStatusResponses];
 
 export type ListConnectorsData = {
     body?: never;

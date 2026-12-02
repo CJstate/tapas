@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/nebari-dev/javo/internal/activity"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -75,6 +76,7 @@ import (
 	"github.com/nebari-dev/javo/internal/storage/podstorage"
 	"github.com/nebari-dev/javo/internal/store"
 	"github.com/nebari-dev/javo/internal/store/storetest"
+	"github.com/nebari-dev/javo/internal/workload"
 )
 
 // Fixture is a running gateway: its fake cluster, database, people,
@@ -222,6 +224,13 @@ type Options struct {
 	Nebi nebi.TokenSource
 	// Limits are the store's per-person caps; the zero value is none.
 	Limits store.Limits
+	// AppAddr, when set, is where apps' servers listen (the chat routes
+	// call it); without it they have no address.
+	AppAddr func(ctx context.Context, ref workload.Ref, port int32) (string, error)
+	// ChatOff is Config.ChatOff (chat.enabled false).
+	ChatOff bool
+	// Activity is Config.Activity: where the use of apps is recorded.
+	Activity *activity.Tracker
 }
 
 // New builds a gateway over a test database and a fake cluster.
@@ -394,6 +403,7 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		Environments: o.Environments, PublicHost: o.PublicHost, PixiImage: o.PixiImage, LockAgents: o.LockAgents,
 		TrustedAgents: !o.NoTrustedAgents, DeviceLoginOff: o.NoDeviceLogin, Connectors: conns,
 		ConnectorTokens: o.ConnectorTokens, ConnectorPolicy: checker, ConnectorHTTP: o.ConnectorHTTP, ConnectorVault: vlt, ConnectorSignIn: signInOf(signIn),
+		AppAddr: o.AppAddr, ChatOff: o.ChatOff, Activity: o.Activity,
 	})
 	return &Fixture{AI: live, Connectors: conns, Vault: vlt, ConnectorPolicy: connPolicy, T: t, Client: c, Db: db, People: people, Store: sessions, Tokens: tokens, Srv: srv, Revalidator: rv, secure: o.Urls.SecureCookies(o.Secure)}
 }

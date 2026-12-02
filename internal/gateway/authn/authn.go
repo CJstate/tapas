@@ -460,6 +460,10 @@ func isTokenRoute(p string) bool {
 	return p == tokensRoute || strings.HasPrefix(p, tokensRoute+"/")
 }
 
+// ViaAppToken reports whether the request came with the API token of an app
+// or a job, a Trusted agent's included.
+func ViaAppToken(ctx context.Context) bool { return viaAppToken(ctx) }
+
 // viaAppToken reports whether the request came with the API token of an app
 // or a job.
 func viaAppToken(ctx context.Context) bool {
@@ -518,6 +522,10 @@ func APIToken(ctx context.Context) (token.Token, bool) {
 	tok, ok := ctx.Value(tokenRecordKey{}).(token.Token)
 	return tok, ok
 }
+
+// ViaToken reports whether the request came with an API token (a person's,
+// an app's or a job's) rather than a browser session.
+func ViaToken(ctx context.Context) bool { return viaToken(ctx) }
 
 // viaToken reports whether the request came with an API token.
 func viaToken(ctx context.Context) bool {

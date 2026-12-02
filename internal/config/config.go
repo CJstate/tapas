@@ -57,6 +57,8 @@ type Platform struct {
 	MCP MCPCfg `json:"mcp"`
 	// Connectors lets agents reach vendors' MCP servers through Tapas.
 	Connectors ConnectorsCfg `json:"connectors"`
+	// Chat is the chat with pi that Home opens on (/api/chat); on by default.
+	Chat ChatCfg `json:"chat"`
 	// Agents configures what coding-agent apps may be allowed to do.
 	Agents AgentsCfg `json:"agents"`
 	// Plans configures proposed changes waiting for approval.
@@ -371,6 +373,17 @@ type ConnectorPolicyCfg struct {
 	// with no rules loaded every connector call is denied.
 	RulesDir string `json:"rulesDir,omitempty"`
 }
+
+// ChatCfg configures the chat with pi that Home opens on. On by default:
+// a person chats when they may use a template of kind chat. Off, Home is
+// the Apps page, GET /api/chat/status answers enabled: false, and every
+// other /api/chat route answers 404.
+type ChatCfg struct {
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// IsEnabled reports whether chat is on.
+func (c ChatCfg) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // AgentsCfg configures coding-agent apps (templates of category agents).
 type AgentsCfg struct {

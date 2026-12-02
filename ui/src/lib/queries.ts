@@ -92,7 +92,7 @@ export function makeQueryClient(): QueryClient {
   })
 }
 
-const keys = {
+export const keys = {
   me: ['me'] as const,
   workspaces: ['workspaces'] as const,
   workspace: (name: string) => ['workspaces', name] as const,
@@ -141,9 +141,10 @@ export function useWorkspaces() {
   })
 }
 
-export function useWorkspace(name: string) {
+export function useWorkspace(name: string, enabled = true) {
   return useQuery({
     queryKey: keys.workspace(name),
+    enabled,
     queryFn: async () => (await getWorkspace({ path: { name }, throwOnError: true })).data,
     refetchInterval: (q) => (q.state.data && isSettling(q.state.data) ? POLL_MS : false),
   })
@@ -200,7 +201,7 @@ function stepRecords(text: string): StepLogRecord[] {
   return out
 }
 
-const templatesQuery = {
+export const templatesQuery = {
   queryKey: keys.templates,
   queryFn: async () => (await listTemplates({ throwOnError: true })).data,
 }

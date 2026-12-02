@@ -262,6 +262,11 @@ type TemplateSpec struct {
 	// app and creating an app from it is refused. kind, port and command are
 	// still required by the schema; put placeholders there.
 	JobOnly bool `json:"jobOnly,omitempty"`
+
+	// Hidden keeps the template out of the template list and New App: apps
+	// are made from it by Tapas itself (the chat app Home creates). Creating
+	// an app from it is still allowed to whoever may use it.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // TemplateBuild is the build step of a template: the repository is built in
@@ -381,7 +386,7 @@ type Template struct {
 	Version int64
 }
 
-var templateKinds = []string{"jupyterlab", "streamlit", "vscode", "marimo", "pluto", "rstudio", "panel", "bokeh", "dash", "gradio", "voila", "custom", "fastapi", "container", "static", "claude-code", "pi", "herdr", "terminal", "whybook", "harf", "python", "julia", "r", "go", "node"}
+var templateKinds = []string{"jupyterlab", "streamlit", "vscode", "marimo", "pluto", "rstudio", "panel", "bokeh", "dash", "gradio", "voila", "custom", "fastapi", "container", "static", "claude-code", "pi", "chat", "herdr", "terminal", "whybook", "harf", "python", "julia", "r", "go", "node"}
 
 // Activity values (TemplateSpec.Activity).
 const (
@@ -466,6 +471,12 @@ func (s *TemplateSpec) Validate() error {
 	for k := range s.ProxyHeaders {
 		if slices.Contains(forbiddenProxyHeaders, strings.ToLower(k)) {
 			v.add("spec.proxyHeaders", "proxyHeaders may not set Authorization, Cookie, Host or X-Forwarded-For")
+			break
+		}
+	}
+	for k := range s.ProxyHeaders {
+		if IsViewerHeader(k) {
+			v.add("spec.proxyHeaders", "proxyHeaders may not set "+ViewerHeaderPrefix+" headers: the gateway sets them to name the viewer")
 			break
 		}
 	}
@@ -602,7 +613,7 @@ func (j *TemplateJobs) validate(v *validator, field string) {
 
 // privateOnlyKinds hand whoever opens the app a shell, a notebook kernel or
 // a coding agent that runs as the owner, with the owner's files.
-var privateOnlyKinds = []string{"terminal", "jupyterlab", "whybook", "claude-code", "pi", "herdr", "harf"}
+var privateOnlyKinds = []string{"terminal", "jupyterlab", "whybook", "claude-code", "pi", "chat", "herdr", "harf"}
 
 // codeEditorKinds are IDEs and editable notebooks: whoever opens the app can
 // run any code or command as its owner.

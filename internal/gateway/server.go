@@ -17,6 +17,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/nebari-dev/javo/internal/activity"
 	"github.com/nebari-dev/javo/internal/ai"
 	"github.com/nebari-dev/javo/internal/ai/agentproxy"
 	"github.com/nebari-dev/javo/internal/ai/aisettings"
@@ -43,6 +44,7 @@ import (
 	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/branding"
+	"github.com/nebari-dev/javo/internal/gateway/chat"
 	"github.com/nebari-dev/javo/internal/gateway/clusterview"
 	gwconnectors "github.com/nebari-dev/javo/internal/gateway/connectors"
 	"github.com/nebari-dev/javo/internal/gateway/environments"
@@ -66,6 +68,7 @@ import (
 	"github.com/nebari-dev/javo/internal/sizes"
 	"github.com/nebari-dev/javo/internal/storage/podstorage"
 	"github.com/nebari-dev/javo/internal/store"
+	"github.com/nebari-dev/javo/internal/workload"
 )
 
 // Config wires the gateway's dependencies.
@@ -111,6 +114,10 @@ type Config struct {
 	// NebiTokens keeps the owner's Nebi token of apps that get one; nil while
 	// Nebi is off. Share the one given to proxy.New.
 	NebiTokens *nebi.Tokens
+	// Activity records the use of apps for "Stop when idle": the chat
+	// routes record it on the person's chat app. Share the one given to
+	// proxy.New; nil records nothing.
+	Activity *activity.Tracker
 	// Revalidator asks providers whether a signed-in person is still valid.
 	// Share the one given to proxy.New; nil builds one from Providers.
 	Revalidator *authn.Revalidator
@@ -158,6 +165,12 @@ type Config struct {
 	// the log routes with a server error.
 	Executor executor.Executor
 	Runs     executor.Executor
+	// ChatOff is chat.enabled false: Home is the Apps page and the chat
+	// routes refuse.
+	ChatOff bool
+	// AppAddr is where an app's server listens, for the chat routes; nil
+	// means the Executor's Addr (tests set their own).
+	AppAddr func(ctx context.Context, ref workload.Ref, port int32) (string, error)
 	// Sizes are the admin-defined app sizes; empty offers none and keeps
 	// template resources.
 	Sizes sizes.Catalog
@@ -349,6 +362,11 @@ func NewServer(cfg Config) *Server {
 	(&admin.API{Workspaces: ws, DB: cfg.Store, People: cfg.People, Roles: cfg.Roles, Now: now, Backups: cfg.Backups, Cluster: cfg.Cluster, Logs: cfg.Executor, AI: cfg.AISettings, Trust: trust}).Register(api)
 	(&templates.API{DB: cfg.Store, Roles: cfg.Roles, Run: run, Idle: cfg.IdleStop}).Register(api)
 	mountConnectors(api, cfg)
+	chatAddr := cfg.AppAddr
+	if chatAddr == nil && cfg.Executor != nil {
+		chatAddr = cfg.Executor.Addr
+	}
+	(&chat.API{DB: cfg.Store, Off: cfg.ChatOff, Roles: cfg.Roles, Addr: chatAddr, Activity: cfg.Activity, Streams: logStreams}).Register(api)
 	st := &storage.API{
 		DB: cfg.Store, Spec: cfg.Storage, Cluster: cfg.Cluster, Sizes: cfg.Sizes, Namespaces: nss, Roles: cfg.Roles,
 		Usage: cfg.Usage, Groups: cfg.Groups, Now: now, Upload: files.UploadLimits{Bytes: limits.UploadBytes, Entries: limits.UploadFiles}, UploadReadTimeout: limits.UploadReadTimeout.Duration,

@@ -361,6 +361,7 @@ workspaceTemplates:
   rstudio: {enabled: true, image: ""}
   claude-code: {enabled: true, image: ""}
   pi: {enabled: true, image: ""}
+  chat: {enabled: true, image: ""}
   herdr: {enabled: true, image: ""}
   harf: {enabled: true, image: ""}
   terminal: {enabled: true, image: ""}
@@ -770,6 +771,12 @@ config:
     # approve links are relative and /llms.txt and the device login use the
     # address the request came to.
     publicURL: ""
+  # Home opens on a chat with pi for a person who may use the pi chat
+  # template, and creates their chat app on the first message. Needs the
+  # agent model (ai.agent) or the person's own key. Off, Home is the Apps
+  # page.
+  chat:
+    enabled: true
   # Proposed changes wait this long for approval.
   plans:
     ttl: 10m

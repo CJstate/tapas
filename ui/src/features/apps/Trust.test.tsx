@@ -85,11 +85,16 @@ describe('Letting a coding agent act without asking', () => {
   })
 
   it.each(['Cards', 'List'])('marks a trusted agent in the %s view with a Turn off button', async (view) => {
+    // The list changes once trust is turned off, however often it is read before.
+    let off = false
     const api = mockApi({
       'GET /api/me': { body: me },
-      'GET /api/workspaces': [{ body: { items: [pi({ allowed: true, until: at1430() })] } }, { body: { items: [pi({ allowed: true })] } }],
+      'GET /api/workspaces': () => ({ body: { items: [off ? pi({ allowed: true }) : pi({ allowed: true, until: at1430() })] } }),
       'GET /api/templates': { body: { items: templates } },
-      'PUT /api/workspaces/pi/trust': { body: pi({ allowed: true }) },
+      'PUT /api/workspaces/pi/trust': () => {
+        off = true
+        return { body: pi({ allowed: true }) }
+      },
     })
     renderApp('/apps')
     if (view === 'List') await userEvent.click(await screen.findByRole('button', { name: 'List' }))

@@ -236,7 +236,7 @@ func (s *sharing) output(ctx context.Context, app *model.App) (*sharingOutput, e
 	max := model.MaxSharing(t)
 	v := SharingView{
 		Access: model.AccessPrivate, MaxAccess: max, Users: []Person{}, Groups: []Group{},
-		Link: s.ws.appURL(app), Levels: accessLevels, APIAccess: model.APIAccessNone,
+		Link: s.ws.appURL(ctx, app), Levels: accessLevels, APIAccess: model.APIAccessNone,
 	}
 	if t != nil {
 		v.APIAccess = model.APIAccessOf(app, t)

@@ -1,5 +1,5 @@
 import { Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { brand } from '../lib/brand'
 import { CommandPalette } from '../features/palette/CommandPalette'
@@ -17,6 +17,9 @@ import { BrandLogo, BrandName } from '../components/BrandLogo'
 import { readStored, writeStored } from '../lib/storage'
 import { useAttention } from '../features/apps/Attention'
 import { isChatPath, useChatTitle } from '../features/chat/shell'
+
+// Past conversations load with the chat, not the shell.
+const ChatHistory = lazy(() => import('../features/chat/ChatHistory'))
 
 const SIDEBAR_KEY = 'javo.sidebar'
 
@@ -146,6 +149,9 @@ export function AppShell() {
                 <SquarePen size={16} aria-hidden="true" />
                 New chat
               </Link>
+              <Suspense fallback={null}>
+                <ChatHistory />
+              </Suspense>
               {chatTitle && <span className="chat-title one-line">{chatTitle}</span>}
             </>
           ) : (

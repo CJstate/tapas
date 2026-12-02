@@ -780,8 +780,8 @@ export const PromptInput = ({
         {...props}
       >
         <InputGroup
-          // Dimmed only while the text box is: a disabled Send (nothing typed yet) leaves it as it is.
-          className="overflow-hidden bg-card has-disabled:bg-card has-disabled:opacity-100 dark:bg-card dark:has-disabled:bg-card has-[textarea:disabled]:opacity-60"
+          // Never dimmed as a whole: a locked text box dims itself (pages.css), and Stop beside it stays clear.
+          className="overflow-hidden bg-card has-disabled:bg-card has-disabled:opacity-100 dark:bg-card dark:has-disabled:bg-card"
         >
           {children}
         </InputGroup>

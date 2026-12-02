@@ -854,6 +854,9 @@ const pendingPlans = [
 ]
 const decidedPlans = new Set<string>()
 
+/** An ISO time this many hours ago. */
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
+
 function reply(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(status === 204 ? null : JSON.stringify(body), {
     status,
@@ -944,7 +947,18 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   // Home is the chat unless ?chat=off; with no model (the default) it says how to add one, ?model=on chats.
   if (key === 'GET /api/chat/status')
     return reply(200, aiParams.get('chat') === 'off' ? { enabled: false } : { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
-  const conv = url.pathname.match(/^\/api\/chat\/conversations\/([^/]+)(\/messages|\/stop)?$/)
+  // Past conversations, newest first.
+  if (key === 'GET /api/chat/conversations')
+    return reply(200, {
+      items: [
+        { id: '11111111-2222-4333-8444-555555555555', title: 'Chart sales.csv by month', createdAt: hoursAgo(2), updatedAt: hoursAgo(1) },
+        { id: '22222222-2222-4333-8444-555555555555', title: 'Why does my Streamlit app not start?', createdAt: hoursAgo(30), updatedAt: hoursAgo(29) },
+        { id: '33333333-2222-4333-8444-555555555555', title: 'Write a FastAPI service for orders', createdAt: hoursAgo(80), updatedAt: hoursAgo(76) },
+      ],
+    })
+  const conv = url.pathname.match(/^\/api\/chat\/conversations\/([^/]+)(\/messages|\/stop|\/stream)?$/)
+  // No reply is streaming to follow after a reload.
+  if (conv?.[2] === '/stream') return reply(204, null)
   if (conv && req.method === 'GET') return reply(200, { id: conv[1], messages: chatHistory })
   if (conv?.[2] === '/stop') return reply(204, null)
   if (conv?.[2] === '/messages') return chatReply()

@@ -131,6 +131,9 @@ type ChatMessage struct {
 type ChatHistory struct {
 	ID       string        `json:"id"`
 	Messages []ChatMessage `json:"messages"`
+	// Replying is a reply streaming now: the messages end with the one it
+	// answers, and GET .../stream follows the reply from its start.
+	Replying bool `json:"replying,omitempty" doc:"A reply is streaming now. The messages end with the one it answers; GET .../stream follows the reply from its start."`
 }
 
 // partTypes are the message parts passed on; others are left out.
@@ -221,12 +224,39 @@ func (a *API) Register(api huma.API) {
 		send = a.Streams.Op(api, send)
 	}
 	huma.Register(api, send, a.send)
+	resume := huma.Operation{
+		OperationID: "resumeChatReply", Method: http.MethodGet, Path: Route + "/conversations/{id}/stream",
+		Summary: "Follow the reply that is streaming, from its start", Tags: tags,
+		Description: "After a reload or a dropped connection: the reply streaming now, from its start, as the same " +
+			"UI message stream as sending a message gives. 204 when nothing is streaming, or your chat app is not running.",
+		Errors: []int{http.StatusForbidden, http.StatusTooManyRequests, http.StatusBadGateway},
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "Server-sent events, each one chunk of the UI message stream, ending with data: [DONE]",
+				Content:     map[string]*huma.MediaType{"text/event-stream": {Schema: &huma.Schema{Type: "string"}}},
+			},
+			"204": {Description: "Nothing is streaming"},
+		},
+	}
+	if a.Streams != nil {
+		resume = a.Streams.Op(api, resume)
+	}
+	huma.Register(api, resume, a.resume)
 	huma.Register(api, huma.Operation{
 		OperationID: "stopChatReply", Method: http.MethodPost, Path: Route + "/conversations/{id}/stop",
 		Summary: "Stop the reply that is streaming", Tags: tags, DefaultStatus: http.StatusNoContent,
 		Description: "Pi stops, and the reply's stream ends with its finish. Nothing streaming is not an error.",
 		Errors:      []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
 	}, a.stop)
+}
+
+// chatProblem is a chat problem whose reason is its message code
+// (ChatNotRunning, ChatBusy and so on), so a client can tell apart answers
+// that share a status without reading the title.
+func chatProblem(status int, code reasons.MessageCode) *problem.Details {
+	p := problem.New(status, reasons.Msg(code))
+	p.Reason = string(code)
+	return p
 }
 
 // target is the caller's chat app and where its bridge listens.
@@ -274,10 +304,10 @@ func (a *API) findApp(ctx context.Context) (*model.App, *model.Template, error) 
 // comes while chat is off; nil otherwise.
 func (a *API) refuse(ctx context.Context) error {
 	if authn.ViaAppToken(ctx) {
-		return problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgChatNotForAppTokens))
+		return chatProblem(http.StatusForbidden, reasons.MsgChatNotForAppTokens)
 	}
 	if a.Off {
-		return problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatOff))
+		return chatProblem(http.StatusNotFound, reasons.MsgChatOff)
 	}
 	return nil
 }
@@ -296,14 +326,14 @@ func (a *API) chatApp(ctx context.Context) (target, error) {
 	}
 	switch {
 	case found == nil:
-		return target{}, problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatNoApp))
+		return target{}, chatProblem(http.StatusNotFound, reasons.MsgChatNoApp)
 	case found.Status.Phase != "Running":
-		return target{}, problem.New(http.StatusConflict, reasons.Msg(reasons.MsgChatNotRunning))
+		return target{}, chatProblem(http.StatusConflict, reasons.MsgChatNotRunning)
 	}
 	addr, err := a.Addr(ctx, workspace.RefOf(found), workspace.AppPortOf(found, tpl))
 	if err != nil {
 		a.Log.Warn("chat app address", "app", found.ID, "error", err)
-		return target{}, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return target{}, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	if a.Activity != nil {
 		a.Activity.Touch(found.ID)
@@ -314,7 +344,7 @@ func (a *API) chatApp(ctx context.Context) (target, error) {
 func (a *API) status(ctx context.Context, _ *struct{}) (*statusOutput, error) {
 	out := &statusOutput{CacheControl: "no-store"}
 	if authn.ViaAppToken(ctx) {
-		return nil, problem.New(http.StatusForbidden, reasons.Msg(reasons.MsgChatNotForAppTokens))
+		return nil, chatProblem(http.StatusForbidden, reasons.MsgChatNotForAppTokens)
 	}
 	if a.Off {
 		return out, nil
@@ -368,7 +398,7 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 		if ctx.Err() == nil {
 			a.Log.Warn("chat app did not answer", "app", t.app.ID, "error", err)
 		}
-		return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return nil, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	if resp.StatusCode < 300 {
 		return resp, nil
@@ -378,23 +408,23 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
 	switch e.Code {
 	case chatbridge.CodeNotFound:
-		return nil, problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgChatNotFound))
+		return nil, chatProblem(http.StatusNotFound, reasons.MsgChatNotFound)
 	case chatbridge.CodeBusy:
-		return nil, problem.New(http.StatusConflict, reasons.Msg(reasons.MsgChatBusy))
+		return nil, chatProblem(http.StatusConflict, reasons.MsgChatBusy)
 	case chatbridge.CodeTooMany:
-		return nil, problem.New(http.StatusTooManyRequests, reasons.Msg(reasons.MsgChatTooMany))
+		return nil, chatProblem(http.StatusTooManyRequests, reasons.MsgChatTooMany)
 	case chatbridge.CodeBadRequest:
 		return nil, problem.FieldError("body.text", reasons.MsgChatMessageInvalid, chatbridge.MaxMessage)
 	}
 	a.Log.Warn("chat app refused", "app", t.app.ID, "status", resp.StatusCode, "code", e.Code)
-	return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+	return nil, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 }
 
 // decode reads a JSON answer of the chat app into v.
 func decode(resp *http.Response, v any) error {
 	defer resp.Body.Close()
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(v); err != nil {
-		return problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		return chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	return nil
 }
@@ -439,7 +469,7 @@ func (a *API) get(ctx context.Context, in *idInput) (*historyOutput, error) {
 	if err := decode(resp, &h); err != nil {
 		return nil, err
 	}
-	out := &historyOutput{CacheControl: "no-store", Body: ChatHistory{ID: in.ID, Messages: []ChatMessage{}}}
+	out := &historyOutput{CacheControl: "no-store", Body: ChatHistory{ID: in.ID, Messages: []ChatMessage{}, Replying: h.Replying}}
 	for _, m := range h.Messages {
 		if m.Role != "user" && m.Role != "assistant" {
 			continue
@@ -489,10 +519,40 @@ func (a *API) send(ctx context.Context, in *sendInput) (*huma.StreamResponse, er
 	if err != nil {
 		return nil, err
 	}
+	return a.relayed(t, resp)
+}
+
+// nothing answers 204: no reply to follow.
+var nothing = &huma.StreamResponse{Body: func(hc huma.Context) { hc.SetStatus(http.StatusNoContent) }}
+
+func (a *API) resume(ctx context.Context, in *idInput) (*huma.StreamResponse, error) {
+	t, err := a.chatApp(ctx)
+	if err != nil {
+		// No chat app, or one that is not running, has no reply streaming.
+		var se huma.StatusError
+		if errors.As(err, &se) && (se.GetStatus() == http.StatusNotFound || se.GetStatus() == http.StatusConflict) && a.refuse(ctx) == nil {
+			return nothing, nil
+		}
+		return nil, err
+	}
+	resp, err := a.call(ctx, t, http.MethodGet, "/v1/conversations/"+in.ID+"/stream", nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNoContent {
+		resp.Body.Close()
+		return nothing, nil
+	}
+	return a.relayed(t, resp)
+}
+
+// relayed passes the bridge's stream resp on to the browser, the chat app
+// counted in use for as long as it lasts.
+func (a *API) relayed(t target, resp *http.Response) (*huma.StreamResponse, error) {
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		resp.Body.Close()
-		a.Log.Warn("chat app answered a message without a stream", "app", t.app.ID)
-		return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable))
+		a.Log.Warn("chat app answered without a stream", "app", t.app.ID)
+		return nil, chatProblem(http.StatusBadGateway, reasons.MsgChatUnavailable)
 	}
 	return &huma.StreamResponse{Body: func(hc huma.Context) {
 		defer resp.Body.Close()

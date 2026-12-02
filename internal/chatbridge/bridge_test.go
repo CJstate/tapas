@@ -691,3 +691,106 @@ func TestANewPiWaitsForTheOldToExit(t *testing.T) {
 		t.Fatalf("%d starts, want 2", n)
 	}
 }
+
+// heldPi is a pi whose reply pauses in the middle of its text until abort,
+// as in TestStopEndsTheReply.
+func heldPi(t *testing.T) *fakePi {
+	events := recordedReply(t, "stopped-reply.jsonl")
+	hold := 100
+	var aborted [][]byte
+	for _, e := range events[hold:] {
+		if bytes.Contains(e, []byte(`"type":"message_end"`)) || bytes.Contains(e, []byte(`"type":"turn_end"`)) ||
+			bytes.Contains(e, []byte(`"type":"agent_settled"`)) {
+			aborted = append(aborted, e)
+		}
+	}
+	return &fakePi{t: t, sessions: t.TempDir(), reply: events, holdAt: hold, aborted: aborted, messages: getMessages(t, "reopen.jsonl")}
+}
+
+// A reply goes on when the request that sent the message leaves, and a new
+// request (a reload) follows it from its start to its end. While it runs,
+// the history ends with the message it answers.
+func TestAReplyIsFollowedFromANewRequest(t *testing.T) {
+	f := heldPi(t)
+	_, srv := newBridge(t, f, nil)
+	base := srv.URL + "/v1/conversations/" + convID
+
+	if resp, err := http.Get(base + "/stream"); err != nil || resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("stream with nothing replying: %v %v", resp.StatusCode, err)
+	}
+
+	// The browser sends, reads the start of the reply, and leaves.
+	ctx, leave := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/messages", strings.NewReader(`{"text":"Tell me about tapas"}`))
+	req.Header.Set("Content-Type", "application/json")
+	first, err := http.DefaultClient.Do(req)
+	if err != nil || first.StatusCode != http.StatusOK {
+		t.Fatalf("send: %v", err)
+	}
+	if _, err := first.Body.Read(make([]byte, 64)); err != nil {
+		t.Fatal(err)
+	}
+	leave()
+	first.Body.Close()
+
+	var h History
+	if code := get(t, base, &h); code != http.StatusOK {
+		t.Fatalf("history while replying: status %d", code)
+	}
+	if last := h.Messages[len(h.Messages)-1]; !h.Replying || last.Role != "user" || textOf(last) != "Tell me about tapas" {
+		t.Fatalf("history while replying: replying %v, last %+v", h.Replying, last)
+	}
+
+	again, err := http.Get(base + "/stream")
+	if err != nil || again.StatusCode != http.StatusOK {
+		t.Fatalf("follow: %v", err)
+	}
+	defer again.Body.Close()
+	type result struct {
+		chunks []Chunk
+		done   bool
+	}
+	got := make(chan result, 1)
+	go func() {
+		c, d := readStream(t, again.Body)
+		got <- result{c, d}
+	}()
+	stop := post(t, base+"/stop", "")
+	stop.Body.Close()
+	select {
+	case r := <-got:
+		if !r.done || r.chunks[0]["type"] != "start" {
+			t.Fatalf("the followed reply: done %v, first %v", r.done, r.chunks[0])
+		}
+		checkDecodedStream(t, r.chunks)
+		if reason := r.chunks[len(r.chunks)-1]["finishReason"]; reason != "interrupted" {
+			t.Errorf("finish reason %v, want interrupted", reason)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the followed reply did not end")
+	}
+
+	if resp, _ := http.Get(base + "/stream"); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("stream after the reply ended: status %d", resp.StatusCode)
+	}
+	var after History
+	if code := get(t, base, &after); code != http.StatusOK || after.Replying {
+		t.Errorf("history after the reply: status %d, replying %v", code, after.Replying)
+	}
+}
+
+// The reply's message is added to the history when pi has not saved it yet.
+func TestUpToAddsAMessagePiHasNotSaved(t *testing.T) {
+	msgs := []Message{
+		{ID: "m0", Role: "user", Parts: []Part{{"type": "text", "text": "first"}}},
+		{ID: "m1", Role: "assistant", Parts: []Part{{"type": "text", "text": "one"}}},
+		{ID: "m2", Role: "user", Parts: []Part{{"type": "text", "text": "second"}}},
+		{ID: "m3", Role: "assistant", Parts: []Part{{"type": "text", "text": "so far"}}},
+	}
+	if got := upTo(msgs, "second"); len(got) != 3 || got[2].ID != "m2" {
+		t.Errorf("saved: %+v", got)
+	}
+	if got := upTo(msgs[:2], "second"); len(got) != 3 || got[2].Role != "user" || textOf(got[2]) != "second" {
+		t.Errorf("not saved yet: %+v", got)
+	}
+}

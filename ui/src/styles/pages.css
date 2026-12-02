@@ -677,13 +677,34 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-composer [data-slot=input-group]{border-color:var(--border-strong);border-radius:var(--radius)}
 .chat-composer [data-slot=input-group]:focus-within{border-color:var(--accent);box-shadow:none;outline:2px solid color-mix(in srgb,var(--accent) 30%,transparent)}
 .chat-composer textarea:focus-visible{outline:none}
+/* While a reply streams only the text is dimmed; Stop beside it keeps full strength. */
+.chat-composer textarea:disabled{opacity:.6;cursor:not-allowed}
+/* Links in a reply are in Tapas's link color (Streamdown draws them as buttons, in ink). */
+.chat-log [data-streamdown=link]{color:var(--accent-text)}
 .chat-composer textarea{padding:16px 18px 4px;font-size:var(--fs-md);line-height:1.5}
 .chat-composer [data-align=block-end]{padding:8px 12px 12px 18px}
 .chat-start{padding:16px;display:grid;gap:12px}
+.chat-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.top-chat .chat-past{display:inline-flex;align-items:center;gap:6px}
+/* Past conversations: a sheet at the right edge, over a dimmed page. */
+.chat-history{top:0;bottom:0;left:auto;right:0;translate:none;width:min(380px,100vw);max-width:none;height:100dvh;border-radius:0;
+  display:flex;flex-direction:column;gap:12px;align-content:start;padding:20px 16px;background:var(--surface);color:var(--text);
+  box-shadow:var(--shadow-lg);overflow-y:auto;transition:transform var(--duration-base) var(--ease-emphasized)}
+.chat-history[data-starting-style],.chat-history[data-ending-style]{transform:translateX(100%)}
+@media (prefers-reduced-motion:reduce){.chat-history{transition:none}}
+.chat-history-title{font-size:var(--fs-lg);font-weight:600;margin:0;padding-right:48px}
+.chat-history [data-slot=dialog-close]{top:16px;right:16px}
+/* The page behind a dialog is dimmed as under Tapas's own overlays, not blurred. */
+[data-slot=dialog-overlay]{background:var(--scrim);backdrop-filter:none}
+.chat-history-note{display:grid;gap:12px;justify-items:start}
+.chat-history-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.chat-history-list a{display:grid;gap:2px;padding:10px 12px;border-radius:var(--radius-sm);color:var(--text)}
+.chat-history-list a:hover{background:var(--hover)}
+.chat-history-list a[aria-current=page]{background:var(--accent-soft);color:var(--accent-text)}
 /* Streamdown's code and table actions, spaced as Tapas's controls: 8px between buttons, and the code header as tall as the action bar laid over it, so the bar keeps 8px from the code. */
 .chat-log [data-streamdown=table-wrapper]>div:first-child{gap:8px}
 .chat-log [data-streamdown=code-block-header]{height:40px}
-@media (max-width:760px){.top-chat .chat-title{display:none}}
+@media (max-width:760px){.top-chat .chat-title,.top-chat .chat-past-label{display:none}}
 /* The first message: the composer glides from the middle to the bottom (shell.ts withTransition). */
 ::view-transition-group(chat-composer){animation-duration:var(--duration-slow);animation-timing-function:var(--ease-emphasized)}
 ::view-transition-old(root),::view-transition-new(root){animation-duration:var(--duration-base);animation-timing-function:var(--ease-standard)}

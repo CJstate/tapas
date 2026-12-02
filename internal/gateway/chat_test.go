@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/nebari-dev/javo/internal/activity"
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
 	"github.com/nebari-dev/javo/internal/gateway/gatewaytest"
@@ -38,6 +41,11 @@ type fakeBridge struct {
 	status      int
 	code        string
 	history     string
+	// following is the body of a GET .../stream; empty answers 204.
+	following string
+	// hold, when set, keeps a message's stream open after its first event
+	// until it is closed.
+	hold chan struct{}
 }
 
 func newFakeBridge(t *testing.T, owner string) *fakeBridge {
@@ -55,12 +63,27 @@ func newFakeBridge(t *testing.T, owner string) *fakeBridge {
 			return
 		}
 		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream"):
+			if b.following == "" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, b.following)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/conversations":
 			fmt.Fprintf(w, `{"items":[{"id":%q,"title":"%s's chat","createdAt":"2026-11-28T15:57:47Z","updatedAt":"2026-11-28T16:00:00Z"},{"id":"../../etc","title":"bad id"}]}`, chatConv, owner)
 		case r.Method == http.MethodGet:
 			io.WriteString(w, b.history)
 		case strings.HasSuffix(r.URL.Path, "/messages"):
 			w.Header().Set("Content-Type", b.contentType)
+			if b.hold != nil {
+				first, rest, _ := strings.Cut(b.stream, "\n\n")
+				io.WriteString(w, first+"\n\n")
+				w.(http.Flusher).Flush()
+				<-b.hold
+				io.WriteString(w, rest)
+				return
+			}
 			io.WriteString(w, b.stream)
 		default:
 			w.WriteHeader(http.StatusNoContent)
@@ -197,6 +220,10 @@ func TestChatWithoutARunningChatApp(t *testing.T) {
 	w = f.Do("GET", "/api/chat/conversations", "", f.Session("bob-1"))
 	if w.Code != http.StatusConflict || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgChatNotRunning) {
 		t.Errorf("a stopped chat app: %d %s", w.Code, w.Body)
+	}
+	// The reason tells it from a reply still streaming, also a 409.
+	if got := apitest.Decode[map[string]any](t, w)["reason"]; got != string(reasons.MsgChatNotRunning) {
+		t.Errorf("reason %v", got)
 	}
 }
 
@@ -388,5 +415,140 @@ func TestHiddenTemplateIsListedAsHidden(t *testing.T) {
 	w := f.Do("GET", "/api/templates", "", f.LoginAlice())
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"hidden":true`) {
 		t.Errorf("templates: %d %s", w.Code, w.Body)
+	}
+}
+
+const chatReply = "data: {\"type\":\"start\",\"messageId\":\"m1\"}\n\n" +
+	"data: {\"type\":\"text-start\",\"id\":\"t1\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"so far\"}\n\n" +
+	"data: {\"type\":\"text-end\",\"id\":\"t1\"}\n\ndata: {\"type\":\"finish\",\"finishReason\":\"stop\"}\n\ndata: [DONE]\n\n"
+
+// A reply streaming now is followed from a new request (a reload) through
+// the gateway, from the person's own pod; with nothing streaming, or no
+// running chat app, there is nothing to follow (204).
+func TestChatResumeFollowsTheReply(t *testing.T) {
+	f, bridges := chatFixture(t)
+	b := bridges[apitest.LocalAlice()]
+	path := "/api/chat/conversations/" + chatConv + "/stream"
+	if w := f.Do("GET", path, "", f.LoginAlice()); w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+		t.Errorf("nothing streaming: %d %s", w.Code, w.Body)
+	}
+	b.following = chatReply
+	w := f.Do("GET", path, "", f.LoginAlice())
+	if w.Code != http.StatusOK || w.Header().Get("X-Vercel-Ai-Ui-Message-Stream") != "v1" ||
+		!strings.Contains(w.Body.String(), `"delta":"so far"`) || !strings.HasSuffix(w.Body.String(), "data: [DONE]\n\n") {
+		t.Errorf("following: %d %s", w.Code, w.Body)
+	}
+	if got := b.requests(); got[len(got)-1] != "GET /v1/conversations/"+chatConv+"/stream" {
+		t.Errorf("the pod got %v", got)
+	}
+	if len(bridges["bob-1"].requests()) != 0 {
+		t.Error("bob's pod was asked")
+	}
+
+	b.history = `{"id":"` + chatConv + `","replying":true,"messages":[{"id":"m0","role":"user","parts":[{"type":"text","text":"hi"}]}]}`
+	if h := apitest.Decode[map[string]any](t, f.Do("GET", "/api/chat/conversations/"+chatConv, "", f.LoginAlice())); h["replying"] != true {
+		t.Errorf("history while replying: %v", h)
+	}
+}
+
+func TestChatResumeWithoutARunningChatApp(t *testing.T) {
+	f := apitest.New(t, apitest.Options{AppAddr: func(context.Context, workload.Ref, int32) (string, error) { return "127.0.0.1:1", nil }},
+		chatTemplate(), chatApp("bob-1", "chat", "Stopped"))
+	path := "/api/chat/conversations/" + chatConv + "/stream"
+	if w := f.Do("GET", path, "", f.LoginAlice()); w.Code != http.StatusNoContent {
+		t.Errorf("no chat app: %d %s", w.Code, w.Body)
+	}
+	if w := f.Do("GET", path, "", f.Session("bob-1")); w.Code != http.StatusNoContent {
+		t.Errorf("a stopped chat app: %d %s", w.Code, w.Body)
+	}
+}
+
+type seenWriter struct {
+	mu   sync.Mutex
+	seen map[string]time.Time
+}
+
+func (s *seenWriter) NoteActivity(_ context.Context, seen map[string]time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.Copy(s.seen, seen)
+	return nil
+}
+
+// A reply that streams for longer than the idle limit keeps the chat app in
+// use the whole time, so "Stop when idle" never stops it mid-reply.
+func TestChatReplyKeepsTheAppInUse(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	var clock sync.Mutex
+	tick := func(d time.Duration) time.Time {
+		clock.Lock()
+		defer clock.Unlock()
+		now = now.Add(d)
+		return now
+	}
+	tracker := activity.NewTracker(func() time.Time { return tick(0) })
+	alice := apitest.LocalAlice()
+	b := newFakeBridge(t, alice)
+	app := chatApp(alice, "chat", "Running")
+	f := apitest.New(t, apitest.Options{Activity: tracker, AppAddr: func(context.Context, workload.Ref, int32) (string, error) {
+		return strings.TrimPrefix(b.srv.URL, "http://"), nil
+	}}, chatTemplate(), app)
+	b.stream, b.hold = chatReply, make(chan struct{})
+	// The reply ends whatever the test finds, so the pod's server can close.
+	finish := sync.OnceFunc(func() { close(b.hold) })
+	defer finish()
+	c := f.LoginAlice()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.Do("POST", "/api/chat/conversations/"+chatConv+"/messages", `{"text":"hi"}`, c)
+	}()
+	waitUntil(t, func() bool { return len(b.requests()) == 1 })
+
+	w := &seenWriter{seen: map[string]time.Time{}}
+	id := f.GetWorkspace(alice, "chat").ID
+	for range 3 {
+		// An hour passes at a time, far past any idle limit; the reply is
+		// still streaming, so the app is used at every flush.
+		at := tick(time.Hour)
+		if err := tracker.Flush(context.Background(), w); err != nil {
+			t.Fatal(err)
+		}
+		w.mu.Lock()
+		got := w.seen[id]
+		w.mu.Unlock()
+		if !got.Equal(at) {
+			t.Fatalf("while the reply streams, the app was last used at %v, want %v", got, at)
+		}
+	}
+	finish()
+	<-done
+}
+
+func waitUntil(t *testing.T, cond func() bool) {
+	t.Helper()
+	for range 200 {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out")
+}
+
+// A person has one chat app: Home's chat uses it, and a second would change
+// where their conversations go. Another person's chat app is no bar.
+func TestASecondChatAppIsRefused(t *testing.T) {
+	f, _ := chatFixture(t)
+	w := f.Do("POST", "/api/workspaces", `{"displayName":"Another chat","template":"chat"}`, f.LoginAlice())
+	if w.Code != http.StatusConflict || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgChatAppExists, "chat") {
+		t.Fatalf("a second chat app: %d %s", w.Code, w.Body)
+	}
+	if n := f.WorkspaceCount(); n != 2 {
+		t.Errorf("%d apps, want the 2 chat apps only", n)
+	}
+	f2 := apitest.New(t, apitest.Options{}, chatTemplate(), chatApp("bob-1", "chat", "Running"))
+	if w := f2.Do("POST", "/api/workspaces", `{"displayName":"pi chat","template":"chat"}`, f2.LoginAlice()); w.Code != http.StatusCreated {
+		t.Errorf("a first chat app, beside bob's: %d %s", w.Code, w.Body)
 	}
 }

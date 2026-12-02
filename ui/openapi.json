@@ -1312,6 +1312,10 @@
               "array",
               "null"
             ]
+          },
+          "replying": {
+            "description": "A reply is streaming now. The messages end with the one it answers; GET .../stream follows the reply from its start.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -10449,6 +10453,94 @@
           }
         },
         "summary": "Stop the reply that is streaming",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/conversations/{id}/stream": {
+      "get": {
+        "description": "After a reload or a dropped connection: the reply streaming now, from its start, as the same UI message stream as sending a message gives. 204 when nothing is streaming, or your chat app is not running.",
+        "operationId": "resumeChatReply",
+        "parameters": [
+          {
+            "description": "The conversation's id: a UUID in lower case. A new id starts a new conversation.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The conversation's id: a UUID in lower case. A new id starts a new conversation.",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-sent events, each one chunk of the UI message stream, ending with data: [DONE]"
+          },
+          "204": {
+            "description": "Nothing is streaming"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          }
+        },
+        "summary": "Follow the reply that is streaming, from its start",
         "tags": [
           "chat"
         ]

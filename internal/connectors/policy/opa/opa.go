@@ -159,6 +159,7 @@ func (e *Engine) load(ctx context.Context) error {
 	}
 	rev := revision(files)
 	if cur := e.cur.Load(); cur != nil && cur.revision == rev {
+		e.failed, e.failedErr = "", nil
 		return errUnchanged
 	}
 	if rev == e.failed {

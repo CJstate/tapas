@@ -107,7 +107,7 @@ func TestALocalBuildRefusesConnectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	yaml = append(yaml, "connectors:\n  enabled: true\nmcp:\n  enabled: true\n  publicURL: https://tapas.example.org\n"...)
+	yaml = append(yaml, "connectors:\n  enabled: true\n  policy:\n    rulesDir: /etc/javo-policy\nmcp:\n  enabled: true\n  publicURL: https://tapas.example.org\n"...)
 	if err := os.WriteFile(cfg, yaml, 0o600); err != nil {
 		t.Fatal(err)
 	}

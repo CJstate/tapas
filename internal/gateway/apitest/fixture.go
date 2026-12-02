@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +43,8 @@ import (
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/connectors"
 	"github.com/nebari-dev/javo/internal/connectors/oauth"
+	connpolicy "github.com/nebari-dev/javo/internal/connectors/policy"
+	"github.com/nebari-dev/javo/internal/connectors/policy/opa"
 	connreg "github.com/nebari-dev/javo/internal/connectors/registry"
 	"github.com/nebari-dev/javo/internal/connectors/vault"
 	"github.com/nebari-dev/javo/internal/core/registry"
@@ -91,10 +95,23 @@ type Fixture struct {
 	Connectors *connreg.Registry
 	// Vault is the connected accounts, with Options.Connectors.
 	Vault *vault.Vault
+	// ConnectorPolicy decides connector calls by the rules in
+	// Options.ConnectorRules, with Options.Connectors.
+	ConnectorPolicy *opa.Engine
 	// Revalidator is the gateway's, for a proxy mounted on it.
 	Revalidator *authn.Revalidator
 	secure      bool
 }
+
+// noneRules are connector policy rules that deny nothing: rules that
+// decide nothing at all do not load.
+const noneRules = `package tapas.rules.none
+
+# METADATA
+# title: Nothing
+# description: Never fires.
+deny contains rego.metadata.rule() if input.where.connector == "no connector has this name"
+`
 
 // Options change how New builds the gateway; the zero value is a gateway
 // with local sign-in, the shared namespace and default roles.
@@ -182,6 +199,9 @@ type Options struct {
 	ConnectorInternalHosts []string
 	ConnectorTokens        connectors.TokenSource
 	ConnectorHTTP          *http.Client
+	// ConnectorRules is the directory of the rules connector calls are
+	// checked against, loaded once; "" is rules that deny nothing.
+	ConnectorRules string
 	// AgentModel serves the coding agents' model endpoint.
 	AgentModel *agentproxy.Proxy
 	// Agent is the admin's agent model and template.
@@ -318,6 +338,8 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 	var conns *connreg.Registry
 	var vlt *vault.Vault
 	var signIn *oauth.Service
+	var connPolicy *opa.Engine
+	var checker connpolicy.Checker // nil, not a nil *opa.Engine, while off
 	if o.Connectors {
 		key, err := secrets.NewKey()
 		if err != nil {
@@ -340,6 +362,15 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		if o.ConnectorTokens == nil {
 			o.ConnectorTokens = vlt
 		}
+		if o.ConnectorRules == "" {
+			o.ConnectorRules = t.TempDir()
+			if err := os.WriteFile(filepath.Join(o.ConnectorRules, "none.rego"), []byte(noneRules), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		connPolicy = opa.New(opa.Config{Dir: o.ConnectorRules})
+		_ = connPolicy.Reload(context.Background()) // rules that do not load deny: some tests mean that
+		checker = connPolicy
 	}
 	rv := authn.NewRevalidator(providers, sessions, people, 0, o.Now)
 	var exp exposure.Backend = exposurepath.New(o.Urls)
@@ -371,10 +402,10 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		NetworkPolicy: policy, Engines: o.Engines, ContainerImages: o.Images, Ready: o.Ready, PreviewsEnabled: o.Previews, Thumbnails: o.Thumbnails, PreviewsMaxPerApp: o.PreviewsMax, CodeHosts: o.CodeHosts, Backups: o.Backups,
 		Environments: o.Environments, PublicHost: o.PublicHost, PixiImage: o.PixiImage, LockAgents: o.LockAgents,
 		TrustedAgents: !o.NoTrustedAgents, DeviceLoginOff: o.NoDeviceLogin, Connectors: conns,
-		ConnectorTokens: o.ConnectorTokens, ConnectorHTTP: o.ConnectorHTTP, ConnectorVault: vlt, ConnectorSignIn: signInOf(signIn),
+		ConnectorTokens: o.ConnectorTokens, ConnectorPolicy: checker, ConnectorHTTP: o.ConnectorHTTP, ConnectorVault: vlt, ConnectorSignIn: signInOf(signIn),
 		AppAddr: o.AppAddr, ChatOff: o.ChatOff, Activity: o.Activity,
 	})
-	return &Fixture{AI: live, Connectors: conns, Vault: vlt, T: t, Client: c, Db: db, People: people, Store: sessions, Tokens: tokens, Srv: srv, Revalidator: rv, secure: o.Urls.SecureCookies(o.Secure)}
+	return &Fixture{AI: live, Connectors: conns, Vault: vlt, ConnectorPolicy: connPolicy, T: t, Client: c, Db: db, People: people, Store: sessions, Tokens: tokens, Srv: srv, Revalidator: rv, secure: o.Urls.SecureCookies(o.Secure)}
 }
 
 // signInOf keeps a nil sign-in a nil interface.

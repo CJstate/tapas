@@ -470,6 +470,22 @@ branding:
     dark: {url: "", svg: "", base64: ""}
   favicon: {url: "", svg: "", base64: ""}
 
+# The Rego rules every connector call is checked against (see
+# site/src/content/docs/admin/connector-policy.md). Needed with
+# config.connectors.enabled: set exactly one of configMap and rules, or the
+# chart refuses to render (without rules every connector call would be
+# denied). Both are ignored with connectors off. The gateway mounts the
+# ConfigMap whole at /etc/javo-policy (config.connectors.policy.rulesDir,
+# unless you set that) and reads it again every 10 seconds, so a change to
+# the rules needs no restart.
+connectorPolicy:
+  # An existing ConfigMap in the release namespace whose keys are .rego
+  # files, such as one ArgoCD syncs from a GitOps repository.
+  configMap: ""
+  # File name to Rego source, rendered into ConfigMap javo-connector-policy,
+  # e.g. --set-file 'connectorPolicy.rules.greenhouse\.rego=greenhouse.rego'.
+  rules: {}
+
 # Platform config, rendered into ConfigMap javo-config and read by both the
 # controller and the gateway (see internal/config for every key).
 # namespaces.shared is taken from workspaceNamespace above.

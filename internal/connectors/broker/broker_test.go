@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -75,6 +76,9 @@ func newFixture(t *testing.T, o options) *fixture {
 	}
 	if o.audit == nil {
 		o.audit = db.Audit()
+	}
+	if o.policy == nil {
+		o.policy = allowAll{}
 	}
 	b := broker.New(broker.Config{
 		Connectors: reg, Forwarder: o.forwarder, Tokens: o.tokens, Policy: o.policy, Audit: o.audit,
@@ -326,6 +330,27 @@ func TestNotConnectedShowsNoToolsAndSaysWhereToConnect(t *testing.T) {
 	}
 }
 
+// allowAll allows every call: the fixture's policy unless a test sets one.
+type allowAll struct{}
+
+func (allowAll) Check(context.Context, policy.Input) (policy.Decision, error) {
+	return policy.Decision{Effect: policy.Allow}, nil
+}
+
+// A broker given no policy denies every call: there is no allow-all
+// default.
+func TestNoPolicyDeniesEveryCall(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, options{})
+	b := broker.New(broker.Config{
+		Connectors: f.reg, Forwarder: &client.Client{HTTP: &http.Client{}}, Tokens: connectorstest.StaticToken(bearer), Audit: f.db.Audit(),
+	})
+	res, _ := b.Call(ctx, alice(), "fake__echo", json.RawMessage(`{}`))
+	if !res.IsError || !strings.Contains(text(t, res), "policy") || len(f.fake.Calls()) != 0 {
+		t.Fatalf("no policy: %+v, calls %v", res, f.fake.Calls())
+	}
+}
+
 type denyAll struct{ seen *policy.Input }
 
 func (d denyAll) Check(_ context.Context, in policy.Input) (policy.Decision, error) {
@@ -347,9 +372,15 @@ func TestPolicyIsAskedBeforeARead(t *testing.T) {
 	if !res.IsError || !strings.Contains(text(t, res), "Reads of fake are off today") || len(f.fake.Calls()) != 0 {
 		t.Fatalf("denied read %+v", res)
 	}
-	if seen.Phase != policy.PhaseRead || seen.Person != "alice" || seen.Connector != "fake" || seen.Tool != "echo" ||
-		seen.TokenID != "t-1" || string(seen.Arguments) != `{"text":"hello"}` || seen.Write {
-		t.Fatalf("policy saw %+v", seen)
+	want := policy.Input{
+		Checkpoint: policy.CheckpointToolCall, Phase: policy.PhaseRead,
+		Who:   policy.Who{Person: "alice", Groups: []string{"sales"}},
+		Agent: policy.Agent{Token: "t-1"}, // not the client's own name for itself: it chooses it
+		Where: policy.Where{Connector: "fake", Tool: "echo", Mode: "read"},
+		What:  policy.What{Arguments: json.RawMessage(`{"text":"hello"}`)},
+	}
+	if !reflect.DeepEqual(seen, want) {
+		t.Fatalf("policy saw\n %+v\nwant %+v", seen, want)
 	}
 	f = newFixture(t, options{policy: failing{}})
 	if res := call(t, f, alice(), "fake__echo", `{}`); !res.IsError || len(f.fake.Calls()) != 0 {
@@ -414,7 +445,7 @@ func TestATimeoutIsAToolError(t *testing.T) {
 	}
 	b := broker.New(broker.Config{
 		Connectors: reg, Forwarder: &client.Client{HTTP: &http.Client{}, CallTimeout: 100e6}, Tokens: connectorstest.StaticToken(bearer),
-		Audit: db.Audit(),
+		Audit: db.Audit(), Policy: allowAll{},
 	})
 	fake.Hang(true)
 	res, _ := b.Call(ctx, alice(), "fake__echo", json.RawMessage(`{}`))

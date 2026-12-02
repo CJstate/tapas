@@ -43,7 +43,7 @@ type Config struct {
 	// Audit records one row per tool call (D19); a call whose row cannot be
 	// written answers an error. Required: without it every call fails.
 	Audit Auditor
-	// Policy is asked before a call goes ahead; nil allows all.
+	// Policy is asked before a call goes ahead; nil denies every call.
 	Policy policy.Checker
 	// PublicURL is where people reach Tapas, for the page they connect
 	// accounts at.
@@ -60,9 +60,6 @@ type Broker struct {
 
 // New returns a Broker over c.
 func New(c Config) *Broker {
-	if c.Policy == nil {
-		c.Policy = policy.AllowAll{}
-	}
 	if c.Now == nil {
 		c.Now = time.Now
 	}
@@ -81,11 +78,11 @@ type call struct {
 	conn   connectors.Connector
 	mode   connectors.ToolMode
 	bearer string
-	// outcome is how the call ended, and policy the policy's effect (empty
-	// when it was not asked), for the audit row.
-	outcome string
-	policy  policy.Effect
-	started time.Time
+	// outcome is how the call ended, and decision the policy's (its effect
+	// empty when it was not asked), for the audit row.
+	outcome  string
+	decision policy.Decision
+	started  time.Time
 	// phase is what the steps run for: an agent's call, planning a write,
 	// or applying an approved one.
 	phase phase
@@ -96,6 +93,9 @@ type call struct {
 	// approved is the connector an approved plan was asked for; applying
 	// refuses any other one.
 	approved approvedConnector
+	// proposer is the agent that proposed an approved plan, as JSON
+	// (policy.Agent), for the policy's input when it is applied.
+	proposer string
 }
 
 // approvedConnector pins a plan to a connector by id and address.

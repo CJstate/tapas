@@ -26,6 +26,7 @@ import (
 	"github.com/nebari-dev/javo/internal/capacity"
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/connectors"
+	"github.com/nebari-dev/javo/internal/connectors/policy"
 	connreg "github.com/nebari-dev/javo/internal/connectors/registry"
 	"github.com/nebari-dev/javo/internal/connectors/vault"
 	ctrljobs "github.com/nebari-dev/javo/internal/controller/jobs"
@@ -221,6 +222,9 @@ type Config struct {
 	// ConnectorTokens gives connector calls their bearer; nil means nobody
 	// is connected, so no connector tool is offered.
 	ConnectorTokens connectors.TokenSource
+	// ConnectorPolicy is the rules every connector call is checked against;
+	// nil denies every connector call.
+	ConnectorPolicy policy.Checker
 	// ConnectorVault is the connected accounts (the same vault as
 	// ConnectorTokens in production); nil while connectors are off.
 	ConnectorVault *vault.Vault

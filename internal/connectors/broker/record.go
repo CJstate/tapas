@@ -49,9 +49,13 @@ type callDetail struct {
 	Client string `json:"client"`
 	// Plan is the plan a write became.
 	Plan string `json:"plan,omitempty"`
-	// Policy is the policy's effect; "" when it was not asked.
-	Policy string `json:"policy"`
-	Ms     int64  `json:"ms"`
+	// Policy is the policy's effect; "" when it was not asked. PolicyRules
+	// are the titles of the rules that decided it, and PolicyRevision the
+	// rule set's revision.
+	Policy         string   `json:"policy"`
+	PolicyRules    []string `json:"policyRules,omitempty"`
+	PolicyRevision string   `json:"policyRevision,omitempty"`
+	Ms             int64    `json:"ms"`
 }
 
 // record writes the call's audit row once its outcome is known and returns
@@ -86,7 +90,8 @@ func auditRow(c *call, now time.Time) store.AuditEvent {
 	who, via := store.ActorStrings(model.Actor{Person: c.caller.Principal.ID, Token: c.caller.Token.ID})
 	d := callDetail{
 		Tool: c.tool, Mode: string(c.mode), Outcome: c.outcome, Client: c.caller.Client,
-		Plan: c.plan, Policy: string(c.policy), Ms: now.Sub(c.started).Milliseconds(),
+		Plan: c.plan, Policy: string(c.decision.Effect), PolicyRules: c.decision.Rules, PolicyRevision: c.decision.Revision,
+		Ms: now.Sub(c.started).Milliseconds(),
 	}
 	if app := c.caller.Token.App; app != nil {
 		d.Agent = app.Name

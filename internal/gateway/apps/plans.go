@@ -128,6 +128,7 @@ func (a *plansAPI) register(api huma.API) {
 // propose checks p as the person in ctx (the same checks as the change's own
 // route) and stores it as a plan from source.
 func (a *plansAPI) propose(ctx context.Context, source string, p actions.Proposal) (plans.Plan, error) {
+	ctx = plans.Proposing(ctx)
 	pl, err := a.ws.actions.Plan(ctx, p)
 	if errors.Is(err, actions.ErrUnknownAction) {
 		return plans.Plan{}, problem.New(http.StatusUnprocessableEntity, reasons.Msg(reasons.MsgActionNotAllowed))

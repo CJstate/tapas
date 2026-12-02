@@ -58,6 +58,16 @@ Chat with pi runs in the person's own chat app, an app of the `chat` template (k
 5. The bridge turns pi's events into the AI SDK's UI message stream: text, reasoning, tool calls and their results, steps, and a finish with the token counts. Pi's system prompt and the usage block it repeats on every event are left out.
 6. The gateway passes the stream on one event at a time, each a JSON object of a known type, with its own content type. The app runs code as its owner, so nothing else it sends reaches the browser.
 
+### A conversation in a terminal app
+
+**Open in terminal** continues a conversation in a pi terminal app: an app of the agent template (`config.ai.agent.template`) whose record names the conversation. Its pod gets the id as `JAVO_AGENT_CONVERSATION`, and `pi-start.sh` opens the chat's own session file (`~/.pi/agent/chat-sessions/<time>_<id>.jsonl`) with `pi --session` on every start. Two pi processes must never write one session file, so one holds the conversation at a time:
+
+- **The app's record decides.** An app that names the conversation holds it unless it is stopped and its workload is gone. Kubernetes reports Stopped once the Pod is asked to go, so the gateway also asks the executor whether the workload is still there. While it holds the conversation, the gateway refuses a message (409, `ChatHeld`) and reads the history with `GET /v1/conversations/{id}/saved`, which reads the session file and starts no pi.
+- **The bridge keeps a latch.** Before such an app starts, by any path that starts an app, the gateway calls `POST /v1/conversations/{id}/hold` on the person's running chat app. The bridge refuses while a reply streams or a request uses that pi. Otherwise it stops its pi, waits for it to exit, and starts none for the conversation until the gateway calls `DELETE .../hold`. The gateway does that the first time chat finds the latch still set while no app holds the conversation. The latch covers a message sent in the moment before the app's record says it runs.
+- With no chat app running there is no pi of chat's to stop. The record keeps chat off the conversation once its app runs again.
+
+Deleting the terminal app ends its hold at once, as a deleted app is no longer listed. On Kubernetes its Pod may still be stopping for its grace period then.
+
 The model setup is the pi template's: the key stays in the helper sidecar, and pi's container has none. The bridge logs a request's route and conversation, never a prompt or a reply. Pi's dialogs (an extension asking a question) are answered as canceled, and a message sent while a reply streams is refused.
 
 ## How an app is created

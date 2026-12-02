@@ -511,24 +511,30 @@ func TestRefusesTheAppProxy(t *testing.T) {
 }
 
 // A web page on the person's machine cannot reach pi through the bridge:
-// a request with an Origin or Sec-Fetch-Site header, or a message that is
-// not JSON, is refused before pi starts.
+// a request with an Origin or Sec-Fetch-Site header, a request on loopback
+// under another name (DNS rebinding), or a message that is not JSON, is
+// refused before pi starts.
 func TestRefusesAWebPage(t *testing.T) {
 	f := &fakePi{t: t, sessions: t.TempDir()}
 	_, srv := newBridge(t, f, nil)
 	url := srv.URL + "/v1/conversations/" + convID + "/messages"
 	for name, c := range map[string]struct {
-		header, value, ct string
-		want              int
+		header, value, ct, host string
+		want                    int
 	}{
-		"origin":         {"Origin", "https://evil.example", "application/json", http.StatusForbidden},
-		"sec-fetch-site": {"Sec-Fetch-Site", "cross-site", "application/json", http.StatusForbidden},
-		"plain text":     {"", "", "text/plain", http.StatusUnsupportedMediaType},
+		"origin":         {"Origin", "https://evil.example", "application/json", "", http.StatusForbidden},
+		"sec-fetch-site": {"Sec-Fetch-Site", "cross-site", "application/json", "", http.StatusForbidden},
+		"rebound name":   {"", "", "application/json", "evil.example:7681", http.StatusForbidden},
+		"rebound bare":   {"", "", "application/json", "evil.example", http.StatusForbidden},
+		"plain text":     {"", "", "text/plain", "", http.StatusUnsupportedMediaType},
 	} {
 		req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(`{"text":"hi"}`))
 		req.Header.Set("Content-Type", c.ct)
 		if c.header != "" {
 			req.Header.Set(c.header, c.value)
+		}
+		if c.host != "" {
+			req.Host = c.host
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -541,6 +547,19 @@ func TestRefusesAWebPage(t *testing.T) {
 	}
 	if f.startCount() != 0 {
 		t.Error("pi started for a request from a web page")
+	}
+	// The gateway's own names for a bridge on loopback are taken.
+	for _, host := range []string{"localhost", "LOCALHOST:7681", "127.0.0.1:7681", "[::1]:7681"} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/conversations", nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("Host %s: status %d, want 200", host, resp.StatusCode)
+		}
 	}
 }
 

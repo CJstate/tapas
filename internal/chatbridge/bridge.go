@@ -22,6 +22,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -354,7 +355,7 @@ func (b *Bridge) Handler() http.Handler {
 		switch {
 		case r.Header.Get(ViaAppProxyHeader) != "":
 			writeError(sw, http.StatusForbidden, CodeRefused, "Chat is reached through the Tapas API, not the app's own address.")
-		case fromBrowser(r):
+		case fromBrowser(r), foreignHost(r):
 			writeError(sw, http.StatusForbidden, CodeRefused, "Chat is reached through the Tapas API, not from a web page.")
 		default:
 			mux.ServeHTTP(sw, r)
@@ -372,6 +373,27 @@ func (b *Bridge) Handler() http.Handler {
 // person visits can reach.
 func fromBrowser(r *http.Request) bool {
 	return r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != ""
+}
+
+// foreignHost reports whether r came in on loopback under a name that is
+// not loopback's. The gateway calls a bridge on loopback by its address
+// (127.0.0.1:<port>). A page whose own name was rebound to 127.0.0.1 (DNS
+// rebinding) sends its requests as same-origin, so with no Origin header,
+// but under its own name.
+func foreignHost(r *http.Request) bool {
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	if !ok || !local.IP.IsLoopback() {
+		return false
+	}
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if strings.EqualFold(host, "localhost") {
+		return false
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip == nil || !ip.IsLoopback()
 }
 
 type statusWriter struct {

@@ -79,12 +79,15 @@ func (a *CallAction) Plan(ctx context.Context, p actions.Proposal) (actions.Plan
 	if res == nil {
 		c.outcome = outcomeProposed
 	}
-	if r, ok := ctx.Value(planReportKey{}).(*planReport); ok {
+	// Asked through the plans API, not through /mcp (where propose writes
+	// the row), the row is the decision's only record: no plan is made
+	// without it.
+	switch r, ok := ctx.Value(planReportKey{}).(*planReport); {
+	case ok:
 		r.outcome, r.decision = c.outcome, c.decision
-	} else if err := a.b.appendRow(ctx, c); err != nil {
-		// Asked through the plans API, not through /mcp (where propose
-		// writes the row): this is the decision's only record, so no plan
-		// is made without it.
+	case res == nil && plans.WhenStored(ctx, a.auditStored(ctx, c)):
+		// Audited once the plan is stored, naming it.
+	case a.b.appendRow(ctx, c) != nil:
 		return actions.Planned{}, &Refusal{Kind: RefusedUnavailable, Message: serverError}
 	}
 	if res != nil {
@@ -101,6 +104,22 @@ func (a *CallAction) Plan(ctx context.Context, p actions.Proposal) (actions.Plan
 		TargetName: c.conn.Name, Summary: c.conn.Name + ": " + c.tool, Changes: changes,
 		Destructive: destructive(c.mode, c.listed),
 	}, nil
+}
+
+// auditStored writes c's row once its plan has been stored, naming the
+// plan, or as failed when it was not stored.
+func (a *CallAction) auditStored(ctx context.Context, c *call) func(id string, err error) error {
+	return func(id string, err error) error {
+		if err != nil {
+			c.outcome = outcomeUpstreamError
+		} else {
+			c.plan = id
+		}
+		if a.b.appendRow(ctx, c) != nil {
+			return &Refusal{Kind: RefusedUnavailable, Message: serverError}
+		}
+		return nil
+	}
 }
 
 // Apply makes the approved call p for its owner: the checks again, the

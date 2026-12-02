@@ -121,6 +121,32 @@ func ApplyingID(ctx context.Context) string {
 	return id
 }
 
+// storedKey holds, in the context a change is planned in, what to do once
+// Create has tried to store it.
+type storedKey struct{}
+
+type whenStored struct {
+	fn func(id string, err error) error
+}
+
+// Proposing is ctx for planning a change that Create then stores in it: the
+// action may ask, with WhenStored, to be told how storing ended.
+func Proposing(ctx context.Context) context.Context {
+	return context.WithValue(ctx, storedKey{}, &whenStored{})
+}
+
+// WhenStored has Create, in ctx from Proposing, call fn once it has tried
+// to store the plan: with the stored id, or with why it was not stored.
+// When fn fails for a stored plan, the plan fails and Create answers fn's
+// error. False when ctx is not from Proposing: nothing will call fn.
+func WhenStored(ctx context.Context, fn func(id string, err error) error) bool {
+	w, ok := ctx.Value(storedKey{}).(*whenStored)
+	if ok {
+		w.fn = fn
+	}
+	return ok
+}
+
 func key(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(sum[:])
@@ -145,6 +171,15 @@ func (s *Service) Create(ctx context.Context, owner, source string, by Requester
 	}
 	err = s.DB.Plans().Create(ctx, store.Plan{ID: key(out.ID), Owner: owner, Source: source, State: Pending,
 		Body: data, CreatedAt: out.CreatedAt, ExpiresAt: out.ExpiresAt})
+	if w, ok := ctx.Value(storedKey{}).(*whenStored); ok && w.fn != nil {
+		if ferr := w.fn(key(out.ID), err); ferr != nil && err == nil {
+			// Stored, but what was asked on storing failed: never approvable.
+			if _, err := s.DB.Plans().Transition(context.WithoutCancel(ctx), model.Actor{Person: owner}, key(out.ID), Pending, Failed, ferr.Error(), Audit{}); err != nil {
+				slog.Error("fail a plan stored without its record", "err", err)
+			}
+			return Plan{}, ferr
+		}
+	}
 	return out, err
 }
 

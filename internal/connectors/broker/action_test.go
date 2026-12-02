@@ -19,6 +19,7 @@ import (
 	"github.com/nebari-dev/javo/internal/connectors/connectorstest"
 	"github.com/nebari-dev/javo/internal/connectors/policy"
 	"github.com/nebari-dev/javo/internal/connectors/registry"
+	"github.com/nebari-dev/javo/internal/plans"
 	"github.com/nebari-dev/javo/internal/reasons"
 	"github.com/nebari-dev/javo/internal/store"
 )
@@ -229,8 +230,53 @@ func TestApplyingAnUnreadableProposerDenies(t *testing.T) {
 func TestPlanningWithoutAnAuditRowIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, options{audit: brokenAudit{}})
-	if _, err := as(f, writer()).Plan(ctx, proposal(`{}`)); kind(t, err) != broker.RefusedUnavailable {
-		t.Fatalf("planned: %v", err)
+	pctx := plans.Proposing(ctx)
+	pl, err := as(f, writer()).Plan(pctx, proposal(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &plans.Service{DB: f.db}
+	if _, err := svc.Create(pctx, "alice", plans.SourcePalette, plans.Requester{}, pl); kind(t, err) != broker.RefusedUnavailable {
+		t.Fatalf("stored: %v", err)
+	}
+	if pending, err := svc.Pending(ctx, "alice"); err != nil || len(pending) != 0 {
+		t.Fatalf("pending %+v, %v", pending, err)
+	}
+}
+
+// A plan asked for through the API is audited once it is stored, naming
+// it; one that could not be stored is audited as failed.
+func TestPlanningThroughTheAPIAuditsThePlan(t *testing.T) {
+	t.Parallel()
+	for _, stored := range []bool{true, false} {
+		f := newFixture(t, options{})
+		pctx := plans.Proposing(ctx)
+		pl, err := as(f, writer()).Plan(pctx, proposal(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows := callRows(t, f.db); len(rows) != 0 {
+			t.Fatalf("audited before the plan was stored: %+v", rows)
+		}
+		cctx := pctx
+		if !stored {
+			var cancel context.CancelFunc
+			cctx, cancel = context.WithCancel(pctx)
+			cancel()
+		}
+		p, err := (&plans.Service{DB: f.db}).Create(cctx, "alice", plans.SourcePalette, plans.Requester{}, pl)
+		if (err == nil) != stored {
+			t.Fatalf("stored %v: %v", stored, err)
+		}
+		want := map[string]any{"outcome": "upstream_error", "plan": nil}
+		if stored {
+			want = map[string]any{"outcome": "proposed", "plan": plans.StoredID(p.ID)}
+		}
+		rows := callRows(t, f.db)
+		var d map[string]any
+		if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != want["outcome"] || d["plan"] != want["plan"] {
+			t.Fatalf("stored %v: rows %+v", stored, rows)
+		}
 	}
 }
 
@@ -263,7 +309,12 @@ func TestPlanningThroughTheAPIIsAudited(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, options{policy: tc.policy})
-			_, _ = as(f, writer()).Plan(ctx, proposal(`{}`))
+			pctx := plans.Proposing(ctx)
+			if pl, err := as(f, writer()).Plan(pctx, proposal(`{}`)); err == nil {
+				if _, err := (&plans.Service{DB: f.db}).Create(pctx, "alice", plans.SourcePalette, plans.Requester{}, pl); err != nil {
+					t.Fatal(err)
+				}
+			}
 			rows := callRows(t, f.db)
 			var d map[string]any
 			if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != tc.outcome || d["policy"] != tc.effect ||

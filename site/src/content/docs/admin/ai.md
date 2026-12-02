@@ -79,7 +79,7 @@ config:
 
 The pi chat template (`chat`) gets the model the same way as the pi template, with the same helper sidecar. See [How chat reaches pi](/architecture/#how-chat-reaches-pi).
 
-Home is a [chat with pi](/using/chat/) for everyone who may use the pi chat template, on by default. Home creates a person's chat app on their first message; the template is `hidden`, so it is not offered in New app or the template list. Limit who chats with the template's allowed users and groups, or turn chat off for everyone, which makes Home the Apps page and the `/api/chat` routes answer 404:
+Home is a [chat with pi](/using/chat/) for everyone who may use the pi chat template, on by default. Home creates a person's chat app on their first message; the template is `hidden`, so it is not offered in New app or the template list. Limit who chats with the template's allowed users and groups, or turn chat off for everyone, which makes Home the Apps page. `GET /api/chat/status` then answers `enabled: false`, and every other `/api/chat` route answers 404:
 
 ```yaml
 config:

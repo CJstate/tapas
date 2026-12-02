@@ -366,7 +366,8 @@ type ConnectorsCfg struct {
 
 // ChatCfg configures the chat with pi that Home opens on. On by default:
 // a person chats when they may use a template of kind chat. Off, Home is
-// the Apps page and the /api/chat routes refuse every request.
+// the Apps page, GET /api/chat/status answers enabled: false, and every
+// other /api/chat route answers 404.
 type ChatCfg struct {
 	Enabled *bool `json:"enabled,omitempty"`
 }

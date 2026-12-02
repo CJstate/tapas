@@ -25,7 +25,7 @@ import { useAgentStatus } from '../ai/ai'
 import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
 import { Reason, reasonOf, useChatApp } from './queries'
-import { setChatAction, setChatTitle, titleOf } from './shell'
+import { setChatTitle, titleOf } from './shell'
 
 /** What the composer, which Home owns, needs from the conversation. */
 export interface ChatControls {
@@ -35,6 +35,8 @@ export interface ChatControls {
   streaming: boolean
   /** A pi terminal app has the conversation: nothing can be sent until it is resumed here. */
   held: boolean
+  /** Open in terminal, in the composer's footer: absent until pi has replied. */
+  terminal?: { label: string; pending: boolean; run: () => void }
   send: (text: string) => void
   stop: () => void
 }
@@ -321,7 +323,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
   const busy = streaming || restarting || held || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
 
   // Open in terminal: the conversation goes on in a pi terminal app, whose
-  // page opens. While that app has it, the header's button opens the app.
+  // page opens. While that app has it, the composer's button opens the app.
   const navigate = useNavigate()
   const agent = useAgentStatus().data
   const refetch = history.refetch
@@ -337,19 +339,11 @@ export default function ChatSession({ id, first, onControls }: Props) {
   const canOpen = agent?.available === true && saved && !streaming && pending.length === 0
   const heldName = held ? terminal.name : undefined
   const openPending = openTerminal.isPending
-  const openMutate = openTerminal.mutate
-  useEffect(() => {
-    if (!canOpen && !heldName) {
-      setChatAction(undefined)
-      return
-    }
-    setChatAction(
-      heldName
-        ? { label: 'Open terminal', pending: false, run: () => navigate(`/apps/${encodeURIComponent(heldName)}`) }
-        : { label: 'Open in terminal', pending: openPending, run: () => openMutate() },
-    )
-  }, [canOpen, heldName, openPending, openMutate, navigate])
-  useEffect(() => () => setChatAction(undefined), [])
+  const terminalAction = heldName
+    ? { label: 'Open terminal', pending: false, run: () => navigate(`/apps/${encodeURIComponent(heldName)}`) }
+    : canOpen
+      ? { label: 'Open in terminal', pending: openPending, run: () => openTerminal.mutate() }
+      : undefined
 
   // Resume here: the terminal app is stopped, and chat takes the
   // conversation back once its pod is gone (the history stops saying held).
@@ -368,6 +362,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
     busy,
     streaming,
     held,
+    terminal: terminalAction,
     send: (text) => {
       setPending((p) => [...p, text])
       // A chat app that stopped since is started again when the send is refused (see above).
@@ -380,7 +375,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
   }
   useEffect(() => {
     onControls({ ...controls.current })
-  }, [busy, streaming, held, failed, onControls])
+  }, [busy, streaming, held, failed, canOpen, heldName, openPending, onControls])
 
   const failure = error && !restarting ? failureOf(error, reason) : undefined
   const act = failure && {

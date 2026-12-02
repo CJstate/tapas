@@ -23,32 +23,6 @@ export function useChatTitle(): string {
   )
 }
 
-/** What the open conversation offers in the slim header besides its title: Open in terminal. */
-export interface ChatHeaderAction {
-  label: string
-  pending: boolean
-  run: () => void
-}
-
-let action: ChatHeaderAction | undefined
-const actionListeners = new Set<() => void>()
-
-export function setChatAction(next: ChatHeaderAction | undefined) {
-  if (next === action) return
-  action = next
-  for (const l of actionListeners) l()
-}
-
-export function useChatAction(): ChatHeaderAction | undefined {
-  return useSyncExternalStore(
-    (l) => {
-      actionListeners.add(l)
-      return () => actionListeners.delete(l)
-    },
-    () => action,
-  )
-}
-
 /** The title of a conversation: its first message's first line, cut short. */
 export function titleOf(text: string): string {
   const line = text.trim().split('\n')[0].trim()

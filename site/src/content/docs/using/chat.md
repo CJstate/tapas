@@ -13,7 +13,7 @@ Home is a chat with pi, the same coding agent as the pi coding agent app, with t
 - **New chat** in the header goes back to an empty Home. The header also shows the open conversation's title, the start of its first message.
 - **Conversations** in the header lists your past conversations, the most recent first. Pick one to reopen it where you left off.
 - Reloading the page while a reply streams, or losing the connection, does not lose the reply: pi goes on, and the chat shows what pi wrote so far and follows the rest.
-- **Open in terminal** in the header continues the open conversation in a pi terminal app, with its history. See [Continue in a terminal](#continue-in-a-terminal).
+- **Open in terminal**, beside the box once pi has replied, continues the open conversation in a pi terminal app, with its history. See [Continue in a terminal](#continue-in-a-terminal).
 - **Build with Pi**, beside the empty box, takes what you typed and starts a pi coding agent app instead, so you can watch pi work in a terminal. It is also in New app and the search palette.
 
 Everything Home used to show is on the **Apps** page: what needs your attention, the running count, storage notices, your apps and **Try a sample**. The Apps item in the sidebar counts what needs you. Jobs are on the **Jobs** page.
@@ -28,11 +28,11 @@ It stops when unused like your other apps. A reply that is streaming counts as u
 
 ## Continue in a terminal
 
-Some work needs the full terminal: a long build, a shell, pi's own commands. Once pi has replied, **Open in terminal** in the header starts a pi terminal app on the open conversation and opens its page. The app is named after the conversation and works in the chat's folder. pi there opens the same conversation, history and all, every time the app starts.
+Some work needs the full terminal: a long build, a shell, pi's own commands. Once pi has replied, **Open in terminal** beside the box starts a pi terminal app on the open conversation and opens its page. The app is named after the conversation and works in the chat's folder. pi there opens the same conversation, history and all, every time the app starts.
 
 One pi writes a conversation at a time, so whoever has that app running has the conversation:
 
-- While the terminal app is starting, running or stopping, the chat shows the conversation but takes no message. A note says where it continues, with a link to the app, and what pi does there shows up in the chat as it saves it. **Open terminal** in the header opens the app.
+- While the terminal app is starting, running or stopping, the chat shows the conversation but takes no message. A note says where it continues, with a link to the app, and what pi does there shows up in the chat as it saves it. **Open terminal** beside the box opens the app.
 - **Resume here** stops the terminal app, after asking: work pi is doing there ends. Once the app has stopped, the chat has the conversation again, with everything the terminal added, and you can send messages.
 - **Open in terminal** on that conversation later, or starting its terminal app from Apps, hands it to the terminal again. A conversation has one terminal app. Starting it is refused while a chat reply streams.
 

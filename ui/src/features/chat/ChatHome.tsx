@@ -3,7 +3,7 @@
 // /chat/{id}, and the composer moves to the bottom as the reply streams in.
 // The composer stays mounted through that move, and so does the open
 // conversation (ChatSession), which owns the stream.
-import { Hammer } from 'lucide-react'
+import { Hammer, SquareTerminal } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import {
@@ -80,6 +80,11 @@ function Composer({ controls, onSend, build }: ComposerProps) {
           >
             <Hammer aria-hidden="true" />
             {build.label}
+          </PromptInputButton>
+        ) : controls?.terminal ? (
+          <PromptInputButton variant="outline" className="text-foreground" disabled={controls.terminal.pending} onClick={controls.terminal.run}>
+            <SquareTerminal aria-hidden="true" />
+            {controls.terminal.label}
           </PromptInputButton>
         ) : (
           <span />

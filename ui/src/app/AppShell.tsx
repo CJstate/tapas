@@ -1,4 +1,4 @@
-import { Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen, SquareTerminal } from 'lucide-react'
+import { Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { brand } from '../lib/brand'
@@ -16,7 +16,7 @@ import { SlidingNav } from './NavHover'
 import { BrandLogo, BrandName } from '../components/BrandLogo'
 import { readStored, writeStored } from '../lib/storage'
 import { useAttention } from '../features/apps/Attention'
-import { isChatPath, useChatAction, useChatTitle } from '../features/chat/shell'
+import { isChatPath, useChatTitle } from '../features/chat/shell'
 
 // Past conversations load with the chat, not the shell.
 const ChatHistory = lazy(() => import('../features/chat/ChatHistory'))
@@ -73,7 +73,6 @@ export function AppShell() {
   // Home is the chat: a slim header with New chat, the conversation's title and the profile menu.
   const chat = isChatPath(pathname)
   const chatTitle = useChatTitle()
-  const chatAction = useChatAction()
   useEffect(() => {
     setNavOpen(false)
   }, [pathname])
@@ -153,12 +152,6 @@ export function AppShell() {
               <Suspense fallback={null}>
                 <ChatHistory />
               </Suspense>
-              {chatAction && (
-                <button type="button" className="btn sm chat-past" aria-label={chatAction.label} disabled={chatAction.pending} onClick={chatAction.run}>
-                  <SquareTerminal size={16} aria-hidden="true" />
-                  <span className="chat-past-label">{chatAction.label}</span>
-                </button>
-              )}
               {chatTitle && <span className="chat-title one-line">{chatTitle}</span>}
             </>
           ) : (

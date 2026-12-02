@@ -18,7 +18,9 @@ import (
 	"github.com/nebari-dev/javo/internal/connectors"
 	"github.com/nebari-dev/javo/internal/connectors/broker"
 	"github.com/nebari-dev/javo/internal/connectors/client"
+	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
+	"github.com/nebari-dev/javo/internal/gateway/problem"
 	"github.com/nebari-dev/javo/internal/mcp"
 )
 
@@ -80,7 +82,7 @@ func newConnectorBroker(cfg Config) connectorBroker {
 		return nil
 	}
 	return broker.New(broker.Config{
-		Connectors: cfg.Connectors, Forwarder: &client.Client{HTTP: connectorHTTP(cfg)}, Tokens: cfg.ConnectorTokens, Audit: cfg.Store.Audit(),
+		Connectors: cfg.Connectors, Forwarder: &client.Client{HTTP: connectorHTTP(cfg)}, Tokens: cfg.ConnectorTokens, Audit: cfg.Store.Audit(), Policy: cfg.ConnectorPolicy,
 		PublicURL: cfg.MCP.PublicURL, Now: cfg.Now,
 	})
 }
@@ -90,7 +92,47 @@ func connectorActions(b connectorBroker, roles config.Roles) []actions.Action {
 	if b == nil {
 		return nil
 	}
-	return []actions.Action{b.Action(requestCaller(roles))}
+	return []actions.Action{refusalsAsProblems{b.Action(requestCaller(roles))}}
+}
+
+// refusalsAsProblems answers the broker's refusals as API problems: the
+// broker says why a call was not made, and the status is chosen here. The
+// action's other methods (its audit naming) pass through.
+type refusalsAsProblems struct{ *broker.CallAction }
+
+var _ apps.PlanAuditor = refusalsAsProblems{}
+
+func (a refusalsAsProblems) Plan(ctx context.Context, p actions.Proposal) (actions.Planned, error) {
+	pl, err := a.CallAction.Plan(ctx, p)
+	return pl, problemOf(err)
+}
+
+func (a refusalsAsProblems) Apply(ctx context.Context, p actions.Proposal) error {
+	return problemOf(a.CallAction.Apply(ctx, p))
+}
+
+// refusedStatus is the status each kind of broker refusal answers.
+var refusedStatus = map[broker.Refused]int{
+	broker.RefusedUnavailable:  http.StatusBadGateway,
+	broker.RefusedForbidden:    http.StatusForbidden,
+	broker.RefusedNotFound:     http.StatusNotFound,
+	broker.RefusedChanged:      http.StatusConflict,
+	broker.RefusedNotConnected: http.StatusConflict,
+	broker.RefusedRejected:     http.StatusUnprocessableEntity,
+}
+
+// problemOf is err as an API problem when it is a broker refusal, and err
+// unchanged otherwise.
+func problemOf(err error) error {
+	var r *broker.Refusal
+	if !errors.As(err, &r) {
+		return err
+	}
+	status, ok := refusedStatus[r.Kind]
+	if !ok {
+		status = http.StatusBadGateway
+	}
+	return problem.New(status, r.Message)
 }
 
 // mountMCP serves the agent endpoint at /mcp on mux, over the API mux

@@ -294,6 +294,16 @@ const (
 	MsgSecretsHeldOwnerOnly   MessageCode = "SecretsHeldOwnerOnly"
 	MsgWorkloadTokenReadOnly  MessageCode = "WorkloadTokenReadOnly"
 	MsgFilesNotForAppTokens   MessageCode = "FilesNotForAppTokens"
+	MsgChatNotForAppTokens    MessageCode = "ChatNotForAppTokens"
+	MsgChatOff                MessageCode = "ChatOff"
+	MsgChatNoApp              MessageCode = "ChatNoApp"
+	MsgChatNotRunning         MessageCode = "ChatNotRunning"
+	MsgChatUnavailable        MessageCode = "ChatUnavailable"
+	MsgChatNotFound           MessageCode = "ChatNotFound"
+	MsgChatBusy               MessageCode = "ChatBusy"
+	MsgChatTooMany            MessageCode = "ChatTooMany"
+	MsgChatMessageInvalid     MessageCode = "ChatMessageInvalid" // arg: the most characters a message may have
+	MsgChatAppExists          MessageCode = "ChatAppExists"      // arg: the display name of the person's chat app
 	MsgAgentNeedsPerson       MessageCode = "AgentNeedsPerson"
 	MsgAgentBrowserOnly       MessageCode = "AgentBrowserOnly"
 	MsgAgentBaseURLInvalid    MessageCode = "AgentBaseURLInvalid"
@@ -361,6 +371,9 @@ const (
 	MsgConnectorToolModesInvalid    MessageCode = "ConnectorToolModesInvalid"
 	MsgConnectorEndpointsPaired     MessageCode = "ConnectorEndpointsPaired"
 	MsgConnectorCatalogUnknown      MessageCode = "ConnectorCatalogUnknown"
+	MsgConnectorArgumentsInvalid    MessageCode = "ConnectorArgumentsInvalid"
+	MsgConnectorNoAnswer            MessageCode = "ConnectorNoAnswer"
+	MsgConnectorCallFailed          MessageCode = "ConnectorCallFailed"
 
 	// Environments picked from an environment manager (internal/ext/envsource).
 	MsgEnvironmentsOff        MessageCode = "EnvironmentsOff"
@@ -686,6 +699,16 @@ var messages = map[MessageCode]string{
 	MsgAgentPromptNotTaken:    "This kind of app takes no first prompt.",
 	MsgAgentNeedsPerson:       "A coding agent cannot do this itself: the app or job holds a secret, an API token or a Nebi token, belongs to someone else, or the change would give it one. Ask the person to do it in the browser, or propose it as a plan (POST /api/plans) for them to approve.",
 	MsgFilesNotForAppTokens:   "An app's or job's own API token cannot read or change files through the API. The app or job reads and writes its owner's home folder directly, as far as it is let into it.",
+	MsgChatNotForAppTokens:    "An app's or job's own API token cannot use chat. Chat is for the person, in the browser or with a personal API token.",
+	MsgChatOff:                "Chat is turned off on this platform.",
+	MsgChatNoApp:              "You have no chat app. Create one from the pi chat template, then try again.",
+	MsgChatNotRunning:         "Your chat app is not running. Start it, then try again.",
+	MsgChatUnavailable:        "Your chat app did not answer. Try again in a moment.",
+	MsgChatNotFound:           "There is no such conversation.",
+	MsgChatBusy:               "A reply is still streaming. Wait for it to finish, or stop it.",
+	MsgChatTooMany:            "Too many conversations are replying at once. Wait for one to finish, then try again.",
+	MsgChatMessageInvalid:     "Write a message of at most %d characters.",
+	MsgChatAppExists:          "You already have a chat app, %q. Chat on Home uses it. To make a new one, delete it in Apps first.",
 	MsgWorkloadTokenReadOnly:  "An app's or job's own API token can read, start, stop and run, but cannot change files or create or change apps and jobs. Use the browser, or a personal token from Settings.",
 	MsgRewriteOwnerOnly:       "Only its owner can change what it runs: its command, image, port, file, engine or template. It runs in their home folder, so a change could read or rewrite their files. Ask the owner.",
 	MsgWebhookUnknown:         "This webhook was not made here. Set up the webhook again and paste the new address and secret into GitHub.",
@@ -715,6 +738,9 @@ var messages = map[MessageCode]string{
 	MsgConnectorToolModesInvalid:    "Set each tool to read, write or off, for up to 500 tools with names up to 128 characters.",
 	MsgConnectorEndpointsPaired:     "Give the authorize and token addresses together, or neither to discover them from the MCP server.",
 	MsgConnectorCatalogUnknown:      "There is no such entry in the catalogue.",
+	MsgConnectorArgumentsInvalid:    "Give the arguments as a JSON object of at most 64 KiB, each name once.",
+	MsgConnectorNoAnswer:            "The connector gave no answer.",
+	MsgConnectorCallFailed:          "The connector answered that the call failed.",
 
 	MsgEnvironmentsOff:        "Environments are not set up on this platform.",
 	MsgEnvironmentUnknown:     "That environment was not found: it is not yours or shared with you, or it has no version yet.",

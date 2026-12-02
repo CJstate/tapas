@@ -3,8 +3,9 @@
 // Package localbuild checks what a javo built with the tag local
 // (make local) leaves out, so that it stays small: the Kubernetes client
 // and what runs Tapas on a cluster, the model providers' clients, the
-// secret scanner, the failure-notice engine, the MCP endpoint, the OpenID
-// Connect client and the Postgres driver. Each is in files the tag leaves
+// secret scanner, the failure-notice engine, the MCP endpoint, the
+// connector policy engine (Open Policy Agent), the OpenID Connect client
+// and the Postgres driver. Each is in files the tag leaves
 // out, or in a package only such files import, so none is imported at
 // all. That cut does not fail a build when it is undone: an import in a
 // file both builds compile only makes the binary larger. The default
@@ -74,6 +75,9 @@ var notImported = []leftOut{
 	{path: javo + "connectors/client"},
 	{path: javo + "connectors/oauth"},
 	{path: "github.com/modelcontextprotocol/go-sdk"},
+	// The connector policy engine, Open Policy Agent.
+	{path: javo + "connectors/policy/opa"},
+	{path: "github.com/open-policy-agent/opa"},
 	{path: javo + "features/authoidc"},
 	{path: "github.com/coreos/go-oidc"},
 	{path: "github.com/go-jose/go-jose"},

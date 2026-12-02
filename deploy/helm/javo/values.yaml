@@ -361,6 +361,7 @@ workspaceTemplates:
   rstudio: {enabled: true, image: ""}
   claude-code: {enabled: true, image: ""}
   pi: {enabled: true, image: ""}
+  chat: {enabled: true, image: ""}
   herdr: {enabled: true, image: ""}
   harf: {enabled: true, image: ""}
   terminal: {enabled: true, image: ""}
@@ -468,6 +469,22 @@ branding:
     # The dark theme's logo; empty uses light there too.
     dark: {url: "", svg: "", base64: ""}
   favicon: {url: "", svg: "", base64: ""}
+
+# The Rego rules every connector call is checked against (see
+# site/src/content/docs/admin/connector-policy.md). Needed with
+# config.connectors.enabled: set exactly one of configMap and rules, or the
+# chart refuses to render (without rules every connector call would be
+# denied). Both are ignored with connectors off. The gateway mounts the
+# ConfigMap whole at /etc/javo-policy (config.connectors.policy.rulesDir,
+# unless you set that) and reads it again every 10 seconds, so a change to
+# the rules needs no restart.
+connectorPolicy:
+  # An existing ConfigMap in the release namespace whose keys are .rego
+  # files, such as one ArgoCD syncs from a GitOps repository.
+  configMap: ""
+  # File name to Rego source, rendered into ConfigMap javo-connector-policy,
+  # e.g. --set-file 'connectorPolicy.rules.greenhouse\.rego=greenhouse.rego'.
+  rules: {}
 
 # Platform config, rendered into ConfigMap javo-config and read by both the
 # controller and the gateway (see internal/config for every key).
@@ -755,6 +772,12 @@ config:
     # approve links are relative and /llms.txt and the device login use the
     # address the request came to.
     publicURL: ""
+  # Home opens on a chat with pi for a person who may use the pi chat
+  # template, and creates their chat app on the first message. Needs the
+  # agent model (ai.agent) or the person's own key. Off, Home is the Apps
+  # page.
+  chat:
+    enabled: true
   # Proposed changes wait this long for approval.
   plans:
     ttl: 10m

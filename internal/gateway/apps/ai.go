@@ -276,7 +276,7 @@ func (a *aiAPI) draftTemplates(u authz.Principal, all []model.Template) []ai.Dra
 	var tpls []ai.DraftTemplate
 	for i := range all {
 		t := &all[i]
-		if t.Spec.JobOnly || !authz.Decide(u, roles, authz.ActUseTemplate, authz.Object{Template: t}).Allowed {
+		if t.Spec.JobOnly || t.Spec.Hidden || !authz.Decide(u, roles, authz.ActUseTemplate, authz.Object{Template: t}).Allowed {
 			continue
 		}
 		tpls = append(tpls, ai.DraftTemplate{Name: t.Name, DisplayName: t.Spec.DisplayName, Kind: t.Spec.Kind,

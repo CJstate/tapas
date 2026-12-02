@@ -5,14 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net/http"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nebari-dev/javo/internal/actions"
 	"github.com/nebari-dev/javo/internal/connectors"
-	"github.com/nebari-dev/javo/internal/gateway/problem"
 	"github.com/nebari-dev/javo/internal/plans"
+	"github.com/nebari-dev/javo/internal/reasons"
 )
 
 // argumentsParam is the proposal's parameter that holds the call's
@@ -28,21 +27,34 @@ const (
 	urlParam       = "url"
 )
 
+// agentParam is the proposal's parameter that records the agent that
+// proposed the call (policy.Agent as JSON), so the policy is told of it
+// again when the owner's approval applies the call.
+const agentParam = "agent"
+
 // Action is the connector-call catalog action (D18): planning a write
 // repeats the call's checks and asks the policy, and applying an approved
 // one checks again and forwards exactly the stored arguments once.
 // callerOf is who the API request in ctx comes from: the agent's token
 // when it proposes, the owner's browser session when they approve.
-func (b *Broker) Action(callerOf func(context.Context) connectors.Caller) actions.Action {
-	return &action{b: b, callerOf: callerOf}
+func (b *Broker) Action(callerOf func(context.Context) connectors.Caller) *CallAction {
+	return &CallAction{b: b, callerOf: callerOf}
 }
 
-type action struct {
+// CallAction is the connector-call catalog action.
+type CallAction struct {
 	b        *Broker
 	callerOf func(context.Context) connectors.Caller
 }
 
-func (a *action) Info() actions.Info {
+// PlanAudit names what a plan of p acts on in the audit log: the connector
+// by its short name, and the tool in the detail.
+func (a *CallAction) PlanAudit(p actions.Proposal) plans.Audit {
+	slug, tool, _ := connectors.SplitTool(p.Target)
+	return plans.Audit{Kind: "connector", Name: slug, Owner: p.Owner, Detail: map[string]string{"tool": tool}}
+}
+
+func (a *CallAction) Info() actions.Info {
 	return actions.Info{ID: actions.ConnectorCall, Summary: "Call a connector's tool that changes things", Hidden: true}
 }
 
@@ -51,7 +63,7 @@ func (a *action) Info() actions.Info {
 // space removed and are otherwise kept byte for byte, in their order; an
 // object naming a field twice is refused, since the review could not show
 // which one the connector takes.
-func (a *action) Plan(ctx context.Context, p actions.Proposal) (actions.Planned, error) {
+func (a *CallAction) Plan(ctx context.Context, p actions.Proposal) (actions.Planned, error) {
 	c := a.newCall(ctx, phasePlan, p)
 	res := a.b.run(ctx, c)
 	if res == nil && p.Owner != "" && p.Owner != c.caller.Principal.ID {
@@ -61,32 +73,60 @@ func (a *action) Plan(ctx context.Context, p actions.Proposal) (actions.Planned,
 	if res == nil {
 		var ok bool
 		if changes, ok = changesOf(c.args); !ok {
-			res = errorResult(c, outcomeToolError, "Give each argument once, in a JSON object of at most 64 KiB.")
+			res = errorResult(c, outcomeToolError, reasons.Msg(reasons.MsgConnectorArgumentsInvalid))
 		}
 	}
-	if r, ok := ctx.Value(planReportKey{}).(*planReport); ok {
-		r.outcome, r.policy = c.outcome, c.policy
+	if res == nil {
+		c.outcome = outcomeProposed
+	}
+	// Asked through the plans API, not through /mcp (where propose writes
+	// the row), the row is the decision's only record: no plan is made
+	// without it.
+	switch r, ok := ctx.Value(planReportKey{}).(*planReport); {
+	case ok:
+		r.outcome, r.decision = c.outcome, c.decision
+	case res == nil && plans.WhenStored(ctx, a.auditStored(ctx, c)):
+		// Audited once the plan is stored, naming it.
+	case a.b.appendRow(ctx, c) != nil:
+		return actions.Planned{}, &Refusal{Kind: RefusedUnavailable, Message: serverError}
 	}
 	if res != nil {
 		return actions.Planned{}, refusal(c, res)
 	}
 	var args bytes.Buffer
-	_ = json.Compact(&args, c.args) // checked by resolve
+	_ = json.Compact(&args, c.args)             // checked by resolve
+	agent, _ := json.Marshal(agentOf(c.caller)) // strings and a bool: cannot fail
 	return actions.Planned{
 		Proposal: actions.Proposal{
 			Action: actions.ConnectorCall, Target: p.Target, Owner: c.caller.Principal.ID,
-			Params: map[string]string{argumentsParam: args.String(), connectorParam: c.conn.ID, urlParam: c.conn.URL},
+			Params: map[string]string{argumentsParam: args.String(), connectorParam: c.conn.ID, urlParam: c.conn.URL, agentParam: string(agent)},
 		},
 		TargetName: c.conn.Name, Summary: c.conn.Name + ": " + c.tool, Changes: changes,
 		Destructive: destructive(c.mode, c.listed),
 	}, nil
 }
 
+// auditStored writes c's row once its plan has been stored, naming the
+// plan, or as failed when it was not stored.
+func (a *CallAction) auditStored(ctx context.Context, c *call) func(id string, err error) error {
+	return func(id string, err error) error {
+		if err != nil {
+			c.outcome = outcomeUpstreamError
+		} else {
+			c.plan = id
+		}
+		if a.b.appendRow(ctx, c) != nil {
+			return &Refusal{Kind: RefusedUnavailable, Message: serverError}
+		}
+		return nil
+	}
+}
+
 // Apply makes the approved call p for its owner: the checks again, the
 // policy in the apply phase (anything but allow refuses), the connection's
 // token, then the stored arguments forwarded once. Its audit row names the
 // plan. A tool error from the connector fails the plan.
-func (a *action) Apply(ctx context.Context, p actions.Proposal) error {
+func (a *CallAction) Apply(ctx context.Context, p actions.Proposal) error {
 	c := a.newCall(ctx, phaseApply, p)
 	c.plan = plans.ApplyingID(ctx)
 	res := a.b.identify(ctx, c)
@@ -104,15 +144,15 @@ func (a *action) Apply(ctx context.Context, p actions.Proposal) error {
 		return nil
 	case outcomeToolError:
 		// The connector's own words could hold anything: not passed on.
-		return problem.New(http.StatusUnprocessableEntity, "The connector answered that the call failed.")
+		return &Refusal{Kind: RefusedRejected, Message: reasons.Msg(reasons.MsgConnectorCallFailed)}
 	}
 	return refusal(c, res)
 }
 
-func (a *action) newCall(ctx context.Context, ph phase, p actions.Proposal) *call {
+func (a *CallAction) newCall(ctx context.Context, ph phase, p actions.Proposal) *call {
 	return &call{
 		phase: ph, caller: a.callerOf(ctx), name: p.Target, args: json.RawMessage(p.Params[argumentsParam]), started: a.b.c.Now(),
-		approved: approvedConnector{ID: p.Params[connectorParam], URL: p.Params[urlParam]},
+		approved: approvedConnector{ID: p.Params[connectorParam], URL: p.Params[urlParam]}, proposer: p.Params[agentParam],
 	}
 }
 
@@ -160,7 +200,36 @@ func changesOf(args json.RawMessage) ([]actions.Change, bool) {
 	return out, err == io.EOF
 }
 
-// refusal is res, how c ended, as the API answers it.
+// Refusal is a connector call a plan or its apply did not make: Kind says
+// why, and the API answers with the status that matches it; Message is the
+// catalog text the person sees.
+type Refusal struct {
+	Kind    Refused
+	Message string
+}
+
+func (r *Refusal) Error() string { return r.Message }
+
+// Refused is the kind of a Refusal.
+type Refused int
+
+const (
+	// RefusedUnavailable is the connector, or Tapas, failing.
+	RefusedUnavailable Refused = iota
+	// RefusedForbidden is a token or the policy that may not make the call.
+	RefusedForbidden
+	// RefusedNotFound is no such tool for this person.
+	RefusedNotFound
+	// RefusedChanged is a connector changed since the call was asked.
+	RefusedChanged
+	// RefusedNotConnected is a person who has not connected the connector.
+	RefusedNotConnected
+	// RefusedRejected is a call refused as it stands: bad arguments, or the
+	// connector's tool answering that it failed.
+	RefusedRejected
+)
+
+// refusal is res, how c ended, as a Refusal.
 func refusal(c *call, res *sdk.CallToolResult) error {
 	text := serverError
 	if res != nil && len(res.Content) == 1 {
@@ -168,18 +237,18 @@ func refusal(c *call, res *sdk.CallToolResult) error {
 			text = t.Text
 		}
 	}
-	status := http.StatusBadGateway
+	kind := RefusedUnavailable
 	switch c.outcome {
 	case outcomeDeniedToken, outcomeDeniedPolicy:
-		status = http.StatusForbidden
+		kind = RefusedForbidden
 	case outcomeDeniedAuthz:
-		status = http.StatusNotFound
+		kind = RefusedNotFound
 	case outcomeConnectorChanged:
-		status = http.StatusConflict
+		kind = RefusedChanged
 	case outcomeNotConnected:
-		status = http.StatusConflict
+		kind = RefusedNotConnected
 	case outcomeToolError:
-		status = http.StatusUnprocessableEntity
+		kind = RefusedRejected
 	}
-	return problem.New(status, text)
+	return &Refusal{Kind: kind, Message: text}
 }

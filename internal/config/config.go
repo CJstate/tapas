@@ -57,6 +57,8 @@ type Platform struct {
 	MCP MCPCfg `json:"mcp"`
 	// Connectors lets agents reach vendors' MCP servers through Tapas.
 	Connectors ConnectorsCfg `json:"connectors"`
+	// Chat is the chat with pi that Home opens on (/api/chat); on by default.
+	Chat ChatCfg `json:"chat"`
 	// Agents configures what coding-agent apps may be allowed to do.
 	Agents AgentsCfg `json:"agents"`
 	// Plans configures proposed changes waiting for approval.
@@ -360,7 +362,28 @@ type ConnectorsCfg struct {
 	// reached at over plain http and at a private address: in-cluster MCP
 	// servers. Every other connector address must be https and public.
 	InternalHosts []string `json:"internalHosts,omitempty"`
+	// Policy is the rules every connector call is checked against.
+	Policy ConnectorPolicyCfg `json:"policy"`
 }
+
+// ConnectorPolicyCfg says where the connector policy's rules are.
+type ConnectorPolicyCfg struct {
+	// RulesDir is an absolute directory of Rego files (a ConfigMap mount in
+	// the chart), read again when it changes. Required with connectors on:
+	// with no rules loaded every connector call is denied.
+	RulesDir string `json:"rulesDir,omitempty"`
+}
+
+// ChatCfg configures the chat with pi that Home opens on. On by default:
+// a person chats when they may use a template of kind chat. Off, Home is
+// the Apps page, GET /api/chat/status answers enabled: false, and every
+// other /api/chat route answers 404.
+type ChatCfg struct {
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// IsEnabled reports whether chat is on.
+func (c ChatCfg) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // AgentsCfg configures coding-agent apps (templates of category agents).
 type AgentsCfg struct {
@@ -963,6 +986,9 @@ func (p Platform) Validate() error {
 	}
 	if p.Connectors.Enabled && !p.MCP.Enabled {
 		bad("connectors", "enabled needs mcp.enabled: agents reach connectors only through the MCP endpoint")
+	}
+	if p.Connectors.Enabled && !filepath.IsAbs(p.Connectors.Policy.RulesDir) {
+		bad("connectors.policy.rulesDir", "%q is not an absolute directory: connectors need the rules every call is checked against", p.Connectors.Policy.RulesDir)
 	}
 	for i, h := range p.Connectors.InternalHosts {
 		if h == "" || strings.ContainsAny(h, ":/@?# \t") {

@@ -37,14 +37,18 @@ func (b *Broker) propose(ctx context.Context, c *call) *sdk.CallToolResult {
 	p, err := c.caller.Propose(context.WithValue(ctx, planReportKey{}, planned), actions.Proposal{
 		Action: actions.ConnectorCall, Target: c.name, Params: map[string]string{argumentsParam: string(c.args)},
 	})
-	if planned.policy != "" {
-		c.policy = planned.policy
+	// The read phase's decision stays when it is what made the call a
+	// plan, unless planning denied it.
+	if c.decision.Effect == "" || planned.decision.Effect == policy.Deny {
+		c.decision = planned.decision
 	}
 	var refused *connectors.ProposalRefused
 	switch {
 	case errors.As(err, &refused):
+		// Planning's outcome when its checks refused; a call they passed was
+		// refused after, when its plan was not stored.
 		outcome := planned.outcome
-		if outcome == "" {
+		if outcome == "" || outcome == outcomeProposed {
 			outcome = outcomeToolError
 		}
 		return errorResult(c, outcome, refused.Text)
@@ -59,10 +63,10 @@ func (b *Broker) propose(ctx context.Context, c *call) *sdk.CallToolResult {
 }
 
 // planReport is how planning a call proposed by propose ended: its outcome
-// when the checks refused it, and the policy's effect when it was asked.
+// when the checks refused it, and the policy's decision when it was asked.
 type planReport struct {
-	outcome string
-	policy  policy.Effect
+	outcome  string
+	decision policy.Decision
 }
 
 type planReportKey struct{}

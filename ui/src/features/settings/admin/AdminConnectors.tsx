@@ -93,7 +93,7 @@ function draftFrom(e: CatalogEntry | null): Draft {
  */
 function withTools(d: Draft, tools: AdminConnector['tools']): Draft {
   const modes = { ...d.modes }
-  for (const t of tools ?? []) modes[t.name] ??= t.readOnlyHint ? 'read' : DEFAULT_MODE
+  for (const t of tools ?? []) if (!Object.hasOwn(modes, t.name)) modes[t.name] = t.readOnlyHint ? 'read' : DEFAULT_MODE
   return { ...d, modes }
 }
 
@@ -154,7 +154,7 @@ function ToolModes({
   const add = () => {
     const n = name.trim()
     if (!n) return
-    if (!(n in modes)) onChange({ ...modes, [n]: DEFAULT_MODE })
+    if (!Object.hasOwn(modes, n)) onChange({ ...modes, [n]: DEFAULT_MODE })
     setName('')
   }
   return (
@@ -196,7 +196,7 @@ function ToolModes({
                     <td>
                       <Segmented
                         label={n}
-                        value={(modes[n] as ToolMode | undefined) ?? DEFAULT_MODE}
+                        value={Object.hasOwn(modes, n) ? (modes[n] as ToolMode) : DEFAULT_MODE}
                         options={[...TOOL_MODES]}
                         onChange={(v) => onChange({ ...modes, [n]: v })}
                       />
@@ -277,8 +277,8 @@ function ConnectorForm({
   /** Each connector's redirect address is this followed by its slug. */
   redirectPrefix?: string
   onDone: () => void
-  /** A save found the connector changed: the page says so, and the form is made again from the fresh copy. */
-  onConflict: (msg: string) => void
+  /** A save at rev found the connector changed: the page says so, and makes the form again from the fresh copy. */
+  onConflict: (msg: string, rev?: string) => void
 }) {
   const create = useCreateConnector()
   const update = useUpdateConnector()
@@ -290,7 +290,11 @@ function ConnectorForm({
   const [secret, setSecret] = useState('')
   // The connector as a tool refresh answered it: newer tools and rev than existing.
   const [fresh, setFresh] = useState<AdminConnector>()
-  const cur = fresh ?? existing
+  // The connector as the form was opened. Its rev is what a save sends, so a
+  // change saved meanwhile (the row's switch, a first sign-in) answers a
+  // conflict instead of being overwritten, and what was typed stays.
+  const [opened] = useState(existing)
+  const cur = fresh ?? opened
   const reload = useReloadConnectors()
   const done = () => {
     // The list still has the rev from before the refresh.
@@ -307,7 +311,7 @@ function ConnectorForm({
     if (cur)
       update.mutate(
         { id: cur.id, body: inputOf(d, secret, cur.rev) },
-        { onSuccess: done, onError: (err) => isConflict(err) && onConflict(problemText(err)) },
+        { onSuccess: done, onError: (err) => isConflict(err) && onConflict(problemText(err), cur.rev) },
       )
     else create.mutate(inputOf(d, secret), { onSuccess: onDone })
   }
@@ -490,8 +494,13 @@ function connectionsOf(c: AdminConnector): { text: string; tone: 'ok' | 'warn' |
 function ConnectorRow({ c, onEdit, onError }: { c: AdminConnector; onEdit: () => void; onError: (msg: string) => void }) {
   const update = useUpdateConnector()
   const conn = connectionsOf(c)
-  const turn = (enabled: boolean) =>
+  const turn = (enabled: boolean) => {
+    // Turning on a connector whose sign-in server moved trusts the new
+    // server and disconnects everyone: the form says so and asks for the
+    // secret, so the switch opens it instead of saving at once.
+    if (enabled && c.oauth.serverMoved) return onEdit()
     update.mutate({ id: c.id, body: inputOf({ ...draftOf(c), enabled }, '', c.rev) }, { onError: (err) => onError(problemText(err)) })
+  }
   return (
     <tr>
       <th scope="row">
@@ -550,6 +559,11 @@ export function AdminConnectors() {
   const q = useConnectors(admin)
   const cat = useConnectorCatalog(admin)
   const [open, setOpenState] = useState<Open>(null)
+  // The open form is made again only after a save that conflicted, once the
+  // list holds a newer rev than the one that save sent; any other change to
+  // the connector leaves it, and what was typed, alone.
+  const [conflictedRev, setConflictedRev] = useState<string>()
+  const [formGen, setFormGen] = useState(0)
   // A save that failed outside the form: a change someone else made first, or a switch in the list.
   const [notice, setNotice] = useState('')
   const setOpen = (o: Open) => {
@@ -562,6 +576,10 @@ export function AdminConnectors() {
   const list = q.data
   const redirectPrefix = cat.data?.redirectUriPrefix
   const editing = open?.kind === 'edit' ? list.find((c) => c.id === open.id) : undefined
+  if (editing && conflictedRev !== undefined && editing.rev !== conflictedRev) {
+    setConflictedRev(undefined)
+    setFormGen((g) => g + 1)
+  }
   const close = () => setOpen(null)
   const rows = listRows(list, cat.data?.items ?? [])
   return (
@@ -590,12 +608,15 @@ export function AdminConnectors() {
       {editing && (
         <div className="section-sm">
           <ConnectorForm
-            key={editing.rev}
+            key={`${editing.id}:${formGen}`}
             start={withTools(draftOf(editing), editing.tools)}
             existing={editing}
             redirectPrefix={redirectPrefix}
             onDone={close}
-            onConflict={setNotice}
+            onConflict={(msg, rev) => {
+              setNotice(msg)
+              setConflictedRev(rev)
+            }}
           />
         </div>
       )}

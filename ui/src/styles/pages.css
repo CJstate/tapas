@@ -439,18 +439,23 @@ a.btn{text-decoration:none}
 .select-trigger[data-placeholder]{color:var(--text-3)}
 .select-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .select-chev{display:grid;flex:none;color:var(--text-2);transition:transform .12s ease}
-.select-trigger[data-state="open"] .select-chev{transform:rotate(180deg)}
-.select-pop{z-index:60;min-width:var(--radix-select-trigger-width);max-width:min(480px,calc(100vw - 16px));max-height:min(320px,var(--radix-select-content-available-height));overflow:hidden;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--radius-sm);box-shadow:var(--shadow-lg);font-size:var(--fs-sm)}
-.select-pop[data-state="open"]{animation:select-in .12s ease}
+.select-trigger[data-popup-open] .select-chev{transform:rotate(180deg)}
+.select-pos{z-index:60;outline:none}
+.select-pop{min-width:var(--anchor-width);max-width:min(480px,calc(100vw - 16px));max-height:min(320px,var(--available-height));overflow-y:auto;overscroll-behavior:contain;outline:none;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--radius-sm);box-shadow:var(--shadow-lg);font-size:var(--fs-sm)}
+.select-pop[data-open]{animation:select-in .12s ease}
 @keyframes select-in{from{opacity:0;transform:translateY(-4px)}}
-@media (prefers-reduced-motion:reduce){.select-pop[data-state="open"]{animation:none}}
+@media (prefers-reduced-motion:reduce){.select-pop[data-open]{animation:none}}
+/* Base UI's rule for the class it puts on the list, kept here because the page policy refuses its inline <style> (CSPProvider in main.tsx). */
+.base-ui-disable-scrollbar{scrollbar-width:none}.base-ui-disable-scrollbar::-webkit-scrollbar{display:none}
 .select-list{padding:4px}
 .select-item{position:relative;display:flex;align-items:center;gap:8px;min-height:36px;padding:7px 34px 7px 10px;border-radius:7px;cursor:pointer;outline:none;user-select:none}
 .select-item[data-highlighted]{background:var(--surface-2)}
-.select-item[data-state="checked"]{font-weight:500}
+.select-item[data-selected]{font-weight:500}
 .select-item[data-disabled]{opacity:.45;cursor:not-allowed}
 .select-check{position:absolute;right:10px;display:grid;color:var(--accent-text)}
-.select-scroll{display:grid;place-items:center;height:22px;color:var(--text-2);cursor:default}
+.select-scroll{position:absolute;left:1px;right:1px;z-index:1;display:grid;place-items:center;height:22px;background:var(--surface);color:var(--text-2);cursor:default}
+.select-scroll[data-direction="up"]{top:1px;border-radius:var(--radius-sm) var(--radius-sm) 0 0}
+.select-scroll[data-direction="down"]{bottom:1px;border-radius:0 0 var(--radius-sm) var(--radius-sm)}
 .select-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:30px;height:30px;display:grid;place-items:center;border:0;background:transparent;color:var(--text-2);cursor:pointer;border-radius:7px}
 .picker-menu.scroll{max-height:280px;overflow-y:auto}
 .combo .picker-menu{top:100%}
@@ -653,3 +658,52 @@ p.sub.con-setup{margin:0 0 16px}
 .con-callback{display:flex;flex-direction:column;gap:16px;max-width:640px}
 .atable .col-act .btn + .btn{margin-left:8px}
 .con-tools-line{overflow-wrap:anywhere}
+
+/* Home is the chat: the main column fills the window under the slim header, with no page padding. */
+.app-col:has(>.main-chat){display:flex;flex-direction:column;height:100dvh}
+.main.main-chat{flex:1;min-height:0;max-width:none;padding:0;display:flex;flex-direction:column}
+.top-chat .chat-new{display:inline-flex;align-items:center;gap:6px}
+.top-chat .chat-title{min-width:0;font-weight:600;color:var(--text)}
+.chat{flex:1;min-height:0;display:flex;flex-direction:column}
+/* No conversation: the greeting and the composer in the middle of the screen. */
+.chat-empty{justify-content:center;gap:28px;padding:16px}
+.chat-hello{margin:0;text-align:center;font-size:var(--fs-2xl);font-weight:600}
+.chat-log{flex:1;min-height:0}
+/* The message column has a capped width; the background fills the window. */
+.chat-column{width:100%;max-width:780px;margin-inline:auto;padding:24px 16px}
+.chat-dock{width:100%;max-width:780px;margin-inline:auto;padding:0 16px 16px;display:grid;gap:12px;view-transition-name:chat-composer}
+.chat-empty .chat-dock{padding-bottom:0}
+/* The composer: Tapas's field focus on the whole box (as .input), none on the text area inside it, and room around the text. */
+.chat-composer [data-slot=input-group]{border-color:var(--border-strong);border-radius:var(--radius)}
+.chat-composer [data-slot=input-group]:focus-within{border-color:var(--accent);box-shadow:none;outline:2px solid color-mix(in srgb,var(--accent) 30%,transparent)}
+.chat-composer textarea:focus-visible{outline:none}
+/* Links in a reply are in Tapas's link color (Streamdown draws them as buttons, in ink). */
+.chat-log [data-streamdown=link]{color:var(--accent-text)}
+.chat-composer textarea{padding:16px 18px 4px;font-size:var(--fs-md);line-height:1.5}
+.chat-composer [data-align=block-end]{padding:8px 12px 12px 18px}
+.chat-start{padding:16px;display:grid;gap:12px}
+.chat-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.top-chat .chat-past{display:inline-flex;align-items:center;gap:6px}
+/* Past conversations: a sheet at the right edge, over a dimmed page. */
+.chat-history{top:0;bottom:0;left:auto;right:0;translate:none;width:min(380px,100vw);max-width:none;height:100dvh;border-radius:0;
+  display:flex;flex-direction:column;gap:12px;align-content:start;padding:20px 16px;background:var(--surface);color:var(--text);
+  box-shadow:var(--shadow-lg);overflow-y:auto;transition:transform var(--duration-base) var(--ease-emphasized)}
+.chat-history[data-starting-style],.chat-history[data-ending-style]{transform:translateX(100%)}
+@media (prefers-reduced-motion:reduce){.chat-history{transition:none}}
+.chat-history-title{font-size:var(--fs-lg);font-weight:600;margin:0;padding-right:48px}
+.chat-history [data-slot=dialog-close]{top:16px;right:16px}
+/* The page behind a dialog is dimmed as under Tapas's own overlays, not blurred. */
+[data-slot=dialog-overlay]{background:var(--scrim);backdrop-filter:none}
+.chat-history-note{display:grid;gap:12px;justify-items:start}
+.chat-history-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.chat-history-list a{display:grid;gap:2px;padding:10px 12px;border-radius:var(--radius-sm);color:var(--text)}
+.chat-history-list a:hover{background:var(--hover)}
+.chat-history-list a[aria-current=page]{background:var(--accent-soft);color:var(--accent-text)}
+/* Streamdown's code and table actions, spaced as Tapas's controls: 8px between buttons, and the code header as tall as the action bar laid over it, so the bar keeps 8px from the code. */
+.chat-log [data-streamdown=table-wrapper]>div:first-child{gap:8px}
+.chat-log [data-streamdown=code-block-header]{height:40px}
+@media (max-width:760px){.top-chat .chat-title,.top-chat .chat-past-label{display:none}}
+/* The first message: the composer glides from the middle to the bottom (shell.ts withTransition). */
+::view-transition-group(chat-composer){animation-duration:var(--duration-slow);animation-timing-function:var(--ease-emphasized)}
+::view-transition-old(root),::view-transition-new(root){animation-duration:var(--duration-base);animation-timing-function:var(--ease-standard)}
+@media (prefers-reduced-motion:reduce){::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none}}

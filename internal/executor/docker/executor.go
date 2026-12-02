@@ -92,7 +92,8 @@ type internals struct {
 }
 
 // NewExecutor makes an Executor on the daemon behind o.Client and adopts the
-// workloads an earlier one left running there. It refuses a daemon that
+// workloads an earlier one left running there, putting the gateway back on
+// their networks. It refuses a daemon that
 // does not answer or is too old (ErrTooOld), a runtime the daemon does
 // not know, and a gateway container that does not exist.
 func NewExecutor(ctx context.Context, o Options) (*Executor, error) {
@@ -142,6 +143,10 @@ func build(ctx context.Context, o Options, in internals) (*Executor, error) {
 	x := &Executor{
 		Supervisor: supervise.New(supervise.Config{Engine: eng, Every: in.every, Dial: in.dial}),
 		eng:        eng, close: cancel, in: in,
+	}
+	if err := Rejoin(ctx, eng.c, eng.gateway); err != nil {
+		x.Close()
+		return nil, fmt.Errorf("docker executor: %w", err)
 	}
 	if err := x.Supervisor.Adopt(ctx); err != nil {
 		x.Close()

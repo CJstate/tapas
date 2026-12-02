@@ -16,6 +16,7 @@ func TestConnectorMessagesAreInCatalogAndTakeTheirArguments(t *testing.T) {
 		MsgConnectorSessionOnly, MsgConnectorChangeSessionOnly, MsgConnectorChanged, MsgConnectorSlugInvalid, MsgConnectorNameInvalid,
 		MsgConnectorScopesInvalid, MsgConnectorGroupsInvalid, MsgConnectorToolModesInvalid,
 		MsgConnectorEndpointsPaired, MsgConnectorCatalogUnknown, MsgConnectorServerMoved,
+		MsgConnectorArgumentsInvalid, MsgConnectorNoAnswer, MsgConnectorCallFailed,
 	}
 	for _, c := range plain {
 		if Msg(c) == Msg(MsgInvalidRequest) {

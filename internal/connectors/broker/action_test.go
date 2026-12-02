@@ -6,19 +6,22 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
-
-	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/nebari-dev/javo/internal/actions"
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/authz"
 	"github.com/nebari-dev/javo/internal/connectors"
+	"github.com/nebari-dev/javo/internal/connectors/broker"
 	"github.com/nebari-dev/javo/internal/connectors/client"
 	"github.com/nebari-dev/javo/internal/connectors/connectorstest"
 	"github.com/nebari-dev/javo/internal/connectors/policy"
 	"github.com/nebari-dev/javo/internal/connectors/registry"
+	"github.com/nebari-dev/javo/internal/plans"
+	"github.com/nebari-dev/javo/internal/reasons"
+	"github.com/nebari-dev/javo/internal/store"
 )
 
 // as is the connector-call action acting for c.
@@ -43,13 +46,14 @@ func proposal(args string) actions.Proposal {
 	return actions.Proposal{Action: actions.ConnectorCall, Target: "fake__post", Params: map[string]string{"arguments": args}}
 }
 
-func status(t *testing.T, err error) int {
+// kind is why the broker refused, from its typed refusal.
+func kind(t *testing.T, err error) broker.Refused {
 	t.Helper()
-	var se huma.StatusError
-	if !errors.As(err, &se) {
-		t.Fatalf("error %v has no status", err)
+	var r *broker.Refusal
+	if !errors.As(err, &r) {
+		t.Fatalf("error %v is not a refusal", err)
 	}
-	return se.GetStatus()
+	return r.Kind
 }
 
 // Planning a call checks it and shows every argument as it will be sent,
@@ -93,27 +97,27 @@ func TestPlanningRepeatsTheCallsChecks(t *testing.T) {
 		o      options
 		caller connectors.Caller
 		p      actions.Proposal
-		want   int
+		want   broker.Refused
 	}{
-		{"outside the groups", options{}, bob, proposal(`{}`), http.StatusNotFound},
-		{"an app's token", options{}, app, proposal(`{}`), http.StatusForbidden},
-		{"a browser session", options{}, owner(), proposal(`{}`), http.StatusForbidden},
-		{"unknown tool", options{}, writer(), actions.Proposal{Action: actions.ConnectorCall, Target: "fake__nope"}, http.StatusNotFound},
-		{"another owner", options{}, writer(), actions.Proposal{Action: actions.ConnectorCall, Target: "fake__post", Owner: "bob"}, http.StatusNotFound},
-		{"not an object", options{}, writer(), proposal(`[1]`), http.StatusUnprocessableEntity},
-		{"a field twice", options{}, writer(), proposal(`{"text":"hi","text":"bye"}`), http.StatusUnprocessableEntity},
-		{"policy denies", options{policy: denyAll{&seen}}, writer(), proposal(`{}`), http.StatusForbidden},
+		{"outside the groups", options{}, bob, proposal(`{}`), broker.RefusedNotFound},
+		{"an app's token", options{}, app, proposal(`{}`), broker.RefusedForbidden},
+		{"a browser session", options{}, owner(), proposal(`{}`), broker.RefusedForbidden},
+		{"unknown tool", options{}, writer(), actions.Proposal{Action: actions.ConnectorCall, Target: "fake__nope"}, broker.RefusedNotFound},
+		{"another owner", options{}, writer(), actions.Proposal{Action: actions.ConnectorCall, Target: "fake__post", Owner: "bob"}, broker.RefusedNotFound},
+		{"not an object", options{}, writer(), proposal(`[1]`), broker.RefusedRejected},
+		{"a field twice", options{}, writer(), proposal(`{"text":"hi","text":"bye"}`), broker.RefusedRejected},
+		{"policy denies", options{policy: denyAll{&seen}}, writer(), proposal(`{}`), broker.RefusedForbidden},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, tc.o)
 			_, err := as(f, tc.caller).Plan(ctx, tc.p)
-			if got := status(t, err); got != tc.want {
-				t.Fatalf("status %d (%v), want %d", got, err, tc.want)
+			if got := kind(t, err); got != tc.want {
+				t.Fatalf("refused %v (%v), want %v", got, err, tc.want)
 			}
 		})
 	}
-	if seen.Phase != policy.PhasePropose || !seen.Write || seen.Tool != "post" {
+	if seen.Phase != policy.PhasePropose || seen.Where.Mode != "write" || seen.Where.Tool != "post" || seen.Approval != nil {
 		t.Fatalf("policy saw %+v", seen)
 	}
 }
@@ -134,11 +138,190 @@ func TestApplyingSendsTheStoredArgumentsOnce(t *testing.T) {
 	if len(calls) != 1 || calls[0].Tool != "post" || calls[0].Bearer != bearer || string(calls[0].Arguments) != pl.Params["arguments"] {
 		t.Fatalf("calls %+v", calls)
 	}
-	rows := callRows(t, f.db)
+	r := planThenApply(t, f.db)
 	var d map[string]any
-	if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != "ok" || d["mode"] != "write" || d["policy"] != "allow" ||
-		rows[0].Actor != "alice" || !rows[0].Allowed {
+	if json.Unmarshal(r.Detail, &d) != nil || d["outcome"] != "ok" || d["mode"] != "write" || d["policy"] != "allow" ||
+		r.Actor != "alice" || !r.Allowed {
+		t.Fatalf("row %+v", r)
+	}
+}
+
+// recording allows every call and keeps what it was asked.
+type recording struct {
+	mu   sync.Mutex
+	seen []policy.Input
+}
+
+func (r *recording) Check(_ context.Context, in policy.Input) (policy.Decision, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seen = append(r.seen, in)
+	return policy.Decision{Effect: policy.Allow, Rules: []string{}, Revision: "rev-1"}, nil
+}
+
+// Applying asks the policy as the plan's owner with the approval, and names
+// the agent that proposed the call, as stored with the plan: an agent the
+// rules deny cannot get a call made by having it approved.
+func TestApplyingTellsThePolicyWhoProposedAndThatItIsApproved(t *testing.T) {
+	t.Parallel()
+	r := &recording{}
+	f := newFixture(t, options{policy: r})
+	agent := writer()
+	agent.Token.App = &token.App{Namespace: "ns", Name: "helper-1", Short: "helper"}
+	agent.AgentApp, agent.Agent = true, "helper"
+	pl, err := as(f, agent).Plan(ctx, proposal(`{"text":"hello"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := as(f, owner()).Apply(ctx, pl.Proposal); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.seen) != 2 {
+		t.Fatalf("asked %d times: %+v", len(r.seen), r.seen)
+	}
+	planned, applied := r.seen[0], r.seen[1]
+	wantAgent := policy.Agent{Name: "helper", App: "helper-1", Token: "t-1"}
+	if planned.Phase != policy.PhasePropose || planned.Agent != wantAgent || planned.Approval != nil {
+		t.Fatalf("planning saw %+v", planned)
+	}
+	if applied.Phase != policy.PhaseApply || applied.Agent != wantAgent || applied.Approval == nil || applied.Approval.By != "alice" ||
+		applied.Who.Person != "alice" || string(applied.What.Arguments) != `{"text":"hello"}` || applied.Where != planned.Where {
+		t.Fatalf("applying saw %+v (approval %+v)", applied, applied.Approval)
+	}
+	// The agent cannot choose what the apply is told: the param is the
+	// planner's, whatever the proposal carried.
+	p := proposal(`{}`)
+	p.Params["agent"] = `{"name":"someone-else"}`
+	pl, err = as(f, agent).Plan(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := as(f, owner()).Apply(ctx, pl.Proposal); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.seen[len(r.seen)-1].Agent; got != wantAgent {
+		t.Fatalf("applying saw agent %+v", got)
+	}
+}
+
+// A plan whose record of the proposing agent cannot be read is not made:
+// the policy could not be told who asked for it.
+func TestApplyingAnUnreadableProposerDenies(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, options{})
+	pl, err := as(f, writer()).Plan(ctx, proposal(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range []string{"{not json", ""} {
+		pl.Params["agent"] = agent
+		if err := as(f, owner()).Apply(ctx, pl.Proposal); err == nil || len(f.fake.Calls()) != 0 {
+			t.Fatalf("agent %q applied: %v, calls %v", agent, err, f.fake.Calls())
+		}
+		var d map[string]any
+		if r := callRows(t, f.db)[0]; json.Unmarshal(r.Detail, &d) != nil || d["outcome"] != "denied_policy" || r.Allowed {
+			t.Fatalf("agent %q row %+v", agent, r)
+		}
+	}
+}
+
+// A plan asked for through the API whose audit row cannot be written is
+// not made: the row is the decision's only record.
+func TestPlanningWithoutAnAuditRowIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, options{audit: brokenAudit{}})
+	pctx := plans.Proposing(ctx)
+	pl, err := as(f, writer()).Plan(pctx, proposal(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &plans.Service{DB: f.db}
+	if _, err := svc.Create(pctx, "alice", plans.SourcePalette, plans.Requester{}, pl); kind(t, err) != broker.RefusedUnavailable {
+		t.Fatalf("stored: %v", err)
+	}
+	if pending, err := svc.Pending(ctx, "alice"); err != nil || len(pending) != 0 {
+		t.Fatalf("pending %+v, %v", pending, err)
+	}
+}
+
+// A plan asked for through the API is audited once it is stored, naming
+// it; one that could not be stored is audited as failed.
+func TestPlanningThroughTheAPIAuditsThePlan(t *testing.T) {
+	t.Parallel()
+	for _, stored := range []bool{true, false} {
+		f := newFixture(t, options{})
+		pctx := plans.Proposing(ctx)
+		pl, err := as(f, writer()).Plan(pctx, proposal(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows := callRows(t, f.db); len(rows) != 0 {
+			t.Fatalf("audited before the plan was stored: %+v", rows)
+		}
+		cctx := pctx
+		if !stored {
+			var cancel context.CancelFunc
+			cctx, cancel = context.WithCancel(pctx)
+			cancel()
+		}
+		p, err := (&plans.Service{DB: f.db}).Create(cctx, "alice", plans.SourcePalette, plans.Requester{}, pl)
+		if (err == nil) != stored {
+			t.Fatalf("stored %v: %v", stored, err)
+		}
+		want := map[string]any{"outcome": "upstream_error", "plan": nil}
+		if stored {
+			want = map[string]any{"outcome": "proposed", "plan": plans.StoredID(p.ID)}
+		}
+		rows := callRows(t, f.db)
+		var d map[string]any
+		if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != want["outcome"] || d["plan"] != want["plan"] {
+			t.Fatalf("stored %v: rows %+v", stored, rows)
+		}
+	}
+}
+
+// planThenApply is the row of an apply, the newest of exactly two: the
+// plan's row, then the apply's.
+func planThenApply(t *testing.T, db *store.Store) store.AuditEvent {
+	t.Helper()
+	rows := callRows(t, db)
+	var d map[string]any
+	if len(rows) != 2 || json.Unmarshal(rows[1].Detail, &d) != nil || d["outcome"] != "proposed" {
 		t.Fatalf("rows %+v", rows)
+	}
+	return rows[0]
+}
+
+// A plan asked for through the API, not through /mcp, is audited with the
+// policy's decision too: allowed or denied.
+func TestPlanningThroughTheAPIIsAudited(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		policy  policy.Checker
+		outcome string
+		effect  string
+		allowed bool
+	}{
+		{"allowed", decided{policy.Decision{Effect: policy.Allow, Revision: "rev-1"}}, "proposed", "allow", true},
+		{"held", decided{policy.Decision{Effect: policy.RequireApproval, Rules: []string{"Held"}, Revision: "rev-1"}}, "proposed", "require_approval", true},
+		{"denied", decided{policy.Decision{Effect: policy.Deny, Reason: "No.", Rules: []string{"Never"}, Revision: "rev-1"}}, "denied_policy", "deny", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, options{policy: tc.policy})
+			pctx := plans.Proposing(ctx)
+			if pl, err := as(f, writer()).Plan(pctx, proposal(`{}`)); err == nil {
+				if _, err := (&plans.Service{DB: f.db}).Create(pctx, "alice", plans.SourcePalette, plans.Requester{}, pl); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rows := callRows(t, f.db)
+			var d map[string]any
+			if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != tc.outcome || d["policy"] != tc.effect ||
+				d["policyRevision"] != "rev-1" || rows[0].Allowed != tc.allowed || rows[0].Actor != "alice" {
+				t.Fatalf("rows %+v", rows)
+			}
+		})
 	}
 }
 
@@ -208,8 +391,8 @@ func TestApplyingChecksAgain(t *testing.T) {
 			t.Fatalf("applied: %v, calls %v", err, f.fake.Calls())
 		}
 		var d map[string]any
-		if rows := callRows(t, f.db); len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != "denied_policy" {
-			t.Fatalf("rows %+v", rows)
+		if r := planThenApply(t, f.db); json.Unmarshal(r.Detail, &d) != nil || d["outcome"] != "denied_policy" {
+			t.Fatalf("row %+v", r)
 		}
 	})
 	t.Run("approval is not enough", func(t *testing.T) {
@@ -242,6 +425,9 @@ func TestAToolErrorFailsThePlan(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "channel not found") || len(f.fake.Calls()) != 1 {
 		t.Fatalf("applied: %v", err)
 	}
+	if kind(t, err) != broker.RefusedRejected || err.Error() != reasons.Msg(reasons.MsgConnectorCallFailed) {
+		t.Fatalf("refusal %v", err)
+	}
 }
 
 // An approved call the connector may have made but whose answer did not
@@ -252,14 +438,17 @@ func TestAnApprovedCallWithNoAnswerMayHaveActed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, outcome, says string
-		knob                func(*connectorstest.Connector)
+		// timeout is short only where the case waits it out; the size case
+		// gets seconds so a busy machine never times out before the check.
+		timeout time.Duration
+		knob    func(*connectorstest.Connector)
 	}{
-		{"timeout", "timeout", "did not answer in time", func(c *connectorstest.Connector) { c.Hang(true) }},
-		{"too large", "upstream_error", "too large", func(c *connectorstest.Connector) { c.Oversize(client.MaxResult + 1) }},
+		{"timeout", "timeout", "did not answer in time", 200 * time.Millisecond, func(c *connectorstest.Connector) { c.Hang(true) }},
+		{"too large", "upstream_error", "too large", 10 * time.Second, func(c *connectorstest.Connector) { c.Oversize(client.MaxResult + 1) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t, options{forwarder: &client.Client{HTTP: &http.Client{}, CallTimeout: 200 * time.Millisecond}})
+			f := newFixture(t, options{forwarder: &client.Client{HTTP: &http.Client{}, CallTimeout: tc.timeout}})
 			pl, err := as(f, writer()).Plan(ctx, proposal(`{}`))
 			if err != nil {
 				t.Fatal(err)
@@ -271,8 +460,8 @@ func TestAnApprovedCallWithNoAnswerMayHaveActed(t *testing.T) {
 				t.Fatalf("applied: %v", err)
 			}
 			var d map[string]any
-			if rows := callRows(t, f.db); len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != tc.outcome {
-				t.Fatalf("rows %+v", rows)
+			if r := planThenApply(t, f.db); json.Unmarshal(r.Detail, &d) != nil || d["outcome"] != tc.outcome {
+				t.Fatalf("row %+v", r)
 			}
 		})
 	}

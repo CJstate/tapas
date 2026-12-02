@@ -305,3 +305,28 @@ func TestConnectorOAuthStatesAreSingleUse(t *testing.T) {
 		t.Fatalf("TakeOAuthState of a swept state = %v", err)
 	}
 }
+
+// A connection with no person is never stored, and a stray one is never
+// read: every connection is one person's own.
+func TestConnectorConnectionsHaveAPerson(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	c := createConnector(t, s, "fake")
+	conns := s.ConnectorConnections()
+	if _, err := conns.Put(ctx, alice, store.ConnectorConnection{ConnectorID: c.ID, Subject: "", ConnectedBy: "alice", Resource: c.URL},
+		c.SignInBinding(), sealedTokens("a", "")); err == nil {
+		t.Fatal("Put with no person stored a connection")
+	}
+	storetest.Exec(t, s, `INSERT INTO connector_connections (id, connector_id, subject, connected_by, resource, access_sealed,
+		scopes, status, refreshing_until, rev, created_at, updated_at) VALUES ('k-1', ?, '', 'alice', ?, ?, '[]', 'active', 0, 'r-1', 0, 0)`,
+		c.ID, c.URL, []byte("sealed"))
+	if _, err := conns.Get(ctx, c.ID, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("Get of a stray connection with no person = %v, want ErrNotFound", err)
+	}
+	if all, err := conns.ForConnector(ctx, c.ID); err != nil || len(all) != 0 {
+		t.Fatalf("ForConnector = %+v, %v; want the stray row left out", all, err)
+	}
+	if all, err := conns.ForSubject(ctx, ""); err != nil || len(all) != 0 {
+		t.Fatalf("ForSubject(\"\") = %+v, %v; want nothing", all, err)
+	}
+}

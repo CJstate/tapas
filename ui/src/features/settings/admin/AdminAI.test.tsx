@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderApp, type Call } from '../../../test/api'
 import { adminMe, me } from '../../../test/fixtures'
+import { choose } from '../../../test/select'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -32,8 +33,7 @@ const saved = {
 }
 
 async function pick(field: string, option: string) {
-  await userEvent.click(screen.getByRole('combobox', { name: field }))
-  await userEvent.click(screen.getByRole('option', { name: option }))
+  await choose(screen.getByRole('combobox', { name: field }), option)
 }
 
 function api(view: object, put: (c: Call) => object = () => saved) {

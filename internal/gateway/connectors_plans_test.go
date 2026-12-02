@@ -200,6 +200,19 @@ func TestADisabledConnectorFailsItsPlans(t *testing.T) {
 	}
 }
 
+// A tool error on an approved call fails the approval with the catalog's
+// words, never the connector's own.
+func TestAToolErrorFailsTheApproval(t *testing.T) {
+	t.Parallel()
+	f := newWritesFixture(t)
+	id := f.propose(t, "propose", map[string]any{"text": "hello"})
+	f.fake.ToolError(true)
+	w := f.Do("POST", "/api/plans/"+id+"/approve", "", f.alice)
+	if w.Code != http.StatusUnprocessableEntity || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgConnectorCallFailed) {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+}
+
 // A read-only token cannot propose a write: nothing is stored and the
 // connector is not reached. The connector-call action is hidden, so it is
 // no propose tool of its own.
@@ -217,5 +230,23 @@ func TestAReadTokenCannotProposeAWrite(t *testing.T) {
 	w := f.Do("GET", "/api/plans", "", f.alice)
 	if list := apitest.Decode[[]apitest.PlanJSON](t, w); len(list) != 0 || len(f.fake.Calls()) != 0 {
 		t.Fatalf("plans %+v, calls %v", list, f.fake.Calls())
+	}
+}
+
+// A connector write proposed straight to the plans API, not through /mcp,
+// is audited naming the plan it became.
+func TestAWriteProposedThroughThePlansAPINamesItsPlan(t *testing.T) {
+	t.Parallel()
+	f := newWritesFixture(t)
+	tok := f.NewToken(f.alice, `{"name":"agent","scope":"propose"}`).Token
+	body := `{"source":"mcp:agent","proposal":{"action":"connector-call","target":"fake__post","params":{"arguments":"{}"}}}`
+	w := f.Bearer("POST", "/api/plans", body, tok, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("propose: %d %s", w.Code, w.Body)
+	}
+	id := apitest.Decode[apitest.PlanJSON](t, w).ID
+	got := rows(t, f, "connector.call")
+	if len(got) != 1 || detail(t, got[0])["outcome"] != "proposed" || detail(t, got[0])["plan"] != plans.StoredID(id) {
+		t.Fatalf("connector.call rows %+v", got)
 	}
 }

@@ -2,14 +2,17 @@ package oauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	"github.com/nebari-dev/javo/internal/connectors"
@@ -147,7 +150,7 @@ func (s *Service) discover(ctx context.Context, mcpURL string) (connectors.AuthS
 	if connectors.CheckURL(issuer, s.c.InternalHosts) != nil {
 		return connectors.AuthServer{}, failed
 	}
-	asm, err := auth.GetAuthServerMetadata(ctx, issuer, s.c.HTTP)
+	asm, err := s.authServerMetadata(ctx, issuer)
 	if err != nil || asm == nil || asm.Issuer == "" || asm.AuthorizationEndpoint == "" || asm.TokenEndpoint == "" {
 		return connectors.AuthServer{}, failed
 	}
@@ -173,13 +176,98 @@ func (s *Service) resourceMetadata(ctx context.Context, mcpURL string) *oauthex.
 		if connectors.CheckURL(u, s.c.InternalHosts) != nil {
 			continue
 		}
-		// It checks that the metadata's resource is exactly mcpURL, so a
-		// token is asked for the address it will be sent to.
-		if prm, err := oauthex.GetProtectedResourceMetadata(ctx, u, mcpURL, s.c.HTTP); err == nil {
-			return prm
+		// The metadata's resource must be exactly mcpURL (RFC 9728 section
+		// 3.3), so a token is asked for the address it will be sent to.
+		var prm oauthex.ProtectedResourceMetadata
+		if found, err := s.getMetadata(ctx, u, &prm); err == nil && found && prm.Resource == mcpURL {
+			return &prm
 		}
 	}
 	return nil
+}
+
+// authServerMetadata is the RFC 8414 (or OpenID) metadata of issuer, from
+// the first of its well-known addresses that has one; nil when none has.
+// Its issuer must be issuer (a trailing slash aside, as the MCP SDK
+// compares).
+func (s *Service) authServerMetadata(ctx context.Context, issuer string) (*oauthex.AuthServerMeta, error) {
+	for _, u := range authServerMetadataURLs(issuer) {
+		var asm oauthex.AuthServerMeta
+		found, err := s.getMetadata(ctx, u, &asm)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		if strings.TrimSuffix(asm.Issuer, "/") != strings.TrimSuffix(issuer, "/") {
+			return nil, fmt.Errorf("oauth: metadata issuer %q is not %q", asm.Issuer, issuer)
+		}
+		return &asm, nil
+	}
+	return nil, nil
+}
+
+// authServerMetadataURLs are where issuer's metadata may be, in the order
+// the MCP authorization spec gives: RFC 8414 and OpenID with the path
+// inserted, then OpenID with the path appended.
+func authServerMetadataURLs(issuer string) []string {
+	u, err := url.Parse(issuer)
+	if err != nil {
+		return nil
+	}
+	path := strings.Trim(u.Path, "/")
+	at := func(p string) string {
+		v := *u
+		v.Path, v.RawPath = p, ""
+		return v.String()
+	}
+	if path == "" {
+		return []string{at("/.well-known/oauth-authorization-server"), at("/.well-known/openid-configuration")}
+	}
+	return []string{
+		at("/.well-known/oauth-authorization-server/" + path),
+		at("/.well-known/openid-configuration/" + path),
+		at("/" + path + "/.well-known/openid-configuration"),
+	}
+}
+
+// maxMetadata caps one metadata document.
+const maxMetadata = 1 << 20
+
+// getMetadata reads the JSON metadata document at u into v. The address
+// passes the connector URL rules (https, or plain http on an internal
+// host) and is fetched with the guarded client, so an in-cluster
+// connector is discovered like any other; the MCP SDK's own fetch allows
+// plain http on loopback only. found is false when u answers 4xx: there is
+// no document there.
+func (s *Service) getMetadata(ctx context.Context, u string, v any) (found bool, err error) {
+	if err := connectors.CheckURL(u, s.c.InternalHosts); err != nil {
+		return false, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := s.c.HTTP.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer res.Body.Close()
+	switch {
+	case res.StatusCode >= 400 && res.StatusCode < 500:
+		return false, nil
+	case res.StatusCode != http.StatusOK:
+		return false, fmt.Errorf("oauth: metadata answered %d", res.StatusCode)
+	}
+	if mt, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		return false, errors.New("oauth: metadata is not JSON")
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxMetadata)).Decode(v); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // metadataURLs are where the MCP server's metadata may be: the address its

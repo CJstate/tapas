@@ -16,7 +16,11 @@ mcp:
   enabled: true
 connectors:
   enabled: true
+  policy:
+    rulesDir: /etc/javo-policy
 ```
+
+Every connector call is checked against your organisation's rules, the `.rego` files in `policy.rulesDir` (an absolute directory, required with connectors on; the Helm chart mounts the rules there and sets it for you). Without rules every call is denied. See [Connector policy](/admin/connector-policy/) for writing, testing and loading them.
 
 Connectors need the gateway's sessions key to survive restarts (`--sessions-key-secret`, which the chart sets): the OAuth client secrets and people's tokens are encrypted with it. The gateway refuses to start with connectors on and a key made at start.
 
@@ -28,7 +32,7 @@ Connectors need the gateway's sessions key to survive restarts (`--sessions-key-
 2. At the vendor, create an OAuth app and give it the **redirect address** the form shows. Each connector has its own address, `https://<tapas host>/settings/connections/callback/<short name>`; the vendor must have it exactly.
 3. Paste the OAuth client id and secret. The secret is never shown again; leave the field empty to keep it. Some servers (such as Notion's) register a client themselves: leave both empty.
 4. Choose the **allowed groups**. `*` means every member; an empty list means nobody. Being a platform admin does not let you use a connector.
-5. Mark each tool **read**, **write** or **off**. Reads run straight away; writes (and any tool not marked) become a request the person approves in the browser; off tools are not offered. **Refresh tools** reads the server's current list, signed in with your own account, so connect yours first.
+5. Mark each tool **read**, **write** or **off**. Reads run once the [connector policy](/admin/connector-policy/) allows them (its rules can also deny a read or hold it for approval); writes (and any tool not marked) become a request the person approves in the browser; off tools are not offered. **Refresh tools** reads the server's current list, signed in with your own account, so connect yours first.
 
 Every person connects their own account in **Settings, Connected accounts**, and their agents act as them at the vendor. There is no account an admin connects for everyone.
 
@@ -44,7 +48,7 @@ connectors:
   internalHosts: [mcp-greenhouse.tapas.svc]
 ```
 
-Tapas sends such a server the person's token with each call; the server keeps nothing.
+A listed host may use plain `http`, and Tapas finds its sign-in service the same way as for a public one: from the server's OAuth metadata, which may name an authorization server on another listed host. Tapas sends such a server the person's token with each call; the server keeps nothing.
 
 Not yet done: a NetworkPolicy so that in-cluster connectors accept traffic only from the gateway (it needs NetworkPolicy enforced on the cluster).
 

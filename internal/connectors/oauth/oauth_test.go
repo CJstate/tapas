@@ -3,6 +3,8 @@ package oauth_test
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -589,5 +591,74 @@ func TestTheAuthorizationServerIsPinnedAtTheFirstSignIn(t *testing.T) {
 	}
 	if s := f.get(t).OAuth.Server; s == nil || s.Issuer != other.URL || s.Moved {
 		t.Fatalf("pinned after the save %+v", s)
+	}
+}
+
+// An in-cluster connector and its authorization server on plain http under
+// names listed in connectors.internalHosts (not loopback, the one case the
+// MCP SDK's own discovery allows) are discovered and signed in to.
+func TestDiscoveryOfAnInternalHostByName(t *testing.T) {
+	t.Parallel()
+	as := connectorstest.NewAuthServer(t)
+	mcp := connectorstest.NewOAuthConnector(t, as)
+	// Each fake answers under an in-cluster style name; the client dials
+	// that name to the fake's loopback port.
+	names := map[string]string{}
+	rename := func(raw, name string) string {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[name+":"+u.Port()] = u.Host
+		u.Host = name + ":" + u.Port()
+		return u.String()
+	}
+	as.URL = rename(as.URL, "auth.connectors.svc")
+	mcp.URL = rename(mcp.URL, "mcp-x.connectors.svc")
+	mcp.Advertise(as.URL)
+	mcp.HideMetadataHint(true)
+	internal := []string{"auth.connectors.svc", "mcp-x.connectors.svc"}
+	dial := &net.Dialer{}
+	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if to, ok := names[addr]; ok {
+			return dial.DialContext(ctx, network, to)
+		}
+		return nil, errors.New("not a test host: " + addr)
+	}}}
+
+	db := storetest.New(t)
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := registry.New(registry.Config{DB: db, Seal: key, InternalHosts: internal})
+	conn, err := reg.Create(ctx, alice, registry.Input{
+		Slug: "fake", Name: "Fake", URL: mcp.URL, Enabled: true,
+		ClientID: connectorstest.ClientID, ClientSecret: connectorstest.ClientSecret, AllowedGroups: []string{"*"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := oauth.New(oauth.Config{DB: db, Seal: key, Clients: reg, HTTP: hc, InternalHosts: internal, PublicURL: publicURL, Now: time.Now})
+	u, err := svc.Start(ctx, alice, conn, "alice")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !strings.HasPrefix(u, as.URL+"/authorize?") {
+		t.Fatalf("authorize address %s, want one at %s", u, as.URL)
+	}
+	// The browser's side: reach the fake's authorize page on loopback.
+	parsed, _ := url.Parse(u)
+	parsed.Host = names[parsed.Host]
+	back, err := as.Authorize(parsed.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := svc.Complete(ctx, "alice", "fake", back.Get("state"), back.Get("code"), back.Get("iss"))
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if !as.Valid(g.Tokens.Access, mcp.URL) {
+		t.Fatal("the access token is not one the vendor issued for the connector")
 	}
 }

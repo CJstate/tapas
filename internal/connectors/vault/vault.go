@@ -46,6 +46,10 @@ func (Tokens) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, redacted) }
 type Grant struct {
 	Connector connectors.Connector
 	Tokens    Tokens
+	// Revoke revokes a token with the OAuth client the tokens were issued
+	// to, which still works when an admin replaced the client meanwhile;
+	// nil when the server has no revocation endpoint.
+	Revoke RevokeToken
 }
 
 // OAuth reaches a connector's authorization server.
@@ -78,6 +82,8 @@ const (
 	WaitFor = 10 * time.Second
 	// RevokeTimeout bounds revocation, which is best effort.
 	RevokeTimeout = 5 * time.Second
+	// auditTimeout bounds one audit row written after a revoke.
+	auditTimeout = 5 * time.Second
 )
 
 // Config wires a Vault. DB and Seal are required.
@@ -352,7 +358,8 @@ func (v *Vault) Delete(ctx context.Context, actor model.Actor, c connectors.Conn
 // them all (c removed, or its address, endpoints or client changed). The
 // func it returns is run once that change is saved: it revokes each token
 // read, as Delete does (best effort), and puts each person's disconnect on
-// the audit log with how revocation went. The rows are the change's to
+// the audit log with how revocation went. Each revoke and each audit row is
+// bounded on its own and runs on after the request has ended. The rows are the change's to
 // delete, in its own transaction.
 func (v *Vault) Revoker(ctx context.Context, c connectors.Connector) (func(context.Context, model.Actor), error) {
 	rows, err := v.c.DB.ConnectorConnections().ForConnector(ctx, c.ID)
@@ -368,10 +375,13 @@ func (v *Vault) Revoker(ctx context.Context, c connectors.Connector) (func(conte
 		who, via := store.ActorStrings(actor)
 		for _, row := range rows {
 			detail, _ := json.Marshal(map[string]string{"revoke": v.revoke(ctx, c, row, rt, rtErr)})
-			if err := v.c.DB.Audit().Append(ctx, store.AuditEvent{
+			actx, cancel := afterRequest(ctx, auditTimeout)
+			err := v.c.DB.Audit().Append(actx, store.AuditEvent{
 				Actor: who, Via: via, Action: "connector.disconnect", ObjectKind: "connector", ObjectName: c.Slug,
 				ObjectID: c.ID, ObjectOwner: row.Subject, Allowed: true, Detail: detail,
-			}); err != nil {
+			})
+			cancel()
+			if err != nil {
 				slog.Error("audit a connector disconnect", "connector", c.Slug, "err", err)
 			}
 		}
@@ -403,14 +413,21 @@ func (v *Vault) revoke(ctx context.Context, c connectors.Connector, row store.Co
 	if err != nil {
 		return "skipped"
 	}
+	return revokeTokens(ctx, c.Slug, rt, rtErr, refresh, access)
+}
+
+// revokeTokens revokes refresh, then access, with rt (which failed with
+// rtErr), skipping an empty one, within RevokeTimeout and whether or not
+// ctx has ended. It says how it went: ok, failed or none.
+func revokeTokens(ctx context.Context, slug string, rt RevokeToken, rtErr error, refresh, access string) string {
 	switch {
 	case errors.Is(rtErr, ErrNoRevocation):
 		return "none"
 	case rtErr != nil:
-		slog.Warn("revoke a connector token", "connector", c.Slug, "err", rtErr)
+		slog.Warn("revoke a connector token", "connector", slug, "err", rtErr)
 		return "failed"
 	}
-	ctx, cancel := context.WithTimeout(ctx, RevokeTimeout)
+	ctx, cancel := afterRequest(ctx, RevokeTimeout)
 	defer cancel()
 	outcome := "ok"
 	for _, t := range []struct{ token, hint string }{{refresh, "refresh_token"}, {access, "access_token"}} {
@@ -422,7 +439,7 @@ func (v *Vault) revoke(ctx context.Context, c connectors.Connector, row store.Co
 		case errors.Is(err, ErrNoRevocation):
 			return "none"
 		case err != nil:
-			slog.Warn("revoke a connector token", "connector", c.Slug, "err", err)
+			slog.Warn("revoke a connector token", "connector", slug, "err", err)
 			outcome = "failed"
 		}
 	}
@@ -471,4 +488,25 @@ func RunStateJanitor(ctx context.Context, db *store.Store, every time.Duration) 
 			}
 		}
 	}
+}
+
+// Discard revokes the tokens of a sign-in that is not kept as a connection
+// (the person may no longer connect, or the connector changed during the
+// exchange), with g.Revoke, so the refresh token does not stay live at the
+// vendor. Best effort, as Delete; it runs on even when the request has
+// ended, and logs how it went.
+func (v *Vault) Discard(ctx context.Context, g Grant) {
+	outcome := "none"
+	if g.Revoke != nil {
+		outcome = revokeTokens(ctx, g.Connector.Slug, g.Revoke, nil, g.Tokens.Refresh, g.Tokens.Access)
+	}
+	slog.Info("connector.sign_in_discarded", "connector", g.Connector.Slug, "revoke", outcome)
+}
+
+// afterRequest is ctx without its cancellation, bounded by d. Revocation
+// and its audit rows run after the change that dropped the tokens, and
+// nothing retries them, so the request ending (a closed tab) must not cut
+// them short.
+func afterRequest(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), d)
 }

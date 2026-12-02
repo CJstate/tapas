@@ -34,19 +34,29 @@ type fakeOAuth struct {
 	refuse    bool
 	noRotate  bool
 	failRev   error
-	gate      chan struct{}
+	// failRefresh is a refusal that may pass (the server unreachable).
+	failRefresh error
+	gate        chan struct{}
+	// entered, when set, hears of each refresh that reached the gate.
+	entered chan struct{}
 }
 
 func (f *fakeOAuth) Refresh(_ context.Context, _ connectors.Connector, refresh string) (vault.Tokens, error) {
 	f.mu.Lock()
-	gate := f.gate
+	gate, entered := f.gate, f.entered
 	f.mu.Unlock()
 	if gate != nil {
+		if entered != nil {
+			entered <- struct{}{}
+		}
 		<-gate
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refreshes = append(f.refreshes, refresh)
+	if f.failRefresh != nil {
+		return vault.Tokens{}, f.failRefresh
+	}
 	if f.refuse {
 		return vault.Tokens{}, fmt.Errorf("refresh: %w", connectors.NewOAuthError("invalid_grant"))
 	}
@@ -59,7 +69,11 @@ func (f *fakeOAuth) Refresh(_ context.Context, _ connectors.Connector, refresh s
 }
 
 func (f *fakeOAuth) RevokerFor(context.Context, connectors.Connector) (vault.RevokeToken, error) {
-	return func(_ context.Context, token, hint string) error {
+	return func(ctx context.Context, token, hint string) error {
+		// Like a real request, a revoke on an ended context never arrives.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.revoked = append(f.revoked, hint+":"+token)
@@ -227,6 +241,89 @@ func TestRefreshWithoutRotationKeepsRefreshToken(t *testing.T) {
 
 // Two gateway replicas (two vaults over one database), each with several
 // callers, refresh one expired connection once.
+// The refresh branches that end without new tokens stored.
+func TestRefreshThatDoesNotStore(t *testing.T) {
+	t.Parallel()
+	expired := vault.Tokens{Access: "old", Refresh: "refresh-0", Expiry: time.Now().Add(-time.Minute)}
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, f *fixture)
+	}{
+		{"a failure that may pass keeps the connection and frees the claim", func(t *testing.T, f *fixture) {
+			f.oauth.mu.Lock()
+			f.oauth.failRefresh = errors.New("the server did not answer")
+			f.oauth.mu.Unlock()
+			if _, err := f.v.Token(ctx, f.conn, "alice"); err == nil || errors.Is(err, connectors.ErrNotConnected) {
+				t.Fatalf("Token = %v, want the refresh error, not not-connected", err)
+			}
+			f.oauth.mu.Lock()
+			f.oauth.failRefresh = nil
+			f.oauth.mu.Unlock()
+			// Freed: the next call refreshes at once rather than waiting out
+			// a claim (WaitFor) that nobody holds any more.
+			start := time.Now()
+			if got, err := f.v.Token(ctx, f.conn, "alice"); err != nil || got != "access-1" {
+				t.Fatalf("Token after it passed = %q, %v", got, err)
+			}
+			if d := time.Since(start); d > vault.WaitFor/2 {
+				t.Fatalf("the second Token took %v: the claim was not freed", d)
+			}
+		}},
+		{"the caller's context ends while another replica refreshes", func(t *testing.T, f *fixture) {
+			row, err := f.db.ConnectorConnections().Get(ctx, f.conn.ID, "alice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Another replica holds the claim and never finishes.
+			now := time.Now()
+			if won, err := f.db.ConnectorConnections().ClaimRefresh(ctx, row.ID, row.Rev, now, now.Add(vault.ClaimFor)); err != nil || !won {
+				t.Fatalf("claim: %v %v", won, err)
+			}
+			short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			if _, err := f.v.Token(short, f.conn, "alice"); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Token = %v, want the context's end", err)
+			}
+			if d := time.Since(start); d > vault.WaitFor/2 {
+				t.Fatalf("Token waited %v after its context ended", d)
+			}
+			if f.oauth.refreshCount() != 0 {
+				t.Fatalf("refreshed while another replica held the claim")
+			}
+		}},
+		{"the person connects again during the refresh", func(t *testing.T, f *fixture) {
+			f.oauth.mu.Lock()
+			f.oauth.gate, f.oauth.entered = make(chan struct{}), make(chan struct{}, 1)
+			f.oauth.mu.Unlock()
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.v.Token(ctx, f.conn, "alice")
+				done <- err
+			}()
+			<-f.oauth.entered // the refresh is under way
+			f.put(t, "alice", vault.Tokens{Access: "newer", Refresh: "refresh-new", Expiry: time.Now().Add(time.Hour)})
+			close(f.oauth.gate)
+			if err := <-done; !errors.Is(err, store.ErrConflict) {
+				t.Fatalf("Token = %v, want a conflict", err)
+			}
+			// The newer connection stays, untouched by the stale refresh.
+			if got, err := f.v.Token(ctx, f.conn, "alice"); err != nil || got != "newer" {
+				t.Fatalf("Token after = %q, %v, want the newer connection's token", got, err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.cfg.Poll = 10 * time.Millisecond
+			f.v = vault.New(f.cfg)
+			f.put(t, "alice", expired)
+			tc.run(t, f)
+		})
+	}
+}
+
 func TestConcurrentCallersRefreshOnce(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -384,6 +481,63 @@ func TestRevokerRevokesWhatItReadOnceTheRowsAreGone(t *testing.T) {
 	}
 	if !owners["alice"] || !owners["bob"] {
 		t.Fatalf("audited %v, want alice and bob", owners)
+	}
+}
+
+// The admin's request ending (a closed tab) does not stop the revokes or
+// their audit rows: the rows are already gone, so nothing would retry.
+func TestRevokerOutlivesTheRequest(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.put(t, "alice", vault.Tokens{Access: "a1", Refresh: "r1", Expiry: time.Now().Add(time.Hour)})
+	f.put(t, "bob", vault.Tokens{Access: "a2", Expiry: time.Now().Add(time.Hour)})
+	revoke, err := f.v.Revoker(ctx, f.conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, f.db, `DELETE FROM connector_connections`)
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	revoke(ended, alice)
+	got := strings.Join(f.oauth.revoked, ",")
+	for _, want := range []string{"refresh_token:r1", "access_token:a1", "access_token:a2"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("revoked %q, want %s among them", got, want)
+		}
+	}
+	events, err := f.db.Audit().List(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("%d audit rows, want 2", len(events))
+	}
+	for _, e := range events {
+		if e.Action != "connector.disconnect" || !strings.Contains(string(e.Detail), `"revoke":"ok"`) {
+			t.Fatalf("audit row = %+v %s", e, e.Detail)
+		}
+	}
+}
+
+// Tokens a sign-in got but that are not kept (the person may no longer
+// connect, or the connector changed meanwhile) are revoked, refresh token
+// first, even when the request has ended; nothing is stored.
+func TestDiscardRevokesTokensThatAreNotKept(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	revoke, err := f.oauth.RevokerFor(ctx, f.conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	f.v.Discard(ended, vault.Grant{Connector: f.conn, Revoke: revoke,
+		Tokens: vault.Tokens{Access: "a1", Refresh: "r1", Expiry: time.Now().Add(time.Hour)}})
+	if got := strings.Join(f.oauth.revoked, ","); got != "refresh_token:r1,access_token:a1" {
+		t.Fatalf("revoked %q, want the refresh then the access token", got)
+	}
+	if _, err := f.db.ConnectorConnections().Get(ctx, f.conn.ID, "alice"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a connection was stored: %v", err)
 	}
 }
 

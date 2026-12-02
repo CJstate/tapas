@@ -1,9 +1,8 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, useRoutes } from 'react-router'
 import { AppShell } from './AppShell'
 import { features } from '../features'
 import { AppDetail } from '../features/apps/AppDetail'
-import { Apps } from '../features/apps/Apps'
-import { Home } from '../features/home/Home'
 import { Login } from '../features/auth/Login'
 import { NewApp } from '../features/apps/NewApp'
 import { PlanPage } from '../features/ai/PlanPage'
@@ -22,6 +21,9 @@ import { Storage } from '../features/settings/admin/Storage'
 import { Usage } from '../features/settings/admin/Usage'
 import { Templates } from '../features/templates/Templates'
 
+// Home is the chat, so the Apps page is no longer the first screen: its own chunk.
+const Apps = lazy(() => import('../features/apps/Apps').then((m) => ({ default: m.Apps })))
+
 export function AppRoutes() {
   return useRoutes([
     { path: 'login', element: <Login /> },
@@ -33,8 +35,14 @@ export function AppRoutes() {
         </>
       ),
       children: [
-        { index: true, element: <Home /> },
-        { path: 'apps', element: <Apps /> },
+        {
+          path: 'apps',
+          element: (
+            <Suspense fallback={null}>
+              <Apps />
+            </Suspense>
+          ),
+        },
         { path: 'apps/new', element: <NewApp /> },
         { path: 'apps/:name', element: <AppDetail /> },
         { path: 'templates', element: <Templates /> },

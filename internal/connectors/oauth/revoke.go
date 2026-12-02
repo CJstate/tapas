@@ -37,9 +37,18 @@ func (s *Service) RevokerFor(ctx context.Context, c connectors.Connector) (vault
 	if err != nil {
 		return nil, err
 	}
+	return s.revokerWith(c, e, secret), nil
+}
+
+// revokerWith revokes a token at e with c's client id and secret as given;
+// nil when e has no revocation endpoint.
+func (s *Service) revokerWith(c connectors.Connector, e endpoints, secret string) vault.RevokeToken {
+	if e.revoke == "" {
+		return nil
+	}
 	return func(ctx context.Context, token, hint string) error {
 		return s.revoke(ctx, c, e, secret, token, hint)
-	}, nil
+	}
 }
 
 func (s *Service) revoke(ctx context.Context, c connectors.Connector, e endpoints, secret, token, hint string) error {

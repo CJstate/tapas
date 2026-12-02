@@ -26,7 +26,6 @@ func TestEvaluate(t *testing.T) {
 		reason string // empty: any non-empty reason
 	}{
 		{"allow passes", fixed{d: policy.Decision{Effect: policy.Allow}}, policy.Allow, "-"},
-		{"allow everything", policy.AllowAll{}, policy.Allow, "-"},
 		{"approval passes through", fixed{d: policy.Decision{Effect: policy.RequireApproval, Reason: "writes need a look"}}, policy.RequireApproval, "writes need a look"},
 		{"deny keeps its reason", fixed{d: policy.Decision{Effect: policy.Deny, Reason: "not on weekends"}}, policy.Deny, "not on weekends"},
 		{"deny without a reason gets one", fixed{d: policy.Decision{Effect: policy.Deny}}, policy.Deny, ""},
@@ -36,7 +35,7 @@ func TestEvaluate(t *testing.T) {
 		{"nil checker denies", nil, policy.Deny, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := policy.Evaluate(context.Background(), tc.c, policy.Input{Phase: policy.PhaseRead, Connector: "slack", Tool: "post_message"})
+			d := policy.Evaluate(context.Background(), tc.c, policy.Input{Phase: policy.PhaseRead, Where: policy.Where{Connector: "slack", Tool: "post_message"}})
 			if d.Effect != tc.effect {
 				t.Fatalf("effect %q, want %q", d.Effect, tc.effect)
 			}

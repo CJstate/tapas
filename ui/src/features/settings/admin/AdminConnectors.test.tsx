@@ -238,6 +238,35 @@ describe('Connectors (admin)', () => {
     expect(body(m, 'PUT').toolModes).toEqual({ list_channels: 'read', post_message: 'off', delete_channel: 'off' })
   })
 
+  it('adds a tool whose name is also an object property, such as constructor', async () => {
+    const m = api({ 'PUT /api/admin/connectors/c-2': (c: Call) => ({ body: { ...wiki, ...(c.body as object), rev: 'r-8' } }) })
+    renderApp('/settings/connectors')
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Wiki' }))
+    const form = await screen.findByRole('form', { name: 'Wiki' })
+    await userEvent.type(within(form).getByLabelText('Add a tool by name'), 'constructor')
+    await userEvent.click(within(form).getByRole('button', { name: 'Add tool' }))
+    expect(within(within(form).getByRole('table', { name: 'Tools' })).getByRole('radiogroup', { name: 'constructor' })).toBeTruthy()
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(m.count('PUT', '/api/admin/connectors/c-2')).toBe(1))
+    expect(body(m, 'PUT').toolModes).toEqual({ constructor: 'write' })
+  })
+
+  it('takes the read hint of a listed tool whose name is also an object property', async () => {
+    const odd = { ...wiki, tools: [{ name: 'constructor', description: 'Reads', readOnlyHint: true }] }
+    const m = api({
+      'GET /api/admin/connectors': { body: { items: [chat, odd] } },
+      'PUT /api/admin/connectors/c-2': (c: Call) => ({ body: { ...odd, ...(c.body as object), rev: 'r-8' } }),
+    })
+    renderApp('/settings/connectors')
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Wiki' }))
+    const form = await screen.findByRole('form', { name: 'Wiki' })
+    const tools = within(form).getByRole('table', { name: 'Tools' })
+    expect(within(tools).getByRole('radiogroup', { name: 'constructor' }).querySelector('[aria-checked="true"]')?.textContent).toBe('Read')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(m.count('PUT', '/api/admin/connectors/c-2')).toBe(1))
+    expect(body(m, 'PUT').toolModes).toEqual({ constructor: 'read' })
+  })
+
   it('says the tool list is empty until Tapas reads it from the server', async () => {
     api()
     renderApp('/settings/connectors')
@@ -263,6 +292,16 @@ describe('Connectors (admin)', () => {
       toolModes: {},
       rev: 'r-7',
     })
+  })
+
+  it('opens the form instead of turning on a connector whose sign-in server moved', async () => {
+    const moved = { ...chat, enabled: false, oauth: { ...chat.oauth, issuer: 'https://login.example.org', serverMoved: true } }
+    const m = api({ 'GET /api/admin/connectors': { body: { items: [moved, wiki] } } })
+    renderApp('/settings/connectors')
+    await userEvent.click(await screen.findByRole('switch', { name: 'Turn on Team chat' }))
+    const form = await screen.findByRole('form', { name: 'Team chat' })
+    expect(within(form).getByText(/Saving it turned on trusts the new sign-in server/)).toBeTruthy()
+    expect(m.count('PUT', '/api/admin/connectors/c-1')).toBe(0)
   })
 
   it('removes a connector after asking', async () => {
@@ -297,6 +336,33 @@ describe('Connectors (admin)', () => {
     await userEvent.click(within(fresh).getByRole('button', { name: 'Save' }))
     await vi.waitFor(() => expect(m.count('PUT', '/api/admin/connectors/c-1')).toBe(2))
     expect(body(m, 'PUT').rev).toBe('r-2')
+  })
+
+  it('keeps what was typed when the connector changes outside the form, and its save then asks to reload', async () => {
+    const turnedOff = { ...chat, rev: 'r-2', enabled: false }
+    const m = api({
+      'GET /api/admin/connectors': [{ body: { items: [chat, wiki] } }, { body: { items: [turnedOff, wiki] } }],
+      'PUT /api/admin/connectors/c-1': [
+        { body: turnedOff },
+        { status: 409, body: { status: 409, title: 'Someone else saved this connector in the meantime. Reload it and make your change again.' } },
+      ],
+    })
+    renderApp('/settings/connectors')
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Team chat' }))
+    const form = await screen.findByRole('form', { name: 'Team chat' })
+    const name = within(form).getByLabelText('Name')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Chat')
+    // The row's own switch saves the connector under a new rev.
+    await userEvent.click(screen.getByRole('switch', { name: 'Turn on Team chat' }))
+    await vi.waitFor(() => expect(m.count('GET', '/api/admin/connectors')).toBe(2))
+    await vi.waitFor(() => expect((screen.getByRole('switch', { name: 'Turn on Team chat' }) as HTMLButtonElement).getAttribute('aria-checked')).toBe('false'))
+    expect((within(screen.getByRole('form', { name: 'Team chat' })).getByLabelText('Name') as HTMLInputElement).value).toBe('Chat')
+    // Saved at the rev the form was opened at, so the change made meanwhile is not overwritten.
+    await userEvent.click(within(screen.getByRole('form', { name: 'Team chat' })).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(m.count('PUT', '/api/admin/connectors/c-1')).toBe(2))
+    expect(body(m, 'PUT').rev).toBe('r-1')
+    expect(await screen.findByText(/Someone else saved this connector/)).toBeTruthy()
   })
 
   it('says how many people connected each connector', async () => {

@@ -217,7 +217,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		outageGrace = oidc.OutageGrace.Duration
 	}
 	fp := on.fingerprinter
-	conns, err := wiring.Connectors(platform.Connectors, db, sessionsKey, on.sessionsKeyLasting, platform.MCP.PublicURL)
+	conns, err := wiring.Connectors(ctx, platform.Connectors, db, sessionsKey, on.sessionsKeyLasting, platform.MCP.PublicURL)
 	if err != nil {
 		return err
 	}
@@ -256,6 +256,11 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 	// One keeper for the API (create, start) and the app proxy, so they
 	// share its throttle.
 	nebi := wiring.NebiTokens(platform, db)
+	// Use of each app is kept in memory and written every
+	// activity.FlushEvery, never per request; the controller reads the
+	// latest any replica wrote. The app proxy and the chat routes record it.
+	used := activity.NewTracker(nil)
+	go used.Run(ctx, db.Apps(), activity.FlushEvery)
 	srv := gateway.NewServer(gateway.Config{
 		Cluster:           on.cluster,
 		Store:             db,
@@ -312,6 +317,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		MCP:             platform.MCP,
 		Connectors:      conns.Registry,
 		ConnectorTokens: connTokens,
+		ConnectorPolicy: conns.Policy,
 		ConnectorVault:  conns.Vault,
 		ConnectorSignIn: conns.SignIn,
 		ConnectorHTTP:   httpx.Guard{PublicOnly: true, Internal: platform.Connectors.InternalHosts}.Client(),
@@ -319,12 +325,9 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		DeviceLoginOff:  !platform.Auth.DeviceLogin.IsEnabled(),
 		Environments:    wiring.EnvironmentSource(platform),
 		NebiTokens:      nebi,
+		Activity:        used,
+		ChatOff:         !platform.Chat.IsEnabled(),
 	})
-	// Use of each app is kept in memory and written every
-	// activity.FlushEvery, never per request; the controller reads the
-	// latest any replica wrote.
-	used := activity.NewTracker(nil)
-	go used.Run(ctx, db.Apps(), activity.FlushEvery)
 	srv.Apps(proxy.New(proxy.Config{
 		Store: db, Sessions: sessions, Activity: used,
 		Exposure: exp, Roles: platform.Roles, URLs: platform.URLs, Sharing: platform.Sharing, Revalidator: revalidator,

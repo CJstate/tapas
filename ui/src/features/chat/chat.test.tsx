@@ -318,6 +318,33 @@ describe('Home is the chat', () => {
     expect(sent).toEqual([{ text: 'Delete old files' }])
   })
 
+  it('shows what was sent since, on reopening a conversation', async () => {
+    const saved: object[] = [asked, answered]
+    let reads = 0
+    api(running)
+    answerMessages(
+      () => 'Fried dough.',
+      (id) => {
+        reads++
+        return { id, messages: [...saved] }
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'And churros?{Enter}')
+    expect(await (await log()).findByText('Fried dough.')).toBeTruthy()
+    // Pi saves the exchange; the page leaves, then comes back.
+    saved.push({ ...asked, id: 'u2', parts: [{ type: 'text', text: 'And churros?' }] }, { ...answered, id: 'a2', parts: [{ type: 'text', text: 'Fried dough.', state: 'done' }] })
+    await userEvent.click(screen.getByRole('link', { name: 'New chat' }))
+    await waitFor(() => expect(location()).toBe('/'))
+    act(() => go(-1))
+    await waitFor(() => expect(location()).toBe(`/chat/${CONV}`))
+    const l = await log()
+    expect(await l.findByText('Fried dough.')).toBeTruthy()
+    expect(l.getByText('And churros?')).toBeTruthy()
+    expect(reads).toBe(2)
+  })
+
   it('stays in the conversation when a check of chat’s status fails', { timeout: 10_000 }, async () => {
     let down = false
     api(

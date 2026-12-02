@@ -211,11 +211,14 @@ export default function ChatSession({ id, first, onControls }: Props) {
     void app.ensure({ create: fresh })
   }, [app, fresh])
 
+  // Read each time the conversation opens: useChat starts empty on every
+  // open, and a copy kept from an earlier one lacks what was sent since.
   const history = useQuery({
     queryKey: ['chat', 'conversation', id],
     enabled: !fresh && ready,
     retry: false,
     staleTime: Infinity,
+    gcTime: 0,
     queryFn: async () => (await getChatConversation({ path: { id }, throwOnError: true })).data,
   })
   const [loaded, setLoaded] = useState(fresh)

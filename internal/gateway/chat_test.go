@@ -15,6 +15,7 @@ import (
 
 	"github.com/nebari-dev/javo/internal/activity"
 	"github.com/nebari-dev/javo/internal/auth/token"
+	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/gatewaytest"
@@ -597,6 +598,37 @@ func TestChatReplyNobodyFollowsKeepsTheAppInUse(t *testing.T) {
 	}
 	if n := strings.Count(strings.Join(b.requests(), "\n"), "GET /v1/replying"); n != 4 {
 		t.Errorf("the pod was asked %d times whether it replies, want 4 (the watch ends with the reply)", n)
+	}
+}
+
+// Following a reply counts against the person's open streams, as sending
+// one does: one person cannot hold the gateway's connections open without
+// end.
+func TestChatStreamsAreCappedPerPerson(t *testing.T) {
+	alice := apitest.LocalAlice()
+	b := newFakeBridge(t, alice)
+	f := apitest.New(t, apitest.Options{APILimits: config.APILimitsCfg{StreamsPerPerson: 1}, AppAddr: func(context.Context, workload.Ref, int32) (string, error) {
+		return strings.TrimPrefix(b.srv.URL, "http://"), nil
+	}}, chatTemplate(), chatApp(alice, "chat", "Running"))
+	b.stream, b.hold, b.following = chatReply, make(chan struct{}), chatReply
+	finish := sync.OnceFunc(func() { close(b.hold) })
+	defer finish()
+	c := f.LoginAlice()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.Do("POST", "/api/chat/conversations/"+chatConv+"/messages", `{"text":"hi"}`, c)
+	}()
+	waitUntil(t, func() bool { return len(b.requests()) == 1 })
+
+	w := f.Do("GET", "/api/chat/conversations/"+chatConv+"/stream", "", c)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Errorf("a second stream at the cap: %d %s", w.Code, w.Body)
+	}
+	finish()
+	<-done
+	if w := f.Do("GET", "/api/chat/conversations/"+chatConv+"/stream", "", c); w.Code != http.StatusOK {
+		t.Errorf("a stream once the first ended: %d %s", w.Code, w.Body)
 	}
 }
 

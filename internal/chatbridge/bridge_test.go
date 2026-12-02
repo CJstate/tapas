@@ -753,6 +753,9 @@ func TestAReplyIsFollowedFromANewRequest(t *testing.T) {
 	leave()
 	first.Body.Close()
 
+	if n := replyingNow(t, srv.URL); n != 1 {
+		t.Errorf("replying after the browser left: %d, want 1", n)
+	}
 	var h History
 	if code := get(t, base, &h); code != http.StatusOK {
 		t.Fatalf("history while replying: status %d", code)
@@ -797,6 +800,24 @@ func TestAReplyIsFollowedFromANewRequest(t *testing.T) {
 	if code := get(t, base, &after); code != http.StatusOK || after.Replying {
 		t.Errorf("history after the reply: status %d, replying %v", code, after.Replying)
 	}
+	if n := replyingNow(t, srv.URL); n != 0 {
+		t.Errorf("replying after the reply ended: %d, want 0", n)
+	}
+}
+
+// replyingNow is RouteReplying's count.
+func replyingNow(t *testing.T, url string) int {
+	t.Helper()
+	resp, err := http.Get(url + "/v1/replying")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var r Replying
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&r) != nil {
+		t.Fatalf("replying: status %d", resp.StatusCode)
+	}
+	return r.Replying
 }
 
 // The reply's message is added to the history when pi has not saved it yet.

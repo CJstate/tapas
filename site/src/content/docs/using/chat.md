@@ -23,7 +23,7 @@ Chat runs in an app of your own, **pi chat**, which Home creates. Opening Home s
 
 The chat app shows in Apps like any other app, with no **Open**: it has no page of its own, and its address refuses everyone. It is never shared, and you have one: creating a second is refused, since chat would not know which to use. To start over, delete it in Apps: your conversations stay, in your home folder, and a new chat app finds them.
 
-It stops when unused like your other apps. A reply that is streaming counts as use, however long it takes, so the app never stops in the middle of one. When it has stopped, the next message starts it again and is sent once it runs, and **Conversations** offers to start it. Each conversation is a pi session in `~/.pi/agent/chat-sessions`, apart from the terminal's, and pi works in the starter project's folder. Pi runs its tool calls without asking, as it does in the terminal.
+It stops when unused like your other apps. A reply that is streaming counts as use, however long it takes and whether or not a page shows it, so the app never stops in the middle of one. When it has stopped, the next message starts it again and is sent once it runs, and **Conversations** offers to start it. Each conversation is a pi session in `~/.pi/agent/chat-sessions`, apart from the terminal's, and pi works in the starter project's folder. Pi runs its tool calls without asking, as it does in the terminal.
 
 ## When something goes wrong
 

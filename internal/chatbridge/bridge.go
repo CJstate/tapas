@@ -42,6 +42,7 @@ const (
 	RouteSend     = "POST /v1/conversations/{id}/messages"
 	RouteStream   = "GET /v1/conversations/{id}/stream"
 	RouteStop     = "POST /v1/conversations/{id}/stop"
+	RouteReplying = "GET /v1/replying"
 	RouteHealth   = "GET /healthz"
 	StreamHeader  = "X-Vercel-Ai-Ui-Message-Stream"
 	StreamVersion = "v1"
@@ -83,6 +84,13 @@ type History struct {
 	// Replying is a reply streaming now. Messages then end with the
 	// message it answers, and RouteStream replays the reply from its start.
 	Replying bool `json:"replying,omitempty"`
+}
+
+// Replying is the answer of RouteReplying: how many replies are running
+// now. The gateway asks it to count a reply nobody follows as use of the
+// app, for "Stop when idle".
+type Replying struct {
+	Replying int `json:"replying"`
 }
 
 // Config configures New.
@@ -353,6 +361,7 @@ func (b *Bridge) Handler() http.Handler {
 	mux.HandleFunc(RouteSend, b.send)
 	mux.HandleFunc(RouteStream, b.stream)
 	mux.HandleFunc(RouteStop, b.stop)
+	mux.HandleFunc(RouteReplying, b.replying)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := b.cfg.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
@@ -526,6 +535,19 @@ func (b *Bridge) count(ctx context.Context, c *conv) int {
 		return -1
 	}
 	return len(Messages(data.Messages))
+}
+
+// replying answers how many replies are running now.
+func (b *Bridge) replying(w http.ResponseWriter, _ *http.Request) {
+	n := 0
+	b.mu.Lock()
+	for _, c := range b.convs {
+		if c.run != nil {
+			n++
+		}
+	}
+	b.mu.Unlock()
+	writeJSON(w, http.StatusOK, Replying{Replying: n})
 }
 
 func textOf(m Message) string {

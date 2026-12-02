@@ -16,6 +16,7 @@ import (
 	"github.com/nebari-dev/javo/internal/activity"
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
+	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/gatewaytest"
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/reasons"
@@ -46,6 +47,8 @@ type fakeBridge struct {
 	// hold, when set, keeps a message's stream open after its first event
 	// until it is closed.
 	hold chan struct{}
+	// replying is how many replies the pod says are running.
+	replying int
 }
 
 func newFakeBridge(t *testing.T, owner string) *fakeBridge {
@@ -63,6 +66,10 @@ func newFakeBridge(t *testing.T, owner string) *fakeBridge {
 			return
 		}
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/replying":
+			b.mu.Lock()
+			fmt.Fprintf(w, `{"replying":%d}`, b.replying)
+			b.mu.Unlock()
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream"):
 			if b.following == "" {
 				w.WriteHeader(http.StatusNoContent)
@@ -523,6 +530,88 @@ func TestChatReplyKeepsTheAppInUse(t *testing.T) {
 	}
 	finish()
 	<-done
+}
+
+// A reply goes on in the chat app when the browser leaves, and keeps the
+// app in use until it ends, though nobody follows it.
+func TestChatReplyNobodyFollowsKeepsTheAppInUse(t *testing.T) {
+	// Before the real clock, so what the pod reports is capped at this one.
+	now := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC)
+	var clock sync.Mutex
+	tick := func(d time.Duration) time.Time {
+		clock.Lock()
+		defer clock.Unlock()
+		now = now.Add(d)
+		return now
+	}
+	tracker := activity.NewTracker(func() time.Time { return tick(0) })
+	alice := apitest.LocalAlice()
+	b := newFakeBridge(t, alice)
+	f := apitest.New(t, apitest.Options{Activity: tracker, AppAddr: func(context.Context, workload.Ref, int32) (string, error) {
+		return strings.TrimPrefix(b.srv.URL, "http://"), nil
+	}}, chatTemplate(), chatApp(alice, "chat", "Running"))
+	b.stream, b.hold, b.replying = chatReply, make(chan struct{}), 1
+	defer close(b.hold)
+
+	// The browser sends, and leaves while the reply streams.
+	ctx, leave := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		doCtx(ctx, f, "POST", "/api/chat/conversations/"+chatConv+"/messages", `{"text":"hi"}`, f.LoginAlice())
+	}()
+	waitUntil(t, func() bool { return len(b.requests()) == 1 })
+	leave()
+	<-done
+
+	w := &seenWriter{seen: map[string]time.Time{}}
+	id := f.GetWorkspace(alice, "chat").ID
+	used := func() time.Time {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.seen[id]
+	}
+	for range 3 {
+		at := tick(time.Hour)
+		if err := tracker.Flush(context.Background(), w); err != nil {
+			t.Fatal(err)
+		}
+		if got := used(); !got.Equal(at) {
+			t.Fatalf("while the reply runs with nobody following, the app was last used at %v, want %v", got, at)
+		}
+	}
+
+	// The reply ends: the app is no longer used.
+	b.mu.Lock()
+	b.replying = 0
+	b.mu.Unlock()
+	last := used()
+	for range 2 {
+		tick(time.Hour)
+		if err := tracker.Flush(context.Background(), w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := used(); !got.Equal(last) {
+		t.Errorf("after the reply ended, the app was last used at %v, want %v", got, last)
+	}
+	if n := strings.Count(strings.Join(b.requests(), "\n"), "GET /v1/replying"); n != 4 {
+		t.Errorf("the pod was asked %d times whether it replies, want 4 (the watch ends with the reply)", n)
+	}
+}
+
+// doCtx is Fixture.Do with the request's context: cancel it and the
+// browser has left.
+func doCtx(ctx context.Context, f *apitest.Fixture, method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
+	r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	r.Header.Set(authn.RequestHeader, "1")
+	r.AddCookie(c)
+	w := httptest.NewRecorder()
+	f.Srv.ServeHTTP(w, r)
+	return w
 }
 
 func waitUntil(t *testing.T, cond func() bool) {

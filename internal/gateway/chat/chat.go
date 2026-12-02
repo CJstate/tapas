@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -70,6 +71,10 @@ type API struct {
 	// Client calls the chat app. Nil is a client of its own.
 	Client *http.Client
 	Log    *slog.Logger
+
+	// watching holds the chat apps (by id) asked at each flush whether a
+	// reply nobody follows is still running.
+	watching sync.Map
 }
 
 // ChatStatus is whether the person may chat, and the state of their chat
@@ -547,7 +552,8 @@ func (a *API) resume(ctx context.Context, in *idInput) (*huma.StreamResponse, er
 }
 
 // relayed passes the bridge's stream resp on to the browser, the chat app
-// counted in use for as long as it lasts.
+// counted in use for as long as it lasts. A reply goes on in the chat app
+// when the browser leaves; it is then counted in use until it ends (watch).
 func (a *API) relayed(t target, resp *http.Response) (*huma.StreamResponse, error) {
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		resp.Body.Close()
@@ -564,14 +570,85 @@ func (a *API) relayed(t target, resp *http.Response) (*huma.StreamResponse, erro
 		hc.SetHeader("X-Accel-Buffering", "no")
 		hc.SetHeader(chatbridge.StreamHeader, chatbridge.StreamVersion)
 		hc.SetStatus(http.StatusOK)
-		relay(hc.BodyWriter(), resp.Body)
+		if !relay(hc.BodyWriter(), resp.Body) {
+			a.watch(t)
+		}
 	}}, nil
+}
+
+// watchMisses is how many probes in a row may fail before a watch ends:
+// a chat app that stopped or went away has no reply running.
+const watchMisses = 3
+
+// watch counts the chat app in use at each flush while the chat app says
+// a reply is running (chatbridge.RouteReplying), then stops asking. One
+// watch per app at a time.
+func (a *API) watch(t target) {
+	if a.Activity == nil {
+		return
+	}
+	if _, already := a.watching.LoadOrStore(t.app.ID, true); already {
+		return
+	}
+	var (
+		mu     sync.Mutex
+		closed func()
+		misses int
+	)
+	end := func() {
+		mu.Lock()
+		c := closed
+		closed = nil
+		mu.Unlock()
+		if c != nil {
+			a.watching.Delete(t.app.ID)
+			c()
+		}
+	}
+	probe := func(ctx context.Context) (time.Time, error) {
+		n, err := a.replying(ctx, t)
+		mu.Lock()
+		if err != nil {
+			misses++
+		} else {
+			misses = 0
+		}
+		gone := misses >= watchMisses
+		mu.Unlock()
+		switch {
+		case err != nil && !gone:
+			// Counted in use at the flush, as for any probe that fails.
+			return time.Time{}, err
+		case err != nil || n == 0:
+			end()
+			return time.Time{}, nil
+		}
+		return time.Now(), nil
+	}
+	c := a.Activity.Watch(t.app.ID, probe)
+	mu.Lock()
+	closed = c
+	mu.Unlock()
+}
+
+// replying asks the chat app how many replies are running.
+func (a *API) replying(ctx context.Context, t target) (int, error) {
+	resp, err := a.call(ctx, t, http.MethodGet, "/v1/replying", nil)
+	if err != nil {
+		return 0, err
+	}
+	var r chatbridge.Replying
+	if err := decode(resp, &r); err != nil {
+		return 0, err
+	}
+	return r.Replying, nil
 }
 
 // relay passes a reply's stream from the chat app on to w, one known chunk
 // at a time. A stream that breaks off is ended with an error and a finish,
-// so the browser does not wait.
-func relay(w io.Writer, from io.Reader) {
+// so the browser does not wait. It reports whether the browser got the
+// reply to its end: false when it left first, or the stream broke off.
+func relay(w io.Writer, from io.Reader) bool {
 	flush := func() {
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
@@ -599,9 +676,9 @@ func relay(w io.Writer, from io.Reader) {
 			if !finished {
 				break
 			}
-			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			_, err := io.WriteString(w, "data: [DONE]\n\n")
 			flush()
-			return
+			return err == nil
 		}
 		var c map[string]any
 		if json.Unmarshal([]byte(data), &c) != nil {
@@ -616,7 +693,7 @@ func relay(w io.Writer, from io.Reader) {
 			continue
 		}
 		if !emit(c) {
-			return
+			return false
 		}
 		if typ == "finish" {
 			finished = true
@@ -628,6 +705,7 @@ func relay(w io.Writer, from io.Reader) {
 	}
 	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	flush()
+	return false
 }
 
 var errEventTooLarge = errors.New("event too large")

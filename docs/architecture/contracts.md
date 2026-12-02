@@ -8,6 +8,12 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 **Errors:** the controller refuses to start when the location is not `home` or `node`, when `node.sizeLimit` is not positive, when `storage.scratch.diskLimit` cannot hold the `envs` volume (see the next entry), and with executor `docker` or `process` (the keys are Kubernetes only, refused by `misplaced()` naming the key).
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 
+### Reason `EnvsFull`
+**Owner:** `internal/reasons` (`EnvsFull`), `internal/executor/kube` (`ClassifyPod`, `isEnvsEviction`) · **Consumers:** the app and job status shown in the UI and API; admins reading the reason (verified: `rg -n 'EnvsFull' internal`)
+**Promises:** when the kubelet evicts a pod with `Usage of EmptyDir volume "envs" exceeds the limit ...`, the Started condition is False with reason `EnvsFull`, the kubelet's line as evidence, blamed on the platform. The title is "The environment is bigger than the space for environments"; the copy says restarting will not help and names `config.environments.node.sizeLimit`. The volume name is matched exactly (`pixienv.EnvsVolume`, quoted), so other emptyDir volumes still give `ScratchFull`.
+**Errors:** none. A kubelet that words the eviction differently falls back to the generic eviction handling.
+**Since:** 2026-12-02 (nebari-dev/tapas#25)
+
 ### `storage.scratch.diskLimit` validation rule
 **Owner:** `internal/config` (`Platform.Validate`), `internal/model` (`StorageSpec.Validate`) · **Consumers:** operators' values files (verified: `rg -n 'diskLimit' internal/model internal/config deploy/helm/javo/values.yaml`)
 **Promises:** `diskLimit` must hold `scratch.sizeLimit` plus `scratch.tmpSizeLimit`. With `environments.location: node` it must also hold `environments.node.sizeLimit`. Values files written before `node` existed still validate.

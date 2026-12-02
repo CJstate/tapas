@@ -83,6 +83,8 @@ Every app gets `/scratch`, node-local space for caches, up to `config.storage.sc
 
 Node-local disk is bounded per pod, so no app or job can fill a node's disk with it: `/tmp` holds up to `config.storage.scratch.tmpSizeLimit` (2Gi), and each app and job container may write at most `config.storage.scratch.diskLimit` (30Gi) in all (scratch, `/tmp`, its own image layer and logs). Past either limit the kubelet evicts the pod and the app shows "Temporary space is full". `diskLimit` must hold `sizeLimit` plus `tmpSizeLimit`, and with `config.environments.location: node` also `config.environments.node.sizeLimit` (8Gi), the node-local volume that then holds the installed environments and pixi's cache ([Environments](/using/environments/#where-environments-live)); the controller refuses to start when it does not. On small nodes lower all three. The limit reserves nothing: the pod requests no disk.
 
+When the environments volume fills up (`location: node`), the kubelet evicts the pod while it installs the environment and the app shows the reason "The environment is bigger than the space for environments" (`EnvsFull`), not "Temporary space is full". Restarting does not help, because the install runs again into the same limit. Raise `config.environments.node.sizeLimit`, and keep `config.storage.scratch.diskLimit` at least the sum of the scratch, `/tmp` and environments limits.
+
 ## Namespaces and team storage
 
 With `config.namespaces.mode: per-team`, each team's apps run in a namespace of its own, and `storageLimit` caps the total storage its claims may request (default `config.storage.teamStorage.limit`):

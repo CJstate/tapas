@@ -1,5 +1,5 @@
 {
-  "name": "javo-ui-pages-deploy",
+  "name": "tapas-ui-pages-deploy",
   "private": true,
   "description": "Uploads the mock UI build of a pull request to Cloudflare Pages (.github/workflows/ui-preview.yml). Kept apart from the app so the app's install never fetches wrangler.",
   "type": "module",

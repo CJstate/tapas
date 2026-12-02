@@ -155,11 +155,14 @@ var _ OfflineKeeper = (*agenttoken.Broker)(nil)
 // AgentCaps is what a coding agent's app token may do besides what every
 // workload token may: Deploy, the AgentDeployWrites; Model, call the
 // gateway's model endpoint; Trusted, act as its owner's read-write token
-// would, without asking (model.App.TrustedUntil), while it has that scope.
-type AgentCaps struct{ Deploy, Model, Trusted bool }
+// would, without asking (model.App.TrustedUntil), while it has that scope;
+// Frames, use the gateway's Frames endpoint (the template's agentFrames).
+type AgentCaps struct{ Deploy, Model, Trusted, Frames bool }
 
 // capsOf is the caps of tok's app as tok holds them: trust never raises a
-// token's scope, so only a read-write token is Trusted.
+// token's scope, so only a read-write token is Trusted. Frames is kept for
+// every scope: Frames' read tools need only read (Frames spec, Tool to scope
+// map).
 func capsOf(caps AgentCaps, tok token.Token) AgentCaps {
 	caps.Trusted = caps.Trusted && tok.Scope == token.ScopeReadWrite
 	return caps
@@ -570,6 +573,14 @@ func ViaAgentToken(ctx context.Context) bool {
 func ViaAgentModelToken(ctx context.Context) bool {
 	caps, _ := ctx.Value(agentKey{}).(AgentCaps)
 	return caps.Model && viaAppToken(ctx)
+}
+
+// ViaFramesToken reports whether the request came with the token of a
+// coding agent that may use the gateway's Frames endpoint
+// (Authenticator.Agents).
+func ViaFramesToken(ctx context.Context) bool {
+	caps, _ := ctx.Value(agentKey{}).(AgentCaps)
+	return caps.Frames && viaAppToken(ctx)
 }
 
 // Writes reports whether the request is not a read (GET or HEAD).

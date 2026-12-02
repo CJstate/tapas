@@ -782,3 +782,84 @@ func TestAgentTokensOffNeedsNothingElse(t *testing.T) {
 		t.Fatalf("a well-formed list with the switch off needs no oidc: %v", err)
 	}
 }
+
+// framesAgentTokens is an agentTokens section whose frames service is the
+// one Frames takes: a read-capable token with the frames audience.
+const framesAgentTokens = "agentTokens:\n  enabled: true\n  services:\n    - {name: frames, audience: frames-mcp, scope: 'openid email frames-audience', minTokenScope: read}\n"
+
+// framesOn is a frames section that is on with only what is required.
+const framesOn = "frames:\n  enabled: true\n  url: http://nebari-frames.frames.svc:8080\n"
+
+func TestFramesAreOffByDefault(t *testing.T) {
+	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Frames.Enabled || p.Frames.URL != "" {
+		t.Fatalf("frames = %+v, want off", p.Frames)
+	}
+	if p.Frames.Timeout.Duration != 10*time.Second || p.Frames.Service != "frames" {
+		t.Fatalf("frames defaults = %+v, want 10s and frames", p.Frames)
+	}
+}
+
+func TestLoadReadsFramesAndKeepsExplicitValues(t *testing.T) {
+	cases := []struct {
+		name, yaml, service string
+		timeout             time.Duration
+	}{
+		{"defaults", oidcWithSecret + framesAgentTokens + framesOn, "frames", 10 * time.Second},
+		{"explicit", oidcWithSecret + "agentTokens:\n  enabled: true\n  services:\n    - {name: org-frames, audience: f, minTokenScope: read}\n" +
+			framesOn + "  timeout: 3s\n  service: org-frames\n", "org-frames", 3 * time.Second},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := load(t, tc.yaml)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := p.Frames
+			if !f.Enabled || f.URL != "http://nebari-frames.frames.svc:8080" || f.Timeout.Duration != tc.timeout || f.Service != tc.service {
+				t.Fatalf("frames = %+v", f)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsBadFramesConfig(t *testing.T) {
+	local := "auth:\n  local:\n    enabled: true\n"
+	frames := func(url string) string { return "frames:\n  enabled: true\n  url: " + url + "\n" }
+	svc := func(minScope string) string {
+		return "agentTokens:\n  enabled: true\n  services:\n    - {name: frames, audience: a" + minScope + "}\n"
+	}
+	cases := []struct{ name, yaml, key string }{
+		{"no url", oidcWithSecret + framesAgentTokens + "frames:\n  enabled: true\n", "frames.url"},
+		{"url not http", oidcWithSecret + framesAgentTokens + frames("ftp://x"), "frames.url"},
+		{"url without host", oidcWithSecret + framesAgentTokens + frames("http://"), "frames.url"},
+		{"url with user and password", oidcWithSecret + framesAgentTokens + frames("http://admin:hunter2@frames:8080"), "frames.url"},
+		{"url with user only", oidcWithSecret + framesAgentTokens + frames("http://admin@frames:8080"), "frames.url"},
+		{"url with password and bad port", oidcWithSecret + framesAgentTokens + frames("http://u:hunter2@frames:badport"), "frames.url"},
+		{"url with secret in query", oidcWithSecret + framesAgentTokens + frames("http://frames/?token=hunter2"), "frames.url"},
+		{"url with fragment", oidcWithSecret + framesAgentTokens + frames("http://frames:8080/#frag"), "frames.url"},
+		{"negative timeout", oidcWithSecret + framesAgentTokens + framesOn + "  timeout: -1s\n", "frames.timeout"},
+		{"agentTokens off", oidcWithSecret + framesOn, "agentTokens.enabled"},
+		{"agentTokens enabled without the service", oidcWithSecret + "agentTokens:\n  enabled: true\n  services:\n    - {name: other, audience: a, minTokenScope: read}\n" + framesOn, "frames.service"},
+		{"named service missing", oidcWithSecret + framesAgentTokens + framesOn + "  service: nope\n", "frames.service"},
+		{"minTokenScope left out", oidcWithSecret + svc("") + framesOn, "agentTokens.services[].minTokenScope"},
+		{"minTokenScope propose", oidcWithSecret + svc(", minTokenScope: propose") + framesOn, "agentTokens.services[].minTokenScope"},
+		{"minTokenScope read-write", oidcWithSecret + svc(", minTokenScope: read-write") + framesOn, "agentTokens.services[].minTokenScope"},
+		{"frames under docker", local + "executor: docker\nkeysDir: /k\ndocker:\n  gateway: javo\n" + frames("http://frames:8080"), "frames"},
+		{"frames under process", local + "executor: process\nkeysDir: /h/keys\nprocess:\n  stateDir: /h/state\n  homesDir: /h/homes\n" + frames("http://frames:8080"), "frames"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := load(t, tc.yaml)
+			if err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("err = %v, want it to name %q", err, tc.key)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Fatalf("err = %v, must not echo a secret from the config", err)
+			}
+		})
+	}
+}

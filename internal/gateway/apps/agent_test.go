@@ -7,11 +7,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nebari-dev/javo/internal/ai/aitest"
+	"github.com/nebari-dev/javo/internal/auth/token"
+	ctrljobs "github.com/nebari-dev/javo/internal/controller/jobs"
 	"github.com/nebari-dev/javo/internal/files"
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
 	"github.com/nebari-dev/javo/internal/gateway/apps"
+	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/gatewaytest"
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/reasons"
@@ -305,6 +309,62 @@ func TestBuildFallsBackWhenTheModelGivesNoTitle(t *testing.T) {
 			w := f.Do("POST", "/api/ai/agent/build", `{"request":"create a streamlit app that lets me explore stock prices"}`, f.LoginAlice())
 			if got := apitest.Decode[promptJSON](t, w); w.Code != http.StatusCreated || got.DisplayName != "Streamlit app to explore stock prices" {
 				t.Fatalf("%d %+v, want the heuristic title", w.Code, got)
+			}
+		})
+	}
+}
+
+// A template's agentFrames gives its apps' own tokens the Frames cap, read
+// on every request by apps.AgentTokens from the real store (Frames spec,
+// Caps): a private app whose template sets only agentFrames gets Frames and
+// nothing else; a shared app, an app whose template the owner may no
+// longer use, and an app of a template without the flag get no Frames.
+func TestAgentTokensGiveFramesFromAgentFrames(t *testing.T) {
+	tpl := func(name string, edit func(*model.TemplateSpec)) *model.Template {
+		x := apitest.AgentTemplate()
+		x.Name, x.Spec.DisplayName, x.Spec.MaxSharing = name, name, model.AccessPrivate
+		edit(&x.Spec)
+		return x
+	}
+	framesOnly := tpl("frames-only", func(s *model.TemplateSpec) { s.AgentFrames = true })
+	everything := tpl("everything", func(s *model.TemplateSpec) { s.AgentDeploy, s.AgentModel, s.AgentFrames = true, true, true })
+	modelOnly := tpl("model-only", func(s *model.TemplateSpec) { s.AgentModel = true })
+	takenAway := tpl("taken-away", func(s *model.TemplateSpec) { s.AgentFrames, s.AllowedGroups = true, []string{"nobody-has-this"} })
+	app := func(short, template string) *model.App {
+		a := gatewaytest.Workspace(short, apitest.LocalAlice(), short)
+		a.Template = template
+		return a
+	}
+	seeded := []*model.App{
+		app("framer", "frames-only"), app("all-caps", "everything"), app("modeller", "model-only"),
+		app("shared-framer", "frames-only"), app("taken-framer", "taken-away"),
+	}
+	seeded[3].Sharing = model.Sharing{Access: model.AccessSignedIn}
+	objs := []any{framesOnly, everything, modelOnly, takenAway}
+	for _, a := range seeded {
+		objs = append(objs, a)
+	}
+	f := apitest.New(t, apitest.Options{}, objs...)
+	f.LoginAlice()
+	caps := apps.AgentTokens(f.Db, ctrljobs.PeopleAccess{People: f.People}, apps.TrustPolicy{Config: true, DB: f.Db}, time.Now)
+	for _, tc := range []struct {
+		app  string
+		want authn.AgentCaps
+	}{
+		{app: "framer", want: authn.AgentCaps{Frames: true}},
+		{app: "all-caps", want: authn.AgentCaps{Deploy: true, Model: true, Frames: true}},
+		{app: "modeller", want: authn.AgentCaps{Model: true}},
+		{app: "shared-framer"},
+		{app: "taken-framer"},
+	} {
+		t.Run(tc.app, func(t *testing.T) {
+			a := f.GetWorkspace(apitest.LocalAlice(), tc.app)
+			got, err := caps(context.Background(), token.App{Namespace: a.Namespace, Name: a.ObjectName(), Short: a.Name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("caps %+v, want %+v", got, tc.want)
 			}
 		})
 	}

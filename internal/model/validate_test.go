@@ -1067,6 +1067,44 @@ func TestAgentCapabilitiesNeedAPITokenAndPrivateApps(t *testing.T) {
 	}).Validate())
 }
 
+// agentFrames rides on the app's own API token and reaches the person's
+// Frames, so it needs apiToken and apps that are never shared, as
+// agentModel does (Frames spec, Template setting agentFrames).
+func TestAgentFramesNeedsAPITokenAndPrivateApps(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		edit    func(*model.TemplateSpec)
+		wantSub string // "": valid
+	}{
+		{name: "without apiToken", edit: func(s *model.TemplateSpec) { s.AgentFrames = true }, wantSub: "apiToken"},
+		{name: "without apiToken, private", edit: func(s *model.TemplateSpec) {
+			s.AgentFrames, s.MaxSharing = true, model.AccessPrivate
+		}, wantSub: "apiToken"},
+		{name: "shared with everyone signed in", edit: func(s *model.TemplateSpec) {
+			s.APIToken, s.AgentFrames, s.MaxSharing = true, true, model.AccessSignedIn
+		}, wantSub: "Private"},
+		{name: "shared with some people", edit: func(s *model.TemplateSpec) {
+			s.APIToken, s.AgentFrames, s.MaxSharing = true, true, model.AccessRestricted
+		}, wantSub: "Private"},
+		{name: "maxSharing left out", edit: func(s *model.TemplateSpec) { s.APIToken, s.AgentFrames = true, true }},
+		{name: "private with apiToken", edit: func(s *model.TemplateSpec) {
+			s.APIToken, s.AgentFrames, s.MaxSharing = true, true, model.AccessPrivate
+		}},
+		{name: "shared without agentFrames", edit: func(s *model.TemplateSpec) {
+			s.APIToken, s.MaxSharing = true, model.AccessSignedIn
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := newTemplate(tc.edit).Validate()
+			if tc.wantSub == "" {
+				valid(t, err)
+				return
+			}
+			wantInvalid(t, err, "spec.agentFrames", "agentFrames needs", tc.wantSub)
+		})
+	}
+}
+
 // The first prompt is a person's request, at most MaxAgentPrompt characters
 // of text: line breaks and tabs, no other control characters.
 func TestAgentPromptIsBoundedText(t *testing.T) {

@@ -34,16 +34,17 @@ var ErrNoAgent = errors.New("the request did not come with a coding agent's app 
 //
 // It builds a request only when the request came with an app's token whose
 // AgentCaps, read again on every request by Authenticator.Agents and
-// narrowed by capsOf, have at least one of Deploy, Model or Trusted (Q57):
-// the app is private and its template an agent template its owner may still
-// use. Anything else is ErrNoAgent and the zero Request.
+// narrowed by capsOf, have at least one of Deploy, Model, Trusted or
+// Frames (Q57, Frames spec): the app is private and its template an agent
+// template its owner may still use. Anything else is ErrNoAgent and the
+// zero Request.
 func AgentRequest(ctx context.Context, service string) (agenttoken.Request, error) {
 	tok, ok := APIToken(ctx)
 	if !ok || tok.App == nil {
 		return agenttoken.Request{}, ErrNoAgent
 	}
 	caps, _ := ctx.Value(agentKey{}).(AgentCaps)
-	if !caps.Deploy && !caps.Model && !caps.Trusted {
+	if !caps.Deploy && !caps.Model && !caps.Trusted && !caps.Frames {
 		return agenttoken.Request{}, ErrNoAgent
 	}
 	return agenttoken.Request{

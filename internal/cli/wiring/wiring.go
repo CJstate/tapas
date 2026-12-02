@@ -237,6 +237,10 @@ func Memory(c config.MemoryCfg, key string) *memory.Service {
 	return memory.NewService(client, nil)
 }
 
+// FramesOn is whether the Frames integration is on: off, the gateway never
+// calls Frames and no app is given its server.
+func FramesOn(p config.Platform) bool { return p.Frames.Enabled }
+
 // EnvironmentSource is the environment manager apps and jobs may pick a
 // pixi environment from: Nebi when nebi.enabled, else none (nil keeps the
 // forms from offering environments).

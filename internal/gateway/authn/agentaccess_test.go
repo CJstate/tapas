@@ -46,8 +46,9 @@ type agentRequestJSON struct {
 
 // agentRequestFixture is a gateway with the test route and alice's and bob's
 // apps:
-//   - coder, deployer, modeller, trustee: private apps of coding-agent
-//     templates (both caps, agentDeploy only, agentModel only, trusted only);
+//   - coder, deployer, modeller, trustee, framer: private apps of
+//     coding-agent templates (both caps, agentDeploy only, agentModel only,
+//     trusted only, agentFrames only);
 //   - reader: a private coder app with read API access;
 //   - shared: a coder app shared with everyone signed in;
 //   - plain: an app of a template with an API token and no agent caps;
@@ -91,6 +92,7 @@ func newAgentRequestFixture(t *testing.T) agentRequestFixture {
 		"deployer":   app(apitest.LocalAlice(), "deployer", "deploy-only"),
 		"modeller":   app(apitest.LocalAlice(), "modeller", "model-only"),
 		"trustee":    app(apitest.LocalAlice(), "trustee", "trust-only"),
+		"framer":     app(apitest.LocalAlice(), "framer", "frames-only"),
 		"reader":     app(apitest.LocalAlice(), "reader", "coder"),
 		"shared":     app(apitest.LocalAlice(), "shared", "coder"),
 		"plain":      app(apitest.LocalAlice(), "plain", "agent"),
@@ -99,10 +101,12 @@ func newAgentRequestFixture(t *testing.T) agentRequestFixture {
 	}
 	apps["reader"].APIAccess = model.APIAccessRead
 	apps["shared"].Sharing = model.Sharing{Access: model.AccessSignedIn}
+	framesOnly := tpl("frames-only", false, false)
+	framesOnly.Spec.AgentFrames = true
 	jobTpl := apitest.JobTemplateObj()
 	jobTpl.Spec.APIToken = true
 	objs := []any{
-		apitest.CodingAgentTemplate(), tpl("deploy-only", true, false), tpl("model-only", false, true), tpl("trust-only", false, false),
+		apitest.CodingAgentTemplate(), tpl("deploy-only", true, false), tpl("model-only", false, true), tpl("trust-only", false, false), framesOnly,
 		apitest.AgentTemplate(), jobTpl, apitest.JobObj(apitest.LocalAlice(), "nightly"),
 	}
 	for _, a := range apps {
@@ -223,6 +227,8 @@ func TestAgentRequestOnlyForACodingAgentsAppToken(t *testing.T) {
 			want: built(alice, "modeller", token.ScopeReadWrite)},
 		{name: "an agent its owner trusts and nothing else", bearer: func() string { return f.AppToken(f.apps["trustee"], token.ScopeReadWrite) },
 			want: built(alice, "trustee", token.ScopeReadWrite)},
+		{name: "an agent with agentFrames only", bearer: func() string { return f.AppToken(f.apps["framer"], token.ScopeReadWrite) },
+			want: built(alice, "framer", token.ScopeReadWrite)},
 		{name: "the token's scope rides along", bearer: func() string { return f.AppToken(f.apps["reader"], token.ScopeRead) },
 			want: built(alice, "reader", token.ScopeRead)},
 		{name: "bob's agent with alice's cookie is bob's", bearer: func() string { return f.AppToken(f.apps["bobcoder"], token.ScopeReadWrite) }, cookie: f.alice,
@@ -301,16 +307,17 @@ const (
 // callerJSON is what a handler sees of its caller through the authn
 // accessors, and what AgentRequest builds there.
 type callerJSON struct {
-	Request                                    agentRequestJSON
-	User                                       authz.Principal
-	TokenID                                    string
-	Trusted, ViaAgentToken, ViaAgentModelToken bool
+	Request                                                    agentRequestJSON
+	User                                                       authz.Principal
+	TokenID                                                    string
+	Trusted, ViaAgentToken, ViaAgentModelToken, ViaFramesToken bool
 }
 
 func callerOf(ctx context.Context) callerJSON {
 	out := callerJSON{
 		User: authn.User(ctx), Trusted: authn.Trusted(ctx),
 		ViaAgentToken: authn.ViaAgentToken(ctx), ViaAgentModelToken: authn.ViaAgentModelToken(ctx),
+		ViaFramesToken: authn.ViaFramesToken(ctx),
 	}
 	if tok, ok := authn.APIToken(ctx); ok {
 		out.TokenID = tok.ID
@@ -391,6 +398,8 @@ func TestRequireAgentTokenAnswersAsRequireUser(t *testing.T) {
 			owner: alice, want: built(alice, "modeller", token.ScopeReadWrite)},
 		{name: "an agent its owner trusts and nothing else", bearer: func() string { return f.AppToken(f.apps["trustee"], token.ScopeReadWrite) },
 			owner: alice, want: built(alice, "trustee", token.ScopeReadWrite)},
+		{name: "an agent with agentFrames only", bearer: func() string { return f.AppToken(f.apps["framer"], token.ScopeReadWrite) },
+			owner: alice, want: built(alice, "framer", token.ScopeReadWrite)},
 		{name: "the token's scope rides along", bearer: func() string { return f.AppToken(f.apps["reader"], token.ScopeRead) },
 			owner: alice, want: built(alice, "reader", token.ScopeRead)},
 		{name: "bob's agent with alice's cookie is bob's", bearer: func() string { return f.AppToken(f.apps["bobcoder"], token.ScopeReadWrite) }, cookie: f.alice,
@@ -419,7 +428,7 @@ func TestRequireAgentTokenAnswersAsRequireUser(t *testing.T) {
 				if !r.NoAgent || r.Person != "" || r.Kind != "" || r.ID != "" || r.Service != "" || r.TokenScope != "" {
 					t.Fatalf("got %+v, want ErrNoAgent and nothing built", r)
 				}
-				if outside.Trusted || outside.ViaAgentToken || outside.ViaAgentModelToken {
+				if outside.Trusted || outside.ViaAgentToken || outside.ViaAgentModelToken || outside.ViaFramesToken {
 					t.Fatalf("got %+v, want zero caps", outside)
 				}
 			} else if outside.Request != tc.want {
@@ -589,6 +598,64 @@ func TestRequireAgentTokenNarrowsTheCapsToTheTokensScope(t *testing.T) {
 			got := f.caller(http.MethodGet, anyScopePath, f.AppToken(f.apps["trustee"], tc.scope), nil)
 			if got.Trusted != tc.trusted || got.Request.NoAgent == tc.trusted {
 				t.Fatalf("got %+v, want Trusted %v", got, tc.trusted)
+			}
+		})
+	}
+}
+
+// The Frames cap is not narrowed by the token's scope (capsOf): Frames'
+// agentTokens entry sets minTokenScope read, and list_frames and get_frame
+// need read and work for every scope (Frames spec, Tool to scope map). So
+// an agentFrames-only agent's token of any scope is ViaFramesToken and gets
+// a Request carrying that scope, and is nothing else. This mount wants app
+// tokens of any scope.
+func TestRequireAgentTokenKeepsFramesForEveryScope(t *testing.T) {
+	t.Parallel()
+	f := newAgentRequestFixture(t)
+	for _, scope := range []token.Scope{token.ScopeRead, token.ScopePropose, token.ScopeReadWrite, token.ScopeAdmin} {
+		t.Run(string(scope), func(t *testing.T) {
+			got := f.caller(http.MethodGet, anyScopePath, f.AppToken(f.apps["framer"], scope), nil)
+			want := agentRequestJSON{Person: apitest.LocalAlice(), Kind: agenttoken.AgentApp, ID: agentID(f.apps["framer"]), Service: "frames", TokenScope: string(scope)}
+			if !got.ViaFramesToken || got.Request != want {
+				t.Fatalf("got %+v, want ViaFramesToken and %+v", got, want)
+			}
+			if got.Trusted || got.ViaAgentToken || got.ViaAgentModelToken {
+				t.Fatalf("got %+v, want no cap but Frames", got)
+			}
+		})
+	}
+}
+
+// ViaFramesToken is true only for a request that came with the token of an
+// app whose caps carry Frames: not for an agent without agentFrames, a
+// browser session, a personal token, a job's token or a shared app's.
+func TestViaFramesTokenOnlyForAnAgentFramesAppToken(t *testing.T) {
+	t.Parallel()
+	f := newAgentRequestFixture(t)
+	alice := apitest.LocalAlice()
+	for _, tc := range []struct {
+		name   string
+		bearer func() string // nil: the browser session
+		want   bool
+	}{
+		{name: "an agent with agentFrames only", bearer: func() string { return f.AppToken(f.apps["framer"], token.ScopeReadWrite) }, want: true},
+		{name: "an agent with agentDeploy and agentModel", bearer: func() string { return f.AppToken(f.apps["coder"], token.ScopeReadWrite) }},
+		{name: "an agent its owner trusts and nothing else", bearer: func() string { return f.AppToken(f.apps["trustee"], token.ScopeReadWrite) }},
+		{name: "a browser session"},
+		{name: "a personal API token", bearer: func() string { return f.personal(alice, token.ScopeReadWrite) }},
+		{name: "a job's token", bearer: func() string { return f.jobToken() }},
+		{name: "a non-agent app's token", bearer: func() string { return f.AppToken(f.apps["plain"], token.ScopeReadWrite) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var text string
+			var cookie *http.Cookie
+			if tc.bearer != nil {
+				text = tc.bearer()
+			} else {
+				cookie = f.alice
+			}
+			if got := f.caller(http.MethodGet, callerAPIPath, text, cookie); got.ViaFramesToken != tc.want {
+				t.Fatalf("ViaFramesToken %v, want %v", got.ViaFramesToken, tc.want)
 			}
 		})
 	}

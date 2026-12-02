@@ -124,6 +124,8 @@ func refuseLeftOut(p config.Platform) error {
 	switch {
 	case p.MCP.Enabled:
 		return buildinfo.LeftOut("the MCP endpoint (mcp.enabled)")
+	case p.Frames.Enabled:
+		return buildinfo.LeftOut("Frames (frames.enabled)")
 	case p.Auth.OIDC != nil:
 		return buildinfo.LeftOut("single sign-on (auth.oidc)")
 	}

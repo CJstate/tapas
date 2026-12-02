@@ -76,6 +76,10 @@ type Platform struct {
 	// AgentTokens lets the gateway hand a coding agent a short-lived token
 	// for another service on the person's behalf; off by default.
 	AgentTokens AgentTokensCfg `json:"agentTokens"`
+	// Frames connects the gateway to the organization's Frames service, whose
+	// token the agent token broker mints; off by default, and only for
+	// executor kubernetes.
+	Frames FramesCfg `json:"frames"`
 	// Workloads is the extra isolation of people's pods (apps, previews and
 	// job runs); off by default.
 	Workloads WorkloadsCfg `json:"workloads"`
@@ -103,6 +107,20 @@ type AgentTokenService struct {
 	// MinTokenScope is the lowest scope of an agent's Tapas token this service is minted for:
 	// "read", "propose" or "read-write"; empty means "read-write" (Q77).
 	MinTokenScope string `json:"minTokenScope,omitempty"`
+}
+
+// FramesCfg turns on the Frames integration. While Enabled is false the
+// gateway never talks to Frames.
+type FramesCfg struct {
+	Enabled bool `json:"enabled"`
+	// URL is Frames' address, such as http://nebari-frames.frames.svc:8080;
+	// the gateway calls URL + "/mcp".
+	URL string `json:"url"`
+	// Timeout bounds one call to Frames; default 10s.
+	Timeout metav1.Duration `json:"timeout"`
+	// Service names the agentTokens.services entry whose token Frames takes;
+	// default "frames".
+	Service string `json:"service"`
 }
 
 // DefaultAgentTokenScope is the scope an exchange asks for when a service
@@ -918,6 +936,8 @@ func (p *Platform) applyDefaults() {
 	setDur(&p.Memory.AddTimeout, 120*time.Second)
 	setStr(&p.Memory.APIKeySecret.Name, "mem0-admin-key")
 	setStr(&p.Memory.APIKeySecret.Key, "api-key")
+	setDur(&p.Frames.Timeout, 10*time.Second)
+	setStr(&p.Frames.Service, "frames")
 	setDur(&p.Plans.TTL, 10*time.Minute)
 	if p.AI.DailyTokensPerUser == 0 {
 		p.AI.DailyTokensPerUser = 200000
@@ -1044,6 +1064,34 @@ func (p Platform) Validate() error {
 			bad("memory.apiKeySecret.namespace", "required with memory.enabled: the namespace of mem0's admin key Secret")
 		} else if msgs := validation.IsDNS1123Label(ns); len(msgs) > 0 {
 			bad("memory.apiKeySecret.namespace", "%q is not a valid namespace name: %s", ns, strings.Join(msgs, "; "))
+		}
+	}
+	if f := p.Frames; f.Enabled {
+		if u, err := url.Parse(f.URL); f.URL == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			bad("frames.url", "enabled needs Frames' http or https address with a host (the value is not shown: it may hold a credential)")
+		} else if u.User != nil {
+			// Not echoed: the value may hold a password, and Go would send it to Frames as Basic auth.
+			bad("frames.url", "must not carry a user name or password: Frames is called with the agent's token")
+		} else if strings.ContainsAny(f.URL, "?#") {
+			bad("frames.url", "must be Frames' address only, without a query or fragment (the value is not shown: it may hold a token)")
+		}
+		positive("frames.timeout", f.Timeout)
+		if !p.AgentTokens.Enabled {
+			bad("agentTokens.enabled", "required with frames.enabled: Frames is called with a token the broker mints")
+		} else {
+			found := false
+			for _, s := range p.AgentTokens.Services {
+				if s.Name != f.Service {
+					continue
+				}
+				found = true
+				if token.Scope(s.MinTokenScope) != token.ScopeRead {
+					bad("agentTokens.services[].minTokenScope", "must be read for the service frames.service names: an agent with a read token may use Frames")
+				}
+			}
+			if !found {
+				bad("frames.service", "must name an entry of agentTokens.services: the broker mints Frames' token from it")
+			}
 		}
 	}
 	if !p.Auth.Local.Enabled && p.Auth.OIDC == nil {

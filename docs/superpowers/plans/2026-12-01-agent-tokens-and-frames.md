@@ -82,7 +82,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 16 | Agent-access routes | tapas | #68 | Slice 15 | 4, 7 |
 | 17 | Agent access in the UI | tapas | #69 | Slice 16 | 7 |
 | 18 | Backups and restores hold no offline token | tapas | #82 | Slice 7 | 4 |
-| 19 | Dev realm, chart values and broker admin docs | tapas | tapas#A19 | Slice 18 | 10 |
+| 19 | Dev realm, chart values and broker admin docs | tapas | #83 | Slice 18 | 10 |
 | 20 | Frames config, template flag and Frames cap | tapas | tapas#A20 | Slice 19 | 17, 18 |
 | 21 | The Frames MCP forwarder | tapas | tapas#A21 | Slice 20 | 14, 16, 19 |
 | 22 | Frames endpoint in the gateway | tapas | tapas#A22 | Slice 21 | 14, 16, 18, 19 |
@@ -866,7 +866,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 19: Dev realm, chart values and broker admin docs
 **Goal:** An admin can turn the switch on from the docs, with Keycloak set up step by step, and the dev stack's realm can do everything the broker asks.
 **Repos / branches:** tapas: `slice/agent-tokens-19-docs` (base: `slice/agent-tokens-18-backups`)
-**PRs:** tapas#A19 "Agent tokens: dev realm, chart values and admin docs"
+**PRs:** #83 "Agent tokens: dev realm, chart values and admin docs"
 **Depends on:** Slice 18
 **Contracts touched:** Dev realm `deploy/dev/keycloak/realm-javo.json`, What Tapas asks of the identity provider with the switch on
 **Docs updated:** `site/src/content/docs/admin/agent-tokens.md` (new), `site/src/content/docs/admin/secrets-and-keys.md`, `site/src/content/docs/admin/backups.mdx`, `site/src/content/docs/admin/sign-in.mdx`, `deploy/helm/javo/values.yaml` (comments), `docs/architecture/contracts.md` (What Tapas asks of the identity provider with the switch on)
@@ -957,6 +957,10 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 5:** Update `contracts.md` (four entries). **Commit** `feat(apps): agentFrames gives an app the Frames cap`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-02, working tree on c4d1a1e):** `go test -count=1 ./internal/config/... ./internal/model/... ./internal/gateway/apps/... ./internal/gateway/authn/... ./internal/cli/...`: ok; `make test-local`: exit 0, with `frames.enabled` refused by the local build; `go vet ./...`: exit 0. Frames is off by default; `frames.enabled` needs `agentTokens.enabled` and an `agentTokens` entry named `frames.service` whose `minTokenScope` is not above `read` (empty counts as `read-write`); `frames.url` errors name the setting and print no value. `agentFrames` needs `apiToken` and a private `maxSharing`, as `agentModel` does; the `Frames` cap is not narrowed by token scope, per the spec's tool to scope map; `ViaFramesToken` follows `ViaAgentModelToken`; `AgentRequest` admits a Frames-only agent, and contracts.md now says each consumer checks its own cap before calling it. Task reviews: Task 28 and Task 29 approved first time; minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-02) no critical or major findings. C1 minor: the `agentTokens.enabled` rule reports under the key `agentTokens.enabled`, where spec line 186 writes `bad("frames", ...)`; the message names both settings (in Deviations). C2 minor, for Slice 21: `frames.url` with a trailing slash is accepted, so the call address must be joined without doubling the slash. Undeclared deviations recorded in `## Deviations`.
 
 ## Slice 21: The Frames MCP forwarder
 **Goal:** A stateless MCP handler offers exactly `list_frames` and `get_frame`, forwards them to Frames with the token a source gives, refuses writes without calling Frames, and turns every failure into a clear tool error within the timeout.
@@ -1251,3 +1255,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 18 | 24 | Spec 318, 320, 542, 687, 1046: strip before the rename | Rename to `<target>.before-restore` first, then strip that file; spec updated | Owner decision 2026-12-02 | yes (2026-12-02) |
 | 18 | 24 | Task 24 Files list | Also `internal/store/export_test.go` (`FailRestoreRename`) and a package-level `rename` seam in `backup.go` | Tests for the error paths that must never say "delete" | yes (2026-12-02) |
 | 19 | 26 | Validation "dev realm": a stored row, and an exchanged token with the dev `aud`, `email`, `groups` | The realm half passed on the dev Keycloak (second request lists `offline_access`; exchange with `frames-audience` gives `aud: frames`, `email`, `groups`); the stored row is checked in Slice 25 Step 3c | `make dev-up` stopped at helm: host helm 3.18 lacks `--force-conflicts`, so no gateway ran | |
+| 20 | 28 | Spec 186: `agentTokens.enabled` off is `bad("frames", "enabled needs agentTokens.enabled: ...")` | `bad("agentTokens.enabled", "required with frames.enabled: ...")`; the message names both settings | Names the setting to change | |
+| 20 | 28 | Spec 186, Q51: refuse a `minTokenScope` above `read` | Refuses anything that is not exactly `read`; the same for every value `agentTokens` validation allows (`read` is the lowest), and an invalid value now gets two errors | Equivalent rule, written as the one allowed value | |
+| 20 | 29 | Task 29 Files: `AgentRequest`'s caps rule in `authn.go` | The rule is in `agentaccess.go`, where `AgentRequest` lives | The function's file | |
+| 20 | 29 | Step 5: update four contracts.md entries | Also the `RequireAgentToken` entry, and a written rule in it and in `AgentRequest`'s: a consumer checks its own cap (`ViaFramesToken`) before calling `AgentRequest` | Matches the spec's `requireFramesCap` call stack; keeps a Frames-only app away from any other service a later slice adds | |

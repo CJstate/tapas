@@ -540,3 +540,21 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// Frames is on for the gateway and the controller only with frames.enabled.
+func TestFramesOnFollowsTheSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		p    config.Platform
+		want bool
+	}{
+		{"off with a url set", config.Platform{Frames: config.FramesCfg{URL: "http://frames:8080"}}, false},
+		{"on", config.Platform{Frames: config.FramesCfg{Enabled: true, URL: "http://frames:8080"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := FramesOn(tc.p); got != tc.want {
+				t.Fatalf("FramesOn = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

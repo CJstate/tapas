@@ -258,6 +258,10 @@ type TemplateSpec struct {
 	// (maxSharing Private).
 	AgentModel bool `json:"agentModel,omitempty"`
 
+	// AgentFrames gives apps from this template the frames MCP server while the
+	// platform's Frames integration is on. Needs apiToken and maxSharing Private.
+	AgentFrames bool `json:"agentFrames,omitempty"`
+
 	// JobOnly marks a template that only runs jobs. It is not offered as an
 	// app and creating an app from it is refused. kind, port and command are
 	// still required by the schema; put placeholders there.
@@ -523,11 +527,17 @@ func (s *TemplateSpec) Validate() error {
 	if s.AgentModel && !s.APIToken {
 		v.add("spec.agentModel", "agentModel needs apiToken")
 	}
+	if s.AgentFrames && !s.APIToken {
+		v.add("spec.agentFrames", "agentFrames needs apiToken")
+	}
 	if s.AgentDeploy && s.MaxSharing != "" && s.MaxSharing != AccessPrivate {
 		v.add("spec.agentDeploy", "agentDeploy needs maxSharing Private")
 	}
 	if s.AgentModel && s.MaxSharing != "" && s.MaxSharing != AccessPrivate {
 		v.add("spec.agentModel", "agentModel needs maxSharing Private")
+	}
+	if s.AgentFrames && s.MaxSharing != "" && s.MaxSharing != AccessPrivate {
+		v.add("spec.agentFrames", "agentFrames needs maxSharing Private")
 	}
 	v.maxItems("spec.apiGuidePaths", len(s.APIGuidePaths), 8)
 	for i, p := range s.APIGuidePaths {

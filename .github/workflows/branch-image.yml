@@ -1,0 +1,173 @@
+name: Branch image
+
+# Builds the image of every pushed branch, main included (linux/amd64 only),
+# and pushes it to ghcr.io/nebari-dev/tapas as <branch>-<commit> and as
+# <branch>, which moves to the branch's newest build (feat/x is feat-x:
+# scripts/build/branch-tag.sh). For trying a branch on a cluster; pin it by
+# the digest the run's summary prints. Not signed; not a release: tags are
+# release.yaml's. Pull requests do not run it, so no fork's code gets
+# packages: write.
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+# One build at a time per branch: a newer push cancels that branch's older
+# build, never another branch's.
+concurrency:
+  group: branch-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/nebari-dev/tapas
+  GO_VERSION: go1.26.11
+  GO_SHA256: 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
+  # Go's caches in memory: restoring them wrote about 2.5 GB to the
+  # runner's disk, and the writes slowed everything after it (unpacking the
+  # BuildKit image took up to 20 s).
+  GOCACHE: /dev/shm/go-build
+  GOMODCACHE: /dev/shm/go-mod
+  BUILDKIT_IMAGE: moby/buildkit:v0.34.1@sha256:99368f3e46177c6405b9740e4461d91cee004128daeecca78d4ceac50ec1da5c
+
+jobs:
+  image:
+    name: Image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Fetch the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar -xz --strip-components=1
+
+      # Pulled while the Go cache restores; setup-buildx then finds it.
+      - name: Start pulling the BuildKit image
+        run: scripts/build/background.sh start buildkit-pull docker pull "$BUILDKIT_IMAGE"
+
+      # Installed while the Go cache restores.
+      - name: Start installing Go
+        run: |
+          scripts/build/background.sh start go-install sh -euc '
+            curl -fsSLo "$RUNNER_TEMP/go.tgz" "https://dl.google.com/go/$GO_VERSION.linux-amd64.tar.gz"
+            echo "$GO_SHA256  $RUNNER_TEMP/go.tgz" | sha256sum -c -
+            tar -xzf "$RUNNER_TEMP/go.tgz" -C "$RUNNER_TEMP"'
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+
+      - name: Tags
+        id: tags
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          tag=$(scripts/build/branch-tag.sh "$BRANCH")
+          echo "commit=$tag-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "branch=$tag" >> "$GITHUB_OUTPUT"
+
+      # Go's build and module caches. The key changes with the Go version,
+      # go.mod/go.sum and the week, so a source change restores a warm cache
+      # and only its own packages compile. Falls back to an older week or
+      # another go.mod/go.sum. Only main saves it (test/workflows); every
+      # branch reads main's. (go.yml's go-cross cannot be a fallback: it
+      # holds other paths.)
+      - name: Cache week
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Go caches
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /dev/shm/go-build
+            /dev/shm/go-mod/cache/download
+          key: go-image-amd64-shm-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.week.outputs.week }}
+          restore-keys: |
+            go-image-amd64-shm-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-image-amd64-shm-${{ runner.os }}-${{ env.GO_VERSION }}-
+
+      - name: Wait for Go
+        run: scripts/build/background.sh wait go-install
+
+      # A run that saves the cache first keeps only what its build reads:
+      # a cache restored from another key would otherwise grow with every
+      # save and take longer to restore.
+      - name: Mark the cache to keep only what this run uses
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        run: scripts/build/go-cache-trim.sh start "$RUNNER_TEMP/go-cache.marker"
+
+      # amd64 only: the image is linux/amd64 and uses no other architecture.
+      # Runs in the background while the builder starts; "Wait for javo"
+      # streams its output and fails with it. At low priority, so the
+      # builder's start is not slowed by it.
+      - name: Start compiling javo
+        env:
+          JAVO_VERSION: ${{ steps.tags.outputs.commit }}
+          JAVO_COMMIT: ${{ github.sha }}
+          JAVO_ARCHES: amd64
+        run: scripts/build/background.sh start javo nice -n 10 scripts/build/cross-build-javo.sh "$RUNNER_TEMP/javo-bin"
+
+      - name: Wait for the BuildKit image
+        run: scripts/build/background.sh wait buildkit-pull
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
+          # The runner is discarded after the job; removing the builder
+          # took 10 to 15 s.
+          cleanup: false
+
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Wait for javo
+        run: scripts/build/background.sh wait javo
+
+      - name: Trim the cache to what this run used
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        run: scripts/build/go-cache-trim.sh finish "$RUNNER_TEMP/go-cache.marker"
+      - name: Save the Go caches
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /dev/shm/go-build
+            /dev/shm/go-mod/cache/download
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+      - name: Build and push the image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          build-contexts: javo-bin=${{ runner.temp }}/javo-bin
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.tags.outputs.commit }}
+            ${{ env.IMAGE }}:${{ steps.tags.outputs.branch }}
+          # Layers of every stage kept in the Actions cache: main writes
+          # them, every branch reads main's (test/workflows).
+          cache-from: type=gha,scope=branch-image
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=branch-image,ignore-error=true' || '' }}
+
+      - name: Digest
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+          COMMIT_TAG: ${{ steps.tags.outputs.commit }}
+          BRANCH_TAG: ${{ steps.tags.outputs.branch }}
+        run: |
+          {
+            echo "image \`${IMAGE}@${DIGEST}\`"
+            echo
+            echo "tags \`${IMAGE}:${COMMIT_TAG}\`, \`${IMAGE}:${BRANCH_TAG}\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

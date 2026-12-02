@@ -121,7 +121,11 @@ func refuseLeftOut(p config.Platform) error {
 	if !buildinfo.Local {
 		return nil
 	}
+	// Connectors come first: they need the MCP endpoint on, so a config
+	// with them on is refused by name rather than for the endpoint.
 	switch {
+	case p.Connectors.Enabled:
+		return buildinfo.LeftOut("connectors (connectors.enabled)")
 	case p.MCP.Enabled:
 		return buildinfo.LeftOut("the MCP endpoint (mcp.enabled)")
 	case p.Auth.OIDC != nil:

@@ -295,7 +295,7 @@ func (a *Authenticator) tokenPrincipal(ctx context.Context, w http.ResponseWrite
 	case err != nil:
 		return fail("token lookup", err)
 	}
-	if code, ok := SessionOnlyRefusal(r.URL.Path); ok {
+	if code, ok := SessionOnlyRefusal(r.Method, r.URL.Path); ok {
 		problem.Write(w, http.StatusForbidden, reasons.Msg(code))
 		return authz.Principal{}, token.Token{}, false
 	}
@@ -314,21 +314,33 @@ func (a *Authenticator) tokenPrincipal(ctx context.Context, w http.ResponseWrite
 	return p.Principal, tok, true
 }
 
-// LiveToken returns the record of an API token that works now, by the same
+// LiveCaller returns the record of an API token that works now, by the same
 // checks as a request with it (its app or job still wants it, its owner's
-// groups are recent enough), or token.ErrInvalid.
-func (a *Authenticator) LiveToken(ctx context.Context, text string) (token.Token, error) {
+// groups are recent enough), with its owner and what its app may do as a
+// coding agent; token.ErrInvalid when it does not work. The owner gets no
+// admin role: nothing it is used for (the MCP endpoint) is admin work.
+func (a *Authenticator) LiveCaller(ctx context.Context, text string) (token.Token, authz.Principal, AgentCaps, error) {
 	tok, err := a.Tokens.Authenticate(ctx, text)
 	if err != nil {
-		return token.Token{}, err
+		return token.Token{}, authz.Principal{}, AgentCaps{}, err
 	}
-	switch _, why, err := a.liveToken(ctx, tok); {
+	owner, why, err := a.liveToken(ctx, tok)
+	switch {
 	case err != nil:
-		return token.Token{}, err
+		return token.Token{}, authz.Principal{}, AgentCaps{}, err
 	case why != "":
-		return token.Token{}, token.ErrInvalid
+		return token.Token{}, authz.Principal{}, AgentCaps{}, token.ErrInvalid
 	}
-	return tok, nil
+	var caps AgentCaps
+	if tok.App != nil && a.Agents != nil {
+		if caps, err = a.Agents(ctx, *tok.App); err != nil {
+			return token.Token{}, authz.Principal{}, AgentCaps{}, err
+		}
+		caps = capsOf(caps, tok)
+	}
+	p := owner.Principal
+	p.MemberOnly = true
+	return tok, p, caps, nil
 }
 
 // tokenOwner is the principal of a live token, and the template of the job
@@ -413,22 +425,29 @@ func (a *Authenticator) elevated(tok token.Token, jobTemplate, p string) bool {
 // sessionOnlyRoutes are the routes only a signed-in person in the browser
 // may use, each with the refusal an API token gets there.
 var sessionOnlyRoutes = []struct {
-	match   func(path string) bool
+	match   func(method, path string) bool
 	refusal reasons.MessageCode
 }{
-	{isTokenRoute, reasons.MsgTokenCannotManageTokens},
-	{IsPlanDecision, reasons.MsgPlanSessionOnly},
-	{IsTrustChange, reasons.MsgTrustSessionOnly},
-	{IsFoldersChange, reasons.MsgFoldersOwnerOnly},
-	{IsDeviceDecision, reasons.MsgDeviceSessionOnly},
-	{IsMemoryDelete, reasons.MsgMemoryDeleteSessionOnly},
+	{anyMethod(isTokenRoute), reasons.MsgTokenCannotManageTokens},
+	{anyMethod(IsPlanDecision), reasons.MsgPlanSessionOnly},
+	{anyMethod(IsTrustChange), reasons.MsgTrustSessionOnly},
+	{anyMethod(IsFoldersChange), reasons.MsgFoldersOwnerOnly},
+	{anyMethod(IsDeviceDecision), reasons.MsgDeviceSessionOnly},
+	{anyMethod(IsConnectorSignIn), reasons.MsgConnectorSessionOnly},
+	{IsConnectorChange, reasons.MsgConnectorChangeSessionOnly},
+	{anyMethod(IsMemoryDelete), reasons.MsgMemoryDeleteSessionOnly},
 }
 
-// SessionOnlyRefusal is the refusal an API token gets at path p, and true,
-// when p is a route only a browser session may use.
-func SessionOnlyRefusal(p string) (reasons.MessageCode, bool) {
+// anyMethod is the route matcher of match, which matches by path alone.
+func anyMethod(match func(path string) bool) func(method, path string) bool {
+	return func(_, p string) bool { return match(p) }
+}
+
+// SessionOnlyRefusal is the refusal an API token gets for method at path
+// p, and true, when that is a route only a browser session may use.
+func SessionOnlyRefusal(method, p string) (reasons.MessageCode, bool) {
 	for _, r := range sessionOnlyRoutes {
-		if r.match(p) {
+		if r.match(method, p) {
 			return r.refusal, true
 		}
 	}
@@ -441,6 +460,10 @@ func isTokenRoute(p string) bool {
 	p = path.Clean("/" + p)
 	return p == tokensRoute || strings.HasPrefix(p, tokensRoute+"/")
 }
+
+// ViaAppToken reports whether the request came with the API token of an app
+// or a job, a Trusted agent's included.
+func ViaAppToken(ctx context.Context) bool { return viaAppToken(ctx) }
 
 // viaAppToken reports whether the request came with the API token of an app
 // or a job.
@@ -471,6 +494,16 @@ func ViaAgentToken(ctx context.Context) bool {
 	return caps.Deploy && restricted(ctx)
 }
 
+// AgentCapsOf is what the coding agent's app token the request came with
+// may do as an agent (Authenticator.Agents); zero for any other request.
+func AgentCapsOf(ctx context.Context) AgentCaps {
+	if !viaAppToken(ctx) {
+		return AgentCaps{}
+	}
+	caps, _ := ctx.Value(agentKey{}).(AgentCaps)
+	return caps
+}
+
 // ViaAgentModelToken reports whether the request came with the token of a
 // coding agent that may use the gateway's model (Authenticator.Agents).
 func ViaAgentModelToken(ctx context.Context) bool {
@@ -490,6 +523,10 @@ func APIToken(ctx context.Context) (token.Token, bool) {
 	tok, ok := ctx.Value(tokenRecordKey{}).(token.Token)
 	return tok, ok
 }
+
+// ViaToken reports whether the request came with an API token (a person's,
+// an app's or a job's) rather than a browser session.
+func ViaToken(ctx context.Context) bool { return viaToken(ctx) }
 
 // viaToken reports whether the request came with an API token.
 func viaToken(ctx context.Context) bool {
@@ -818,6 +855,41 @@ func isAppRoute(p, verb string) bool {
 	}
 	name, got, ok := strings.Cut(rest, "/")
 	return ok && name != "" && got == verb
+}
+
+// IsConnectorSignIn is true for the routes that connect or disconnect an
+// account at a connector's vendor, or finish connecting one, which only a
+// signed-in person in the browser may use: no token, so no agent, can
+// connect an account it would then use. The path is cleaned first, as
+// IsPlanDecision does; OpenAPI path templates ({id}) match too.
+func IsConnectorSignIn(p string) bool {
+	p = path.Clean("/" + p)
+	if p == "/api/connectors/oauth/complete" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(p, "/api/connectors/")
+	if !ok {
+		return false
+	}
+	id, verb, ok := strings.Cut(rest, "/")
+	return ok && id != "" && (verb == "connect" || verb == "connection")
+}
+
+// connectorsAdminRoute is where the platform admin's connector routes live.
+const connectorsAdminRoute = "/api/admin/connectors"
+
+// IsConnectorChange is true for a request that adds, changes, removes or
+// refreshes a connector (any method but GET and HEAD under
+// /api/admin/connectors), which only a signed-in person in the browser may
+// make: a tool's mode decides what an agent may run without asking, so no
+// token, an admin's included, sets it. The path is cleaned first; OpenAPI
+// path templates ({id}) match too.
+func IsConnectorChange(method, p string) bool {
+	if method == http.MethodGet || method == http.MethodHead {
+		return false
+	}
+	p = path.Clean("/" + p)
+	return p == connectorsAdminRoute || strings.HasPrefix(p, connectorsAdminRoute+"/")
 }
 
 // NoTokens refuses a request made with any API token: for the routes only a

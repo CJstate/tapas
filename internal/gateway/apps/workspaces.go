@@ -192,9 +192,19 @@ type Workspaces struct {
 // Origin is where app pages are served, for authz.OpenOn.
 func (s *Workspaces) Origin() authz.Origin { return authz.OriginOf(s.exp, s.cfg.Sharing.AllowOneHost) }
 
-// appURL is the address people open the app at.
-func (s *Workspaces) appURL(app *model.App) string {
+// appURL is the address people open the app at. An app served on the UI
+// host is its path for a browser session, so the link opens at whatever
+// address the browser reached Tapas by. A client that came with a token,
+// such as a coding agent, gets the UI's address in front of the path when
+// the platform knows it (urls.uiHost, else --public-host), so it has an
+// address it can hand on as is.
+func (s *Workspaces) appURL(ctx context.Context, app *model.App) string {
 	u := s.exp.URLFor(app.Owner, app.Name, app.ObjectName())
+	if u.Host == "" && authn.ViaToken(ctx) {
+		if host := cmp.Or(s.urls.UIHost, s.cfg.Run.PublicHost); host != "" {
+			u.Scheme, u.Host = s.urls.URLScheme(), host
+		}
+	}
 	return u.String()
 }
 
@@ -649,6 +659,38 @@ func (s *Workspaces) prepare(ctx context.Context, u authz.Principal, b appReques
 	return app, nil
 }
 
+// chatKind is the template kind of a chat app (internal/gateway/chat).
+const chatKind = "chat"
+
+// checkOneChatApp refuses a second chat app: chat on Home uses the person's
+// one chat app, and a second would change where their conversations go.
+func (s *Workspaces) checkOneChatApp(ctx context.Context, u authz.Principal, t *model.Template) error {
+	if t.Spec.Kind != chatKind {
+		return nil
+	}
+	apps, err := s.db.Apps().List(ctx, u.ID, false)
+	if err != nil {
+		return problem.Internal("list apps", err)
+	}
+	kinds := map[string]string{t.Name: t.Spec.Kind}
+	for _, app := range apps {
+		if app.Owner != u.ID {
+			continue
+		}
+		kind, seen := kinds[app.Template]
+		if !seen {
+			if got, err := s.db.Templates().Get(ctx, app.Template); err == nil {
+				kind = got.Spec.Kind
+			}
+			kinds[app.Template] = kind
+		}
+		if kind == chatKind {
+			return problem.New(http.StatusConflict, reasons.Msg(reasons.MsgChatAppExists, app.DisplayName))
+		}
+	}
+	return nil
+}
+
 // check is prepare without choosing the namespace: every rule a create
 // applies to who u is and what b asks for.
 func (s *Workspaces) check(ctx context.Context, u authz.Principal, b appRequest) (*model.App, error) {
@@ -665,6 +707,9 @@ func (s *Workspaces) check(ctx context.Context, u authz.Principal, b appRequest)
 	}
 	if t.Spec.JobOnly {
 		return nil, problem.FieldError("template", reasons.MsgTemplateUnavailable)
+	}
+	if err := s.checkOneChatApp(ctx, u, t); err != nil {
+		return nil, err
 	}
 	if err := s.checkLoginless(ctx, t); err != nil {
 		return nil, err
@@ -852,7 +897,7 @@ func (s *Workspaces) View(ctx context.Context, app *model.App, tpls map[string]*
 		Name: app.Name, DisplayName: app.DisplayName, Template: app.Template,
 		Kind: kind, File: app.File, FilePath: workspace.FilePath(app), Size: size, Resources: custom, Phase: phase, APIAccess: access,
 		Command: app.Command, Image: app.Image, Port: app.Port, CreatedAt: app.CreatedAt,
-		URL:   s.appURL(app),
+		URL:   s.appURL(ctx, app),
 		Steps: steps(app.Status.Conditions), CanShare: canShare,
 		IdleStopMinutes: app.IdleStopMinutes, StoppedIdleAfter: app.StoppedIdleAfter,
 		Source: s.sourceView(ctx, app), PreviewOf: s.previewOf(ctx, app),
@@ -948,6 +993,9 @@ type Config struct {
 	Run workspace.Platform
 	// Trust says whether owners may let their coding agents act without asking.
 	Trust TrustPolicy
+	// ExtraActions join the app actions in the catalog plans are made
+	// from: the connectors' connector-call, when connectors are on.
+	ExtraActions []actions.Action
 }
 
 // New builds the app API from c; c.Now and c.Plans must be set.
@@ -961,7 +1009,7 @@ func New(c Config) *Workspaces {
 		previews: c.PreviewsEnabled, thumbnails: c.Thumbnails, decodes: ratelimit.NewConcurrent(c.ThumbnailDecodes), previewsCap: min(cmp.Or(c.PreviewsMaxPerApp, model.MaxPreviewMax), model.MaxPreviewMax), now: c.Now, urls: c.URLs, hosts: c.CodeHosts,
 		cfg: c,
 	}
-	ws.actions = actions.NewCatalog(append(ws.appActions(), ws.secretActions()...)...)
+	ws.actions = actions.NewCatalog(slices.Concat(ws.appActions(), ws.secretActions(), c.ExtraActions)...)
 	return ws
 }
 

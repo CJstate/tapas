@@ -68,7 +68,10 @@ const askSsh = [...tickSales, click('button[role=switch]', 'Show hidden files an
 
 // Each page, and for some the clicks that open the state to look at.
 const PAGES = [
-  { path: '/' },
+  { path: '/', name: 'Home, the chat, with no model' },
+  { path: '/?model=on', name: 'Home, the chat, empty' },
+  { path: '/chat/11111111-2222-4333-8444-555555555555?model=on', name: 'a conversation with reasoning, a tool call, code and a table' },
+  { path: '/apps?chat=off', name: 'Apps, where Home goes when chat is off' },
   { path: '/apps' },
   { path: '/apps/plots' },
   { path: '/approvals' },
@@ -152,6 +155,12 @@ const PAGES = [
   { path: '/apps/plots', name: 'app variables open', act: [click('button', 'Change variables')] },
   { path: '/apps/new?template=streamlit&secrets=none', name: 'new app, Git options open with no secrets for a token', act: [click('label.choice', 'Git repository'), click('button', 'Folder and access token')] },
   { path: '/apps/site?secrets=none', name: 'token field with no secrets yet', act: [click('button', 'Add a token for a private repository')] },
+  { path: '/settings/connections?admin=1' },
+  { path: '/settings/connections?connections=none', name: 'nothing connected yet' },
+  { path: '/settings/connections', name: 'disconnect an account', act: [`document.querySelector('button[aria-label="Disconnect Slack"]')?.click()`] },
+  { path: '/settings/connections/callback/slack?state=s-1&error=access_denied', name: 'sign-in refused by the vendor' },
+  { path: '/settings/connectors?admin=1' },
+  { path: '/settings/connectors?admin=1', name: 'connector form with tools refreshed', act: [`document.querySelector('button[aria-label="Edit Slack"]')?.click()`, 'new Promise((r) => setTimeout(r, 300))', click('button', 'Refresh tools'), 'new Promise((r) => setTimeout(r, 300))'] },
   { path: '/settings/apps' },
   { path: '/settings/apps', name: 'admin stop confirmation', act: [click('button', 'Stop')] },
   { path: '/settings/usage' },

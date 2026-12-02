@@ -1,23 +1,28 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, useRoutes } from 'react-router'
 import { AppShell } from './AppShell'
 import { features } from '../features'
 import { AppDetail } from '../features/apps/AppDetail'
-import { Apps } from '../features/apps/Apps'
-import { Home } from '../features/home/Home'
 import { Login } from '../features/auth/Login'
 import { NewApp } from '../features/apps/NewApp'
 import { PlanPage } from '../features/ai/PlanPage'
 import { SessionGuard } from './SessionGuard'
+import { ConnectionCallback } from '../features/settings/ConnectionCallback'
+import { Connections } from '../features/settings/Connections'
 import { Memories } from '../features/settings/Memories'
 import { Secrets } from '../features/settings/Secrets'
 import { ApiTokens, Settings } from '../features/settings/Settings'
 import { AdminAI } from '../features/settings/admin/AdminAI'
 import { AdminAgents } from '../features/settings/admin/AdminAgents'
 import { AdminApps } from '../features/settings/admin/AdminApps'
+import { AdminConnectors } from '../features/settings/admin/AdminConnectors'
 import { Backups } from '../features/settings/admin/Backups'
 import { Storage } from '../features/settings/admin/Storage'
 import { Usage } from '../features/settings/admin/Usage'
 import { Templates } from '../features/templates/Templates'
+
+// Home is the chat, so the Apps page is no longer the first screen: its own chunk.
+const Apps = lazy(() => import('../features/apps/Apps').then((m) => ({ default: m.Apps })))
 
 export function AppRoutes() {
   return useRoutes([
@@ -30,8 +35,14 @@ export function AppRoutes() {
         </>
       ),
       children: [
-        { index: true, element: <Home /> },
-        { path: 'apps', element: <Apps /> },
+        {
+          path: 'apps',
+          element: (
+            <Suspense fallback={null}>
+              <Apps />
+            </Suspense>
+          ),
+        },
         { path: 'apps/new', element: <NewApp /> },
         { path: 'apps/:name', element: <AppDetail /> },
         { path: 'templates', element: <Templates /> },
@@ -41,6 +52,8 @@ export function AppRoutes() {
           children: [
             { index: true, element: <ApiTokens /> },
             { path: 'secrets', element: <Secrets /> },
+            { path: 'connections', element: <Connections /> },
+            { path: 'connections/callback/:slug', element: <ConnectionCallback /> },
             { path: 'memories', element: <Memories /> },
             { path: 'apps', element: <AdminApps /> },
             { path: 'usage', element: <Usage /> },
@@ -48,6 +61,7 @@ export function AppRoutes() {
             { path: 'storage', element: <Storage /> },
             { path: 'ai', element: <AdminAI /> },
             { path: 'agents', element: <AdminAgents /> },
+            { path: 'connectors', element: <AdminConnectors /> },
           ],
         },
         { path: 'plans/:id', element: <PlanPage /> },

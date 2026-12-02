@@ -41,10 +41,10 @@ async function gallery() {
   return within(await screen.findByRole('region', { name: 'Try a sample' }))
 }
 
-describe('SampleGallery on Home', () => {
+describe('SampleGallery on the Apps page', () => {
   it('shows the six popular kinds in order and the rest behind a More control', async () => {
     home(twelve)
-    renderApp('/')
+    renderApp('/apps')
     const g = await gallery()
     const names = g.getAllByRole('button', { name: / sample: / }).map((b) => (b.closest('[data-template]') as HTMLElement).getAttribute('data-template'))
     expect(names).toEqual(['jupyterlab', 'streamlit', 'panel', 'dash', 'gradio', 'voila'])
@@ -56,7 +56,7 @@ describe('SampleGallery on Home', () => {
 
   it('has no card for a template without a sample, and no section when none has one', async () => {
     home([tpl('jupyterlab', 'JupyterLab'), tpl('streamlit', 'Streamlit', false)])
-    renderApp('/')
+    renderApp('/apps')
     const g = await gallery()
     expect(g.getAllByRole('button', { name: / sample: / })).toHaveLength(1)
     expect(g.queryByText('Streamlit')).toBeNull()
@@ -64,7 +64,7 @@ describe('SampleGallery on Home', () => {
 
   it('omits the section when no template has a sample', async () => {
     home([tpl('jupyterlab', 'JupyterLab', false)])
-    renderApp('/')
+    renderApp('/apps')
     await screen.findByRole('heading', { name: 'No apps yet' })
     expect(screen.queryByRole('region', { name: 'Try a sample' })).toBeNull()
   })
@@ -76,7 +76,7 @@ describe('SampleGallery on Home', () => {
       sample: { title: 'Toolbox', file: '', command: '', image: 'example.com/toolbox:1', port: 9000 },
     }
     home([container])
-    renderApp('/')
+    renderApp('/apps')
     const g = await gallery()
     await userEvent.click(g.getByRole('button', { name: /Container image sample: Toolbox/ }))
     await waitFor(() => expect(location()).toBe('/apps/new?template=container&sample=1'))
@@ -85,7 +85,7 @@ describe('SampleGallery on Home', () => {
 
   it('opens New app with the template and its sample already chosen, without creating anything', async () => {
     const api = home(twelve)
-    renderApp('/')
+    renderApp('/apps')
     const g = await gallery()
     await userEvent.click(g.getByRole('button', { name: /Streamlit/ }))
     await waitFor(() => expect(location()).toBe('/apps/new?template=streamlit'))

@@ -282,6 +282,23 @@ func TestLoadReadsAPITokensAndDocs(t *testing.T) {
 	}
 }
 
+// Chat is on unless chat.enabled is false.
+func TestChatIsOnUnlessTurnedOff(t *testing.T) {
+	for yaml, want := range map[string]bool{
+		"auth:\n  local:\n    enabled: true\n":                          true,
+		"auth:\n  local:\n    enabled: true\nchat:\n  enabled: true\n":  true,
+		"auth:\n  local:\n    enabled: true\nchat:\n  enabled: false\n": false,
+	} {
+		p, err := load(t, yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Chat.IsEnabled(); got != want {
+			t.Errorf("%q: chat enabled %v, want %v", yaml, got, want)
+		}
+	}
+}
+
 func TestLoadReadsAPILimitsWithSafeDefaults(t *testing.T) {
 	p, err := load(t, "auth:\n  local:\n    enabled: true\napi:\n  limits:\n    streamsPerPerson: 3\n    thumbnailDecodes: 2\n    bodyReadTimeout: 15s\n    uploadBytes: 1048576\n    uploadFiles: 50\n    uploadReadTimeout: 30m\n")
 	if err != nil {
@@ -704,5 +721,37 @@ func TestDeviceLoginDefaultsToOn(t *testing.T) {
 	}
 	if p.Auth.DeviceLogin.IsEnabled() {
 		t.Fatal("auth.deviceLogin.enabled false leaves device login on")
+	}
+}
+
+func TestConnectorsAreOffByDefaultAndNeedAPublicURLAndMCP(t *testing.T) {
+	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Connectors.Enabled || len(p.Connectors.InternalHosts) != 0 {
+		t.Fatalf("connectors = %+v", p.Connectors)
+	}
+	p, err = load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nmcp:\n  enabled: true\nconnectors:\n  enabled: true\n  internalHosts: [mcp-slack.tapas.svc]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Connectors.Enabled || p.Connectors.InternalHosts[0] != "mcp-slack.tapas.svc" {
+		t.Fatalf("connectors = %+v", p.Connectors)
+	}
+	// The OAuth redirect address is built from the public URL, never from a
+	// request's Host header.
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "mcp.publicURL") {
+		t.Fatalf("connectors without a public URL: %v", err)
+	}
+	// Agents reach connectors only through the MCP endpoint.
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nconnectors:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "mcp.enabled") {
+		t.Fatalf("connectors without the MCP endpoint: %v", err)
+	}
+	for _, host := range []string{`""`, "http://mcp.tapas.svc", "mcp.tapas.svc:8080", "mcp.tapas.svc/mcp", `"two words"`} {
+		_, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  internalHosts: ["+host+"]\n")
+		if err == nil || !strings.Contains(err.Error(), "connectors.internalHosts") {
+			t.Errorf("internal host %s: %v", host, err)
+		}
 	}
 }

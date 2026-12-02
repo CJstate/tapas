@@ -56,6 +56,11 @@ type discovered struct {
 	endSession string
 	// userInfo is the UserInfo endpoint; "" when the provider has none.
 	userInfo string
+	// access verifies access tokens (Mint): signature, issuer and expiry,
+	// with no client id check, since their aud is another client.
+	access *oidc.IDTokenVerifier
+	// revocation is the revocation endpoint; "" when the provider has none.
+	revocation string
 }
 
 // Provider signs people in through one OpenID Connect provider.
@@ -210,6 +215,7 @@ func (p *Provider) build(prov *oidc.Provider) *discovered {
 	var meta struct {
 		EndSession string `json:"end_session_endpoint"`
 		UserInfo   string `json:"userinfo_endpoint"`
+		Revocation string `json:"revocation_endpoint"`
 	}
 	if err := prov.Claims(&meta); err != nil {
 		slog.Warn("oidc discovery document unreadable for end_session_endpoint", "err", err)
@@ -217,7 +223,8 @@ func (p *Provider) build(prov *oidc.Provider) *discovered {
 	return &discovered{
 		provider:   prov,
 		verifier:   prov.Verifier(&oidc.Config{ClientID: p.cfg.ClientID, Now: p.now}),
-		endSession: meta.EndSession, userInfo: meta.UserInfo,
+		access:     prov.Verifier(&oidc.Config{SkipClientIDCheck: true, Now: p.now}),
+		endSession: meta.EndSession, userInfo: meta.UserInfo, revocation: meta.Revocation,
 	}
 }
 

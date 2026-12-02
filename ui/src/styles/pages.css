@@ -677,6 +677,10 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-composer [data-slot=input-group]{border-color:var(--border-strong);border-radius:var(--radius)}
 .chat-composer [data-slot=input-group]:focus-within{border-color:var(--accent);box-shadow:none;outline:2px solid color-mix(in srgb,var(--accent) 30%,transparent)}
 .chat-composer textarea:focus-visible{outline:none}
+/* While a reply streams only the text is dimmed; Stop beside it keeps full strength. */
+.chat-composer textarea:disabled{opacity:.6;cursor:not-allowed}
+/* Links in a reply are in Tapas's link color (Streamdown draws them as buttons, in ink). */
+.chat-log [data-streamdown=link]{color:var(--accent-text)}
 .chat-composer textarea{padding:16px 18px 4px;font-size:var(--fs-md);line-height:1.5}
 .chat-composer [data-align=block-end]{padding:8px 12px 12px 18px}
 .chat-start{padding:16px;display:grid;gap:12px}

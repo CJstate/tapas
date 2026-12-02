@@ -34,10 +34,38 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("store: migrations: %w", err)
 	}
+	if err := s.foldPreviewConnectors(ctx, p); err != nil {
+		return fmt.Errorf("store: migrate: %w", err)
+	}
 	if _, err := p.Up(ctx); err != nil {
 		return fmt.Errorf("store: migrate: %w", err)
 	}
 	return nil
+}
+
+// Preview builds ran the connector migrations as 29 to 33; they were folded
+// into 28, which makes the same schema. A database that ran them is at 28
+// once those versions are forgotten: nothing else changes.
+const (
+	previewConnectorsFirst = 29
+	previewConnectorsLast  = 33
+)
+
+// foldPreviewConnectors forgets versions 29 to 33 of a database that ran the
+// preview connector migrations, while this binary's last migration is 28.
+func (s *Store) foldPreviewConnectors(ctx context.Context, p *goose.Provider) error {
+	_, target, err := p.GetVersions(ctx)
+	if err != nil || target >= previewConnectorsFirst {
+		return err
+	}
+	var n int
+	err = s.db.QueryRowContext(ctx, "SELECT count(DISTINCT version_id) FROM goose_db_version WHERE is_applied AND version_id BETWEEN $1 AND $2",
+		previewConnectorsFirst, previewConnectorsLast).Scan(&n)
+	if err != nil || n != previewConnectorsLast-previewConnectorsFirst+1 {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, "DELETE FROM goose_db_version WHERE version_id BETWEEN $1 AND $2", previewConnectorsFirst, previewConnectorsLast)
+	return err
 }
 
 // Ready reports whether the schema is at this binary's version. A database

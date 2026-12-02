@@ -61,6 +61,26 @@ func TestAPICallsGetTheTokenInsteadOfTheClients(t *testing.T) {
 	}
 }
 
+// MCP calls reach the gateway's /mcp with the app's token, so the agent
+// gets its owner's connectors without holding the token.
+func TestMCPCallsGetTheToken(t *testing.T) {
+	var got seen
+	h := Handler(Config{API: upstream(t, &got), Token: "app-token", Log: quiet()})
+	rec := do(t, h, "POST", "/mcp", map[string]string{"Authorization": "Bearer stolen"})
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if got.method != "POST" || got.path != "/mcp" || got.auth != "Bearer app-token" || got.body != `{"a":1}` {
+		t.Fatalf("upstream got %+v", got)
+	}
+	for _, p := range []string{"/mcpx", "/mcp/../api/me", "/mcp/x"} {
+		got = seen{}
+		if rec := do(t, h, "POST", p, nil); rec.Code != http.StatusNotFound || got.path != "" {
+			t.Errorf("%s: status %d, upstream got %+v", p, rec.Code, got)
+		}
+	}
+}
+
 // Model calls go to the model's base URL with the model key; the base's
 // own path is kept.
 func TestModelCallsGetTheModelKey(t *testing.T) {

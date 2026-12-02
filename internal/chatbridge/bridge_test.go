@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -806,10 +807,76 @@ func TestUpToAddsAMessagePiHasNotSaved(t *testing.T) {
 		{ID: "m2", Role: "user", Parts: []Part{{"type": "text", "text": "second"}}},
 		{ID: "m3", Role: "assistant", Parts: []Part{{"type": "text", "text": "so far"}}},
 	}
-	if got := upTo(msgs, "second"); len(got) != 3 || got[2].ID != "m2" {
-		t.Errorf("saved: %+v", got)
+	for _, base := range []int{-1, 2} {
+		if got := upTo(msgs, "second", base); len(got) != 3 || got[2].ID != "m2" {
+			t.Errorf("saved, base %d: %+v", base, got)
+		}
+		if got := upTo(msgs[:2], "second", base); len(got) != 3 || got[2].Role != "user" || textOf(got[2]) != "second" {
+			t.Errorf("not saved yet, base %d: %+v", base, got)
+		}
 	}
-	if got := upTo(msgs[:2], "second"); len(got) != 3 || got[2].Role != "user" || textOf(got[2]) != "second" {
+}
+
+// The same message sent twice: while pi has not saved the second, the
+// history keeps the first and its answer, and adds the second after them.
+func TestUpToTellsApartTheSameMessageSentTwice(t *testing.T) {
+	msgs := []Message{
+		{ID: "m0", Role: "user", Parts: []Part{{"type": "text", "text": "continue"}}},
+		{ID: "m1", Role: "assistant", Parts: []Part{{"type": "text", "text": "first answer"}}},
+	}
+	got := upTo(msgs, "continue", 2)
+	if len(got) != 3 || got[1].ID != "m1" || got[2].ID != "prompt" {
 		t.Errorf("not saved yet: %+v", got)
 	}
+	saved := append(append([]Message(nil), msgs...), Message{ID: "m2", Role: "user", Parts: []Part{{"type": "text", "text": "continue"}}})
+	if got := upTo(saved, "continue", 2); len(got) != 3 || got[2].ID != "m2" {
+		t.Errorf("saved: %+v", got)
+	}
+	if len(msgs) != 2 {
+		t.Error("upTo changed the messages it was given")
+	}
+}
+
+// A reply that answers a message the conversation already has, word for
+// word, is placed after the whole conversation, not after the first one.
+func TestHistoryWhileReplyingToARepeatedMessage(t *testing.T) {
+	f := heldPi(t)
+	_, srv := newBridge(t, f, nil)
+	base := srv.URL + "/v1/conversations/" + convID
+	before := Messages(f.messages)
+	var repeated string
+	for _, m := range before {
+		if m.Role == "user" {
+			repeated = textOf(m)
+			break
+		}
+	}
+	if repeated == "" || len(before) < 3 {
+		t.Fatalf("the recording needs a question and more: %d messages", len(before))
+	}
+	// pi saves the session on the first prompt; this one is not new.
+	f.save(convID, repeated)
+
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/messages", strings.NewReader(`{"text":`+strconv.Quote(repeated)+`}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("send: %v", err)
+	}
+	defer resp.Body.Close()
+	if _, err := resp.Body.Read(make([]byte, 64)); err != nil {
+		t.Fatal(err)
+	}
+
+	var h History
+	if code := get(t, base, &h); code != http.StatusOK || !h.Replying {
+		t.Fatalf("history while replying: status %d, replying %v", code, h.Replying)
+	}
+	if len(h.Messages) != len(before)+1 || textOf(h.Messages[len(h.Messages)-1]) != repeated {
+		t.Errorf("history while replying has %d messages, want the %d before and the one it answers", len(h.Messages), len(before))
+	}
+	stop := post(t, base+"/stop", "")
+	stop.Body.Close()
 }

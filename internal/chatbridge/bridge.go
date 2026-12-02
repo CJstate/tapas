@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +132,9 @@ type conv struct {
 type run struct {
 	// prompt is the message it answers.
 	prompt string
+	// base is how many messages the conversation had before prompt, as
+	// Messages reads them; -1 when pi did not say.
+	base int
 
 	mu     sync.Mutex
 	events [][]byte
@@ -139,7 +143,7 @@ type run struct {
 	more chan struct{}
 }
 
-func newRun(prompt string) *run { return &run{prompt: prompt, more: make(chan struct{})} }
+func newRun(prompt string) *run { return &run{prompt: prompt, base: -1, more: make(chan struct{})} }
 
 // add appends the server-sent events of chunks.
 func (r *run) add(chunks ...Chunk) {
@@ -476,21 +480,52 @@ func (b *Bridge) get(w http.ResponseWriter, r *http.Request) {
 	replying := c.run
 	b.mu.Unlock()
 	if replying != nil {
-		h.Messages, h.Replying = upTo(h.Messages, replying.prompt), true
+		h.Messages, h.Replying = upTo(h.Messages, replying.prompt, replying.base), true
 	}
 	writeJSON(w, http.StatusOK, h)
 }
 
 // upTo is a conversation's messages up to the one a running reply answers,
 // which RouteStream replays: the reply's own messages so far are left out.
-// When pi has not saved that message yet, it is added.
-func upTo(msgs []Message, prompt string) []Message {
+// When pi has not saved that message yet, it is added. base is how many
+// messages came before it, so an earlier message with the same text is
+// never taken for it; -1 (unknown) looks for the last one.
+func upTo(msgs []Message, prompt string, base int) []Message {
+	asked := func(i int) bool { return msgs[i].Role == "user" && textOf(msgs[i]) == prompt }
+	if base >= 0 {
+		if base < len(msgs) && asked(base) {
+			return msgs[:base+1]
+		}
+		return append(slices.Clip(msgs[:min(base, len(msgs))]), promptMessage(prompt))
+	}
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == "user" && textOf(msgs[i]) == prompt {
+		if asked(i) {
 			return msgs[:i+1]
 		}
 	}
-	return append(msgs, Message{ID: "prompt", Role: "user", Parts: []Part{{"type": "text", "text": prompt}}})
+	return append(slices.Clip(msgs), promptMessage(prompt))
+}
+
+func promptMessage(text string) Message {
+	return Message{ID: "prompt", Role: "user", Parts: []Part{{"type": "text", "text": text}}}
+}
+
+// count is how many messages conversation c has now, as Messages reads
+// them; -1 when pi does not say.
+func (b *Bridge) count(ctx context.Context, c *conv) int {
+	ctx, cancel := context.WithTimeout(ctx, b.cfg.Wait)
+	defer cancel()
+	resp, err := c.pi.request(ctx, map[string]any{"type": "get_messages"})
+	if err != nil || !resp.Success {
+		return -1
+	}
+	var data struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if json.Unmarshal(resp.Data, &data) != nil {
+		return -1
+	}
+	return len(Messages(data.Messages))
 }
 
 func textOf(m Message) string {
@@ -575,6 +610,9 @@ func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Where the prompt will sit, so history read during the reply finds it
+	// and not an earlier message with the same text.
+	base := b.count(r.Context(), c)
 	b.mu.Lock()
 	if c.run != nil {
 		b.mu.Unlock()
@@ -583,6 +621,7 @@ func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run := newRun(body.Text)
+	run.base = base
 	c.run = run
 	b.mu.Unlock()
 	// The run, once it starts, ends the hold and clears itself; until then

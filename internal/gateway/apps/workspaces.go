@@ -193,12 +193,14 @@ type Workspaces struct {
 func (s *Workspaces) Origin() authz.Origin { return authz.OriginOf(s.exp, s.cfg.Sharing.AllowOneHost) }
 
 // appURL is the address people open the app at. An app served on the UI
-// host gets the UI's address in front of its path when the platform knows
-// it (urls.uiHost, else --public-host), so a client outside the browser,
-// such as a coding agent, has an address it can hand on as is.
-func (s *Workspaces) appURL(app *model.App) string {
+// host is its path for a browser session, so the link opens at whatever
+// address the browser reached Tapas by. A client that came with a token,
+// such as a coding agent, gets the UI's address in front of the path when
+// the platform knows it (urls.uiHost, else --public-host), so it has an
+// address it can hand on as is.
+func (s *Workspaces) appURL(ctx context.Context, app *model.App) string {
 	u := s.exp.URLFor(app.Owner, app.Name, app.ObjectName())
-	if u.Host == "" {
+	if u.Host == "" && authn.ViaToken(ctx) {
 		if host := cmp.Or(s.urls.UIHost, s.cfg.Run.PublicHost); host != "" {
 			u.Scheme, u.Host = s.urls.URLScheme(), host
 		}
@@ -860,7 +862,7 @@ func (s *Workspaces) View(ctx context.Context, app *model.App, tpls map[string]*
 		Name: app.Name, DisplayName: app.DisplayName, Template: app.Template,
 		Kind: kind, File: app.File, FilePath: workspace.FilePath(app), Size: size, Resources: custom, Phase: phase, APIAccess: access,
 		Command: app.Command, Image: app.Image, Port: app.Port, CreatedAt: app.CreatedAt,
-		URL:   s.appURL(app),
+		URL:   s.appURL(ctx, app),
 		Steps: steps(app.Status.Conditions), CanShare: canShare,
 		IdleStopMinutes: app.IdleStopMinutes, StoppedIdleAfter: app.StoppedIdleAfter,
 		Source: s.sourceView(ctx, app), PreviewOf: s.previewOf(ctx, app),

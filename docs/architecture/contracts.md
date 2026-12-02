@@ -16,7 +16,7 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 
 ### Reason `EnvsFull`
 **Owner:** `internal/reasons` (`EnvsFull`), `internal/executor/kube` (`ClassifyPod`, `isEnvsEviction`) · **Consumers:** the app and job status shown in the UI and API; admins reading the reason (verified: `rg -n 'EnvsFull' internal`)
-**Promises:** when the kubelet evicts a pod with `Usage of EmptyDir volume "envs" exceeds the limit ...`, the Started condition is False with reason `EnvsFull`, the kubelet's line as evidence, blamed on the platform. The title is "The environment is bigger than the space for environments"; the copy says restarting will not help and names `config.environments.node.sizeLimit`. The volume name is matched exactly (`pixienv.EnvsVolume`, quoted), so other emptyDir volumes still give `ScratchFull`.
+**Promises:** when the kubelet evicts a pod with `Usage of EmptyDir volume "envs" exceeds the limit ...`, the Started condition is False with reason `EnvsFull`, the kubelet's line as evidence, blamed on the platform. The title is "The environment is bigger than the space for environments"; the copy says restarting will not help and names `config.environments.node.sizeLimit`. The volume name is matched exactly (`pixienv.EnvsVolume`, quoted), so other emptyDir volumes still give `ScratchFull`. The line is the pod's status message, or the newest `Evicted` event's when the pod ended without one (an app that exits 0 on the eviction leaves the pod Succeeded with no reason, as on EKS 1.37); `ScratchFull` reads its line the same way.
 **Errors:** none. A kubelet that words the eviction differently falls back to the generic eviction handling.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 

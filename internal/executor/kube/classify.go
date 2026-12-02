@@ -31,7 +31,8 @@ func ClassifyPod(p *corev1.Pod, evs []corev1.Event) (failing, code string, evide
 		return f, string(c), lines, true
 	}
 
-	// The kubelet reports an eviction or a refused pod on the pod itself.
+	// The kubelet reports an eviction or a refused pod on the pod itself,
+	// and an eviction also as an event (evictionOf).
 	// Evicted has one Reason for many causes, so it is the second reason
 	// (after FailedScheduling) classified by message: only the scratch limit
 	// reads as ScratchFull. The kubelet words it three ways: the pod's or a
@@ -39,11 +40,12 @@ func ClassifyPod(p *corev1.Pod, evs []corev1.Event) (failing, code string, evide
 	// pressure, and the emptyDir sizeLimit (which is how scratch fills up).
 	// The emptyDir sizeLimit of the environments volume is EnvsFull instead,
 	// checked first: its fix is a setting, not cleaning up.
+	evicted, evictedFor := evictionOf(p, evs)
 	switch {
-	case p.Status.Reason == "Evicted" && isEnvsEviction(p.Status.Message):
-		return found(model.ConditionStarted, reasons.EnvsFull, strings.TrimSpace(p.Status.Message))
-	case p.Status.Reason == "Evicted" && isScratchEviction(p.Status.Message):
-		return found(model.ConditionStarted, reasons.ScratchFull, strings.TrimSpace(p.Status.Message))
+	case evicted && isEnvsEviction(evictedFor):
+		return found(model.ConditionStarted, reasons.EnvsFull, strings.TrimSpace(evictedFor))
+	case evicted && isScratchEviction(evictedFor):
+		return found(model.ConditionStarted, reasons.ScratchFull, strings.TrimSpace(evictedFor))
 	case p.Status.Reason == string(reasons.SupplementalGroupsPolicyNotSupported):
 		return found(model.ConditionScheduled, reasons.SupplementalGroupsPolicyNotSupported, strings.TrimSpace(p.Status.Message))
 	}
@@ -162,6 +164,21 @@ func isScratchEviction(msg string) bool {
 		strings.Contains(msg, "ephemeral local storage") ||
 		strings.Contains(msg, "local ephemeral storage") ||
 		strings.Contains(msg, "EmptyDir volume")
+}
+
+// evictionOf reports whether the kubelet evicted p, and its message. The
+// pod's own status says so when it ends Failed with reason Evicted, and then
+// wins. When the app exits 0 on the eviction's SIGTERM the pod can end
+// Succeeded with neither set (seen on EKS 1.37); then the newest Evicted
+// event says why.
+func evictionOf(p *corev1.Pod, evs []corev1.Event) (bool, string) {
+	if p.Status.Reason == "Evicted" {
+		return true, p.Status.Message
+	}
+	if e := newest(evs, "Evicted"); e != nil {
+		return true, e.Message
+	}
+	return false, ""
 }
 
 // isEnvsEviction reports whether an Evicted pod's message is the kubelet's

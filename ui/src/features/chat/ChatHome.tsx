@@ -104,10 +104,11 @@ export function ChatHome() {
   const [first, setFirst] = useState<{ id: string; text: string }>()
   const [controls, setControls] = useState<ChatControls>()
   const onControls = useCallback((c: ChatControls) => setControls(c), [])
-  // The first message goes once. Back on Home it is dropped, so returning to
-  // that conversation (browser Back) loads it rather than sending it again.
+  // The first message goes once. Once another conversation, or Home, is
+  // open it is dropped, so returning to its conversation (Back, or
+  // Conversations) loads it rather than sending it again.
   useEffect(() => {
-    if (!id) setFirst(undefined)
+    setFirst((f) => (f?.id === id ? f : undefined))
   }, [id])
 
   // Apps when chat is off, or when its status never loaded; a failed refetch keeps what is shown.

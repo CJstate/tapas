@@ -292,6 +292,32 @@ describe('Home is the chat', () => {
     expect(sent).toEqual([{ text: 'Delete old files' }])
   })
 
+  it('does not send the first message again after opening another conversation and coming back', async () => {
+    const OTHER = '22222222-2222-4333-8444-555555555555'
+    api({ enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
+    const sent = answerMessages(
+      () => 'Deleted.',
+      (id) => ({
+        id,
+        messages:
+          id === OTHER
+            ? [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Chart sales by month' }] }]
+            : [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Delete old files' }] }, { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Deleted.', state: 'done' }] }],
+      }),
+    )
+    renderApp('/')
+    await userEvent.type(await composer(), 'Delete old files{Enter}')
+    expect(await (await log()).findByText('Deleted.')).toBeTruthy()
+    const first = location()
+    // Straight to another conversation, as Conversations does, then back.
+    act(() => go(`/chat/${OTHER}`))
+    expect(await (await log()).findByText('Chart sales by month')).toBeTruthy()
+    act(() => go(first))
+    expect(await (await log()).findByText('Deleted.')).toBeTruthy()
+    await new Promise((r) => setTimeout(r, 100))
+    expect(sent).toEqual([{ text: 'Delete old files' }])
+  })
+
   it('stays in the conversation when a check of chat’s status fails', { timeout: 10_000 }, async () => {
     let down = false
     api(

@@ -534,6 +534,6 @@ and the gateway reads the rules again when the mount changes. */}}
 {{- define "javo.connectorPolicyVolume" -}}
 {{- with include "javo.connectorPolicyConfigMap" . -}}
 - name: connector-policy
-  configMap: {name: {{ . }}}
+  configMap: {name: {{ . }}, optional: true}
 {{- end -}}
 {{- end -}}

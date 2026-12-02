@@ -129,7 +129,7 @@ opa check --strict path/to/rules/
 opa test -v path/to/rules/
 ```
 
-Tapas compiles rules in strict mode (an unused variable or import is an error), so run `opa check --strict` as well: `opa test` alone passes rules Tapas refuses. Tapas also checks every `input.` path a rule reads against the input document above, and refuses a rule that reads a field the input does not have, such as a misspelt `input.where.conector`.
+Tapas compiles rules in strict mode (an unused variable or import is an error), so run `opa check --strict` as well: `opa test` alone passes rules Tapas refuses. Tapas also checks every `input.` path a rule reads against the input document above, and refuses a rule that reads a field the input does not have, such as a misspelt `input.where.conector`. The check covers only paths a rule reads from `input` itself; it does not follow `input` passed as an argument to a function, so a helper in `tapas.lib` that reads `w.conector` from `input.where` loads, and its rule never matches. Cover helpers with `opa test`.
 
 `deploy/policy/examples/` in the Tapas repository has example rules (Greenhouse for recruiting only, approval for email sends, approval for Frames changes) with their tests, a good start for your own.
 

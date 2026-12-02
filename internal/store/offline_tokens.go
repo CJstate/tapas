@@ -120,8 +120,9 @@ func (o *OfflineTokens) Rotate(ctx context.Context, person, rev, sealed string) 
 }
 
 // Delete deletes the person's live row and writes agent_access.revoke with
-// it; false and no audit row when there was none. Purge only: a removal
-// marks the token for revocation instead (Q96).
+// it; false and no audit row when there was none. No production caller:
+// Purge deletes by gen (DeleteGen), and a removal marks the token for
+// revocation instead (Q96).
 func (o *OfflineTokens) Delete(ctx context.Context, actor model.Actor, person string) (bool, error) {
 	var gone bool
 	err := o.s.mutatePerson(ctx, actor, person, func(q *sqlcgen.Queries) (effect, error) {
@@ -146,7 +147,8 @@ func (o *OfflineTokens) DeleteRev(ctx context.Context, person, rev string) (bool
 
 // DeleteGen deletes the person's live row where it still has gen, and writes
 // agent_access.revoke with it; false and no audit row when a Put replaced
-// the row or another caller deleted it. The janitor only (Q75).
+// the row or another caller deleted it. The janitor (Q75) and Purge (owner
+// 2026-12-02).
 func (o *OfflineTokens) DeleteGen(ctx context.Context, actor model.Actor, person, gen string) (bool, error) {
 	var gone bool
 	err := o.s.mutatePerson(ctx, actor, person, func(q *sqlcgen.Queries) (effect, error) {

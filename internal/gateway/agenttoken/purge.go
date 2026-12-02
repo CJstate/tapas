@@ -39,14 +39,17 @@ func (o PurgeOptions) withDefaults() PurgeOptions {
 // remaining row is asked once (Q72); a row still unanswered then is kept,
 // with no audit row, for the next start. No revocation endpoint is a final
 // answer: the row is deleted (Q73). A live row is deleted with
-// OfflineTokens.Delete as system:gateway, one agent_access.revoke audit row
-// when it went (Q44); a waiting row with DeleteRevoking and no audit row
-// (Q94). Blocks are left (Q60).
+// OfflineTokens.DeleteGen and the gen List read, as system:gateway, one
+// agent_access.revoke audit row when it went (Q44): a row that a replica
+// still running with the switch on stored after the read has a new gen and
+// is kept for the next start (owner 2026-12-02). A waiting row is deleted
+// with DeleteRevoking and no audit row (Q94). Blocks are left (Q60).
 //
 // When at least one row was read it logs one slog.Info agent_token.purged
 // with rows (live and waiting read), revoked (a 2xx), not_revoked (no
 // revocation endpoint) and kept; a row deleted without a call is counted in
-// rows only. A table that could not be read, or a delete that failed, is one
+// rows only, and a row whose delete removed nothing (DeleteGen or
+// DeleteRevoking answered false) is counted kept. A table that could not be read, or a delete that failed, is one
 // slog.Warn agent_token.purge_failed with reason list_failed or
 // delete_failed, and an error. A context that ends stops the run with its
 // error; the rows not done, and a row whose delete failed, are kept and
@@ -66,7 +69,7 @@ func Purge(ctx context.Context, rows *store.OfflineTokens, key tink.AEAD, minter
 	}
 	p.rows += len(live)
 	for i, r := range live {
-		err := p.do(ctx, r.Person, r.Sealed, func() (bool, error) { return rows.Delete(ctx, gateway, r.Person) })
+		err := p.do(ctx, r.Person, r.Sealed, func() (bool, error) { return rows.DeleteGen(ctx, gateway, r.Person, r.Gen) })
 		if err != nil {
 			p.kept += len(live) - i - 1
 			return err
@@ -100,8 +103,8 @@ type purger struct {
 }
 
 // do handles one row: open, ask, then delete or keep. The row is counted
-// kept when the context ends before it is done, or when its delete fails;
-// that error is returned. revoked and not_revoked count only rows that went.
+// kept when the context ends before it is done, when its delete fails
+// (that error is returned), or when its delete removed nothing. revoked and not_revoked count only rows that went.
 func (p *purger) do(ctx context.Context, person, sealed string, del func() (bool, error)) error {
 	if err := ctx.Err(); err != nil {
 		p.kept++
@@ -122,12 +125,20 @@ func (p *purger) do(ctx context.Context, person, sealed string, del func() (bool
 		asked = true
 	}
 	// A row whose delete failed is still in the table: it is kept (C2).
-	if _, err := del(); err != nil {
+	gone, err := del()
+	if err != nil {
 		p.kept++
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return p.failed("delete_failed", fmt.Errorf("agenttoken: delete a stored token: %w", err))
+	}
+	// A delete that removed nothing (a sign-in replaced the row after the
+	// read, or another replica deleted it first) is counted kept, not
+	// revoked or not_revoked (controller ruling, fix round 1).
+	if !gone {
+		p.kept++
+		return nil
 	}
 	switch {
 	case asked && a == answerRevoked:

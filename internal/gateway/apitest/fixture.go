@@ -20,6 +20,7 @@ import (
 
 	"github.com/nebari-dev/javo/internal/ai/agentproxy"
 	"github.com/nebari-dev/javo/internal/capacity/nodes"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/clusterview/kubeview"
 
@@ -81,6 +82,9 @@ type Fixture struct {
 	AI *aisettings.Live
 	// Revalidator is the gateway's, for a proxy mounted on it.
 	Revalidator *authn.Revalidator
+	// AgentTokens is the gateway's agent token broker, with
+	// Options.AgentTokens; nil otherwise (the switch off).
+	AgentTokens *agenttoken.Broker
 	secure      bool
 }
 
@@ -185,6 +189,17 @@ type Options struct {
 	Nebi nebi.TokenSource
 	// Limits are the store's per-person caps; the zero value is none.
 	Limits store.Limits
+	// AgentTokens, when set, turns agentTokens.enabled on: the gateway gets
+	// a broker over this minter, sealing with a new key, for the service
+	// AgentTokensService, with MaxAge GroupsMaxAge (Fixture.AgentTokens).
+	// nil leaves the switch off.
+	AgentTokens authprovider.OfflineMinter
+}
+
+// AgentTokensService is the one service a fixture's broker lists: Frames,
+// open to agents of every scope from read.
+var AgentTokensService = agenttoken.Service{
+	Name: "frames", Audience: "frames-api", Scope: "openid email frames-audience", MinScope: token.ScopeRead,
 }
 
 // New builds a gateway over a test database and a fake cluster.
@@ -289,6 +304,20 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 			o.Agent.Model = live.AgentModel
 		}
 	}
+	var broker *agenttoken.Broker
+	if o.AgentTokens != nil {
+		key, err := secrets.NewKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		broker, err = agenttoken.New(agenttoken.Config{
+			Services: []agenttoken.Service{AgentTokensService}, Rows: db.OfflineTokens(), Key: key,
+			Minter: o.AgentTokens, MaxAge: api.Tokens.GroupsMaxAge.Duration, Now: o.Now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	rv := authn.NewRevalidator(providers, sessions, people, 0, o.Now)
 	var exp exposure.Backend = exposurepath.New(o.Urls)
 	if o.Urls.Mode == "subdomain" {
@@ -319,8 +348,9 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		NetworkPolicy: policy, Engines: o.Engines, ContainerImages: o.Images, Ready: o.Ready, PreviewsEnabled: o.Previews, Thumbnails: o.Thumbnails, PreviewsMaxPerApp: o.PreviewsMax, CodeHosts: o.CodeHosts, Backups: o.Backups,
 		Environments: o.Environments, PublicHost: o.PublicHost, PixiImage: o.PixiImage, LockAgents: o.LockAgents,
 		TrustedAgents: !o.NoTrustedAgents, DeviceLoginOff: o.NoDeviceLogin,
+		AgentTokens: broker,
 	})
-	return &Fixture{AI: live, T: t, Client: c, Db: db, People: people, Store: sessions, Tokens: tokens, Srv: srv, Revalidator: rv, secure: o.Urls.SecureCookies(o.Secure)}
+	return &Fixture{AI: live, T: t, Client: c, Db: db, People: people, Store: sessions, Tokens: tokens, Srv: srv, Revalidator: rv, AgentTokens: broker, secure: o.Urls.SecureCookies(o.Secure)}
 }
 
 // aliceHash is alice's password as an argon2id hash with the smallest cost

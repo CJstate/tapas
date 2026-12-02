@@ -36,6 +36,7 @@ import (
 	"github.com/nebari-dev/javo/internal/ext/placement"
 	"github.com/nebari-dev/javo/internal/files"
 	"github.com/nebari-dev/javo/internal/gateway/admin"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/branding"
@@ -106,6 +107,9 @@ type Config struct {
 	// NebiTokens keeps the owner's Nebi token of apps that get one; nil while
 	// Nebi is off. Share the one given to proxy.New.
 	NebiTokens *nebi.Tokens
+	// AgentTokens is the agent token broker; nil while agentTokens.enabled
+	// is off, and then no sign-in collects an offline token.
+	AgentTokens *agenttoken.Broker
 	// Revalidator asks providers whether a signed-in person is still valid.
 	// Share the one given to proxy.New; nil builds one from Providers.
 	Revalidator *authn.Revalidator
@@ -282,6 +286,11 @@ func NewServer(cfg Config) *Server {
 		Secure: cfg.URLs.SecureCookies(cfg.SecureCookies), Limiter: ratelimit.NewLogin(now), Trusted: cfg.TrustedProxies,
 		Clock: cfg.Now, Revalidator: cfg.Revalidator, Tokens: cfg.Tokens, GroupsMaxAge: cfg.API.Tokens.GroupsMaxAge.Duration,
 		Apps: apps.AppTokenWanted(cfg.Store), Jobs: jobs.JobTokenWanted(cfg.Store), Agents: apps.AgentTokens(cfg.Store, ctrljobs.PeopleAccess{People: cfg.People, Roles: cfg.Roles}, trust, now),
+	}
+	// A nil broker stays a nil interface: a typed nil would make every
+	// sign-in read the person and log agent_token.collect_failed.
+	if cfg.AgentTokens != nil {
+		a.OfflineTokens = cfg.AgentTokens
 	}
 	mux := http.NewServeMux()
 	a.Register(api, mux)

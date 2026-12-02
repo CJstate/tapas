@@ -479,3 +479,57 @@ func TestPurgeCountsARowWhoseDeleteFailedAsKept(t *testing.T) {
 		})
 	}
 }
+
+// Owner 2026-12-02 (Slice 11 checkpoint C1): Purge deletes a live row by
+// the gen List read, so a token that a replica still running with the
+// switch on stores after the read is kept for the next start, with no
+// audit row; a row nobody touched goes as before.
+func TestPurgeDeletesByGen(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// between runs while the provider is asked, after List read the row.
+		between    func(f *fixture)
+		wantStored string // the token left in ada's row; "" means none
+		wantAudits int
+		wantLine   string // the agent_token.purged fields
+	}{
+		{
+			name:       "a Put between List and the delete survives",
+			between:    func(f *fixture) { f.collect("ada", "off-ada-new") },
+			wantStored: "off-ada-new",
+			wantAudits: 0,
+			// The row is still in the table, so it is kept, not revoked.
+			wantLine: purgedLine(1, 0, 0, 1),
+		},
+		{
+			name:       "an untouched row goes",
+			between:    func(*fixture) {},
+			wantStored: "",
+			wantAudits: 1,
+			wantLine:   purgedLine(1, 1, 0, 0),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			f := newFixture(t)
+			f.collect("ada", "off-ada")
+			h := hookMinter{fakeMinter: f.m, before: func(string) { tc.between(f) }}
+			f.m.answerRevokes(nil)
+			if err := Purge(context.Background(), f.rows, f.key, h, short); err != nil {
+				t.Fatalf("Purge = %v", err)
+			}
+			if got := f.m.revokeCalls(); fmt.Sprint(got) != fmt.Sprint([]string{"off-ada"}) {
+				t.Errorf("RevokeOffline calls %q, want only the token List read", got)
+			}
+			if got := f.stored("ada"); got != tc.wantStored {
+				t.Errorf("ada's stored token %q, want %q", got, tc.wantStored)
+			}
+			if got := gatewayRevokes(f.audits(), "ada"); got != tc.wantAudits {
+				t.Errorf("%d agent_access.revoke rows by system:gateway, want %d", got, tc.wantAudits)
+			}
+			if lines := logs.lines("agent_token.purged"); len(lines) != 1 || !containsField(lines[0], tc.wantLine) {
+				t.Errorf("agent_token.purged lines %q, want one with %q", lines, tc.wantLine)
+			}
+		})
+	}
+}

@@ -77,7 +77,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 11 | Janitor, switch-off Purge and person removal | tapas | #60 | Slice 10 | 4, 7, 9 |
 | 12 | Refuse offline_access in sign-in (contract) | tapas | #62 | Slice 11 | 4 |
 | 13 | Collect the offline token at sign-in | tapas | #64 | Slice 12 | 8, 9 |
-| 14 | AgentRequest and RequireAgentToken | tapas | tapas#A14 | Slice 13 | 11 |
+| 14 | AgentRequest and RequireAgentToken | tapas | #66 | Slice 13 | 11 |
 | 15 | Wiring and gateway start | tapas | tapas#A15 | Slice 14 | 9, 10 |
 | 16 | Agent-access routes | tapas | tapas#A16 | Slice 15 | 4, 7 |
 | 17 | Agent access in the UI | tapas | tapas#A17 | Slice 16 | 7 |
@@ -655,7 +655,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 14: AgentRequest and RequireAgentToken
 **Goal:** Only a coding agent's own app token can make a broker request, for its owner, under `/api/` and on a mount of its own, and the agent's token scope rides along.
 **Repos / branches:** tapas: `slice/agent-tokens-14-agent-request` (base: `slice/agent-tokens-13-collect`)
-**PRs:** tapas#A14 "AgentRequest and RequireAgentToken"
+**PRs:** #66 "AgentRequest and RequireAgentToken"
 **Depends on:** Slice 13
 **Contracts touched:** `authn.AgentRequest` (the only constructor of `agenttoken.Request`), `authn.Authenticator.RequireAgentToken` (middleware for a mount outside `/api/`)
 **Docs updated:** `docs/architecture/contracts.md` (`authn.AgentRequest`; `authn.Authenticator.RequireAgentToken`; `authn.AgentCaps` in the request context (`Authenticator.Agents`): a second place that fills it), `docs/architecture/patterns.md` (`RequireUser` wraps `/api/` only, so the context values the `authn` accessors read exist nowhere else; a mount outside `/api/` that takes API tokens checks the bearer token itself, with the same liveness checks (`Authenticator.LiveToken`): now through `RequireAgentToken`)
@@ -735,6 +735,12 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
 
+**Evidence (2026-12-02, working tree on 2c0b815):** `go test -count=1 ./internal/cli/... ./internal/gateway/...`: ok; `make test-postgres`: exit 0; `make test-local`: exit 0; `go vet ./...`: exit 0. With the switch on: the broker, the sign-in collection (`WithOfflineTokens`) and the keeper come from one `agentTokens.enabled` read, and start fails naming the setting (not its value) for no persistent sessions key, an empty client secret file, or no provider that can mint (Journey 10); `RunJanitor(ctx, JanitorFirst, JanitorEvery)` runs; a fresh live row survives start (Purge does not run; checked by making start run it, which the test then caught). With the switch off: `Authenticator.OfflineTokens` is a nil interface, `Purge` runs beside start, and a minter that never answers does not hold start (Q43). `Purge` deletes by the `gen` it read (owner decision): a row stored between its read and its delete stays and is counted kept. Task review: one fix round, then approved; minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-02) no critical or blocking finding; the wiring matches the spec's call stacks and DI tree. C1 major, fixed in a checkpoint fix round: the broker's hand-off into `gateway.Config` and `clusterParts`' sessions-key check had no test (the reviewer cut each in a scratch copy and every test still passed). C2 minor: with the controller's `kept` ruling, a row another replica already deleted is also counted kept (one extra restart at most); in Deviations. C3 minor, fixed: a test that read an unexported field now checks behaviour. C4 minor: the `minTokenScope` mapping is tested in Slice 16 (Task 22 Step 1). Undeclared deviations recorded in `## Deviations`.
+
+**Evidence addendum (checkpoint fix round, 2026-12-02):** `newGateway` hands the broker from `startAgentTokens` to `gateway.NewServer`, and a sign-in through it stores a token with the switch on (`ErrOff` and nothing stored with it off); a test calls the real `clusterParts` with the switch on and no `--sessions-key-secret` and gets the error naming it. Each of the reviewer's three cuts (broker not handed on, result discarded, key check removed) now fails a test. The wiring test runs a whole sign-in through `AuthProviders` against a small fake provider: with the switch on the callback makes the second `prompt=none` `offline_access` request, with it off it does not. `go test -count=1 ./internal/cli/... ./internal/gateway/...`: ok; `make test-postgres`: exit 0, 7 packages; `make test-local`: exit 0; `go vet ./...`: exit 0.
+
 ## Slice 16: Agent-access routes
 **Goal:** A person can see and turn off their own agent access, and an admin can look up, revoke and allow again another person's, from a browser session only, with audit rows and never a token in a response.
 **Repos / branches:** tapas: `slice/agent-tokens-16-routes` (base: `slice/agent-tokens-15-wiring`)
@@ -760,7 +766,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 **Interfaces:**
 - Produces: `authn.AgentAccessBroker`, `authn.AgentAccess` body `{enabled, active, blocked, since}`, `AgentAccessAPI.Register`, `IsAgentAccess`.
 
-- [ ] **Step 1: Failing tests** from the "Routes to broker" row.
+- [ ] **Step 1: Failing tests** from the "Routes to broker" row. Also, through `authn.AgentRequest` and `apitest.Options{AgentTokens: m}` (Slice 15's fixture field), a token below a service's `minTokenScope` is refused with `agenttoken.ErrScopeTooLow` (Slice 15 review: the wiring's `minTokenScope` to `MinScope` mapping has no test of its own).
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement following `tokens.go`; admin routes through `authn.RegisterAdmin` with `authz.ActAdminConsole`.
 - [ ] **Step 4:** Re-run; regenerate the API client. Expected: PASS.
@@ -1218,3 +1224,9 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 14 | 20 | Spec 274 (as approved): the person "acts as a member, as with every app token" | `elevated` applied unchanged: app and job tokens act as members, and a personal admin token keeps its admin roles, as under `/api/`; the controller edited spec 274 to say so | Parity with `RequireUser`, which test row 1177 requires (`User` answers the same behind both); `AgentRequest` refuses personal tokens, so nothing is exposed through the broker | yes (2026-12-02) |
 | 14 | 20 | Spec test row 1177: a real `Authenticator` on a mount outside `/api/` | The test builds a second `Authenticator` with the gateway's checks (`outsideAuthenticator`) and compares it with `RequireUser` for 11 token kinds | `gateway.Server` does not expose its `Authenticator` | yes (2026-12-02) |
 | 14 | 19 | Task 19 files: the fixture's `Agents` answers caps for a test agent app | Adds exported `apitest.CodingAgentTemplate()` and `Fixture.AppToken()`; `Agents` already used the real `apps.AgentTokens` | Test helpers to make an agent app and its token | yes (2026-12-02) |
+| 15 | 21 | Interfaces: the apitest option `apitest.WithAgentTokens(minter)` | `apitest.Options.AgentTokens` (a field) plus `Fixture.AgentTokens` and `apitest.AgentTokensService` | `apitest.New` takes an `Options` struct and has no functional options; Slice 16 uses `apitest.Options{AgentTokens: m}` | |
+| 15 | 21 | Spec 288 and test row 1190: `kept` counts rows the provider could not be asked about (Slice 11's row widened it to context end and delete failure) | A delete that removed nothing (the row was replaced after the read, or another replica deleted it first) is also counted kept | Controller ruling: such a row may still be in the table, and the runbook restarts while `kept` is not zero; the cost is at most one extra restart | |
+| 15 | 21 | Spec row 1188: Start tested through `wiring.AgentTokenBroker` and `gatewayOptions.clusterParts` | The cluster key check is a method `agentTokensKey`, tested directly and, after the checkpoint fix, through `clusterParts` | A small seam for the key rule | |
+| 15 | 21 | Spec DI tree: `run` starts `Purge` or `RunJanitor` inline | A function `startAgentTokens` with a test seam (`agentTokenRuns`); production values unchanged | Lets the start tests stand in short Purge options without a running gateway | |
+| 15 | 21 | Spec call stack: `AgentTokenBroker` checks the client secret file and finds the minter | Also refuses a nil sessions key and a missing `auth.oidc`, each naming the setting | Same rule as Q12, earlier | |
+| 15 | 21 | Task 21 Files list | Also new test files (`servercmd/agenttokens_test.go`, `gateway/agent_tokens_test.go`), `keys_cluster_test.go`, `wiring/auth_oidc_test.go`, comment-only edits in `store/offline_tokens.go`, and `purge.go`/`purge_test.go` for the Purge-by-gen decision | The tests the Start row needs, and the owner's Purge decision | |

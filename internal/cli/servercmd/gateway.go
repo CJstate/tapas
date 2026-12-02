@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/tink-crypto/tink-go/v2/tink"
 
 	"github.com/nebari-dev/javo/internal/activity"
 	"github.com/nebari-dev/javo/internal/ai/aisettings"
@@ -23,9 +24,12 @@ import (
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/cli/wiring"
 	"github.com/nebari-dev/javo/internal/config"
+	"github.com/nebari-dev/javo/internal/core/registry"
+	"github.com/nebari-dev/javo/internal/ext/authprovider"
 	"github.com/nebari-dev/javo/internal/features/authlocal"
 	"github.com/nebari-dev/javo/internal/gateway"
 	"github.com/nebari-dev/javo/internal/gateway/admin"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/branding"
@@ -234,7 +238,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 	// One keeper for the API (create, start) and the app proxy, so they
 	// share its throttle.
 	nebi := wiring.NebiTokens(platform, db)
-	srv := gateway.NewServer(gateway.Config{
+	srv, err := newGateway(ctx, gateway.Config{
 		Cluster:           on.cluster,
 		Store:             db,
 		Tokens:            tokens,
@@ -291,7 +295,10 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		DeviceLoginOff:  !platform.Auth.DeviceLogin.IsEnabled(),
 		Environments:    wiring.EnvironmentSource(platform),
 		NebiTokens:      nebi,
-	})
+	}, platform, sessionsKey, defaultAgentTokenRuns)
+	if err != nil {
+		return err
+	}
 	// Use of each app is kept in memory and written every
 	// activity.FlushEvery, never per request; the controller reads the
 	// latest any replica wrote.
@@ -318,6 +325,53 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		handler = own.ready(handler)
 	}
 	return serve(ctx, o.listen, own.listener, telemetry.Handler(handler))
+}
+
+// agentTokenRuns is when the broker's janitor sweeps and how Purge waits
+// for the minter; a test makes them short.
+type agentTokenRuns struct {
+	janitorFirst, janitorEvery time.Duration
+	purge                      agenttoken.PurgeOptions
+}
+
+// defaultAgentTokenRuns are Q72's, Q75's and Q110's values.
+var defaultAgentTokenRuns = agentTokenRuns{
+	janitorFirst: agenttoken.JanitorFirst, janitorEvery: agenttoken.JanitorEvery,
+}
+
+// startAgentTokens builds the agent token broker when agentTokens.enabled
+// and starts its janitor in every replica (Q75, Q106); a missing setting
+// fails start, naming it (Journey 10). With the switch off it answers nil
+// and starts Purge, which ends the tokens collected while the switch was
+// on (Q41). Neither holds start: both run beside it, as memory.Probe does
+// (Q43), so an identity provider that does not answer never keeps the
+// gateway from serving.
+func startAgentTokens(ctx context.Context, platform config.Platform, db *store.Store, key tink.AEAD, providers *registry.Registry[authprovider.Provider], runs agentTokenRuns) (*agenttoken.Broker, error) {
+	broker, err := wiring.AgentTokenBroker(platform, db, key, providers)
+	if err != nil {
+		return nil, err
+	}
+	if broker != nil {
+		go broker.RunJanitor(ctx, runs.janitorFirst, runs.janitorEvery)
+		return broker, nil
+	}
+	go func() {
+		_ = agenttoken.Purge(ctx, db.OfflineTokens(), key, wiring.OfflineMinter(providers), runs.purge)
+	}()
+	return nil, nil
+}
+
+// newGateway builds the gateway over cfg. It is where the agent token
+// broker reaches the gateway: startAgentTokens over cfg.Providers gives
+// cfg.AgentTokens, nil with the switch off (and Purge started beside
+// start).
+func newGateway(ctx context.Context, cfg gateway.Config, platform config.Platform, key tink.AEAD, runs agentTokenRuns) (*gateway.Server, error) {
+	agentTokens, err := startAgentTokens(ctx, platform, cfg.Store, key, cfg.Providers, runs)
+	if err != nil {
+		return nil, err
+	}
+	cfg.AgentTokens = agentTokens
+	return gateway.NewServer(cfg), nil
 }
 
 // minProxySecret is the shortest proxy secret accepted: it must not be

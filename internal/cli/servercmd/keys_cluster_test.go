@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -107,5 +108,63 @@ func TestTheBackupPasswordIsMadeOnceAndShared(t *testing.T) {
 	// Without a Secret named, the mounted file is read as before.
 	if err := (&commonFlags{namespace: "javo-system"}).backupPassword(ctx, c, platform()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Q13, Journey 10: on a cluster, agentTokens.enabled needs a sessions key
+// that outlives the process, so start fails naming --sessions-key-secret
+// when none is named; without the switch a key made at start is enough.
+func TestAgentTokensNeedAPersistentSessionsKey(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		secret  string
+		wantErr bool
+	}{
+		{name: "switch on, a Secret named", enabled: true, secret: "javo-sessions-key"},
+		{name: "switch on, no Secret", enabled: true, wantErr: true},
+		{name: "switch off, no Secret", enabled: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p config.Platform
+			p.AgentTokens.Enabled = tc.enabled
+			err := (&gatewayOptions{sessionsKeySecret: tc.secret}).agentTokensKey(p)
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("agentTokensKey = %v, want an error: %v", err, tc.wantErr)
+			}
+			if err != nil && (!strings.Contains(err.Error(), "--sessions-key-secret") || !strings.Contains(err.Error(), "agentTokens.enabled")) {
+				t.Fatalf("error %q does not name --sessions-key-secret and agentTokens.enabled", err)
+			}
+		})
+	}
+}
+
+// Spec test row "Start": clusterParts itself refuses agentTokens.enabled
+// with no --sessions-key-secret, before it reaches for a cluster, so a
+// cluster with the switch on never starts on a key made at start.
+func TestClusterPartsRefusesAgentTokensWithoutAPersistentKey(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		wantKey bool // the error names --sessions-key-secret
+	}{
+		{name: "switch on, no Secret", enabled: true, wantKey: true},
+		{name: "switch off, no Secret", enabled: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// No kubeconfig: past the check, clusterParts fails loading it.
+			t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "none"))
+			t.Setenv("KUBERNETES_SERVICE_HOST", "")
+			t.Setenv("HOME", t.TempDir())
+			var p config.Platform
+			p.AgentTokens.Enabled = tc.enabled
+			_, err := (&gatewayOptions{}).clusterParts(context.Background(), &commonFlags{namespace: "javo-system"}, p, nil, nil)
+			if err == nil {
+				t.Fatal("clusterParts started with no cluster")
+			}
+			if got := strings.Contains(err.Error(), "--sessions-key-secret"); got != tc.wantKey {
+				t.Fatalf("clusterParts error %q; naming --sessions-key-secret: %v, want %v", err, got, tc.wantKey)
+			}
+		})
 	}
 }

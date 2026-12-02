@@ -899,7 +899,7 @@ func Parse(name string, data []byte) (Platform, error) {
 		return p, fmt.Errorf("decode %s: %w", name, errors.Join(strict...))
 	}
 	// What is set is only known before the defaults fill the rest in.
-	misplaced := errors.Join(p.misplaced(), p.mirrorTrustWithoutURL())
+	misplaced := errors.Join(p.misplaced(), p.mirrorTrustWithoutURL(), p.nodeWithoutLocation())
 	p.applyDefaults()
 	if err := errors.Join(misplaced, p.Validate()); err != nil {
 		return p, fmt.Errorf("%s: %w", name, err)
@@ -913,6 +913,17 @@ func (p Platform) mirrorTrustWithoutURL() error {
 	m := p.Environments.Mirror
 	if m.URL == "" && m.TrustBundle != (TrustBundle{}) {
 		return errors.New("environments.mirror.trustBundle: is set without environments.mirror.url, so it means nothing")
+	}
+	return nil
+}
+
+// nodeWithoutLocation is an error when environments.node is set and the
+// location is not node. It reads the file as written, before the location
+// defaults to home.
+func (p Platform) nodeWithoutLocation() error {
+	e := p.Environments
+	if e.Location != EnvironmentsNode && e.Node != (NodeEnvironments{}) {
+		return errors.New("environments.node: is set but environments.location is not node, so it means nothing")
 	}
 	return nil
 }
@@ -1244,24 +1255,28 @@ func (u URLs) URLScheme() string {
 	return u.Scheme
 }
 
-// validMirrorURL is an error unless raw is an oci or https url with a host
-// and no whitespace, quotes or control characters (it ends up in a shell
-// script and in pixi's config).
+// validMirrorURL is an error unless raw is an oci or https url with a host,
+// no user name or password, and no whitespace, quotes or control characters
+// (it ends up in the environment and in pixi's TOML config). The message
+// never repeats the address: it may hold a password.
 func validMirrorURL(raw string) error {
 	for _, r := range raw {
 		if unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\"'`", r) {
-			return fmt.Errorf("%q has a space, quote or control character", raw)
+			return errors.New("has a space, quote or control character")
 		}
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("%q is not a url: %w", raw, err)
+		return errors.New("is not a url")
 	}
 	if u.Scheme != "oci" && u.Scheme != "https" {
-		return fmt.Errorf("%q must start with oci:// or https://", raw)
+		return errors.New("must start with oci:// or https://")
 	}
 	if u.Host == "" {
-		return fmt.Errorf("%q has no host", raw)
+		return errors.New("has no host")
+	}
+	if u.User != nil {
+		return errors.New("must not have a user name or password")
 	}
 	return nil
 }

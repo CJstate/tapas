@@ -15,7 +15,7 @@ Off (the default), nothing changes.
 config:
   environments:
     mirror:
-      url: oci://mirror.oci-mirror.svc/channel-mirrors/conda-forge
+      url: oci://mirror-nebari-oci-mirror.oci-mirror.svc/channel-mirrors/conda-forge
       trustBundle:
         configMap: nebari-trust-bundle   # the default
         key: ca-certificates.crt         # the default
@@ -26,8 +26,9 @@ networkPolicy:
 ```
 
 - `url` is the mirror's conda-forge address and starts with `oci://` or `https://`. Empty means no mirror. The controller refuses to start on any other scheme or on an address with no host.
-- `trustBundle` names the ConfigMap and key that hold the CA certificates that vouch for the mirror. Both default as shown, and only when `url` is set; setting `trustBundle` without `url` is refused. If you use Nebari's trust-manager, it already puts `nebari-trust-bundle` in every namespace.
+- `trustBundle` names the ConfigMap and key that hold the CA certificates that vouch for the mirror. Both default as shown, and only when `url` is set; setting `trustBundle` without `url` is refused. The bundle replaces the pod's default CA list (pixi and OpenSSL programs take `SSL_CERT_FILE` as the whole set of trusted roots), so it must also hold the public CAs. Nebari's `nebari-trust-bundle` does, and if you use Nebari's trust-manager it already puts that bundle in every namespace.
 - The mirror's namespace must be in `networkPolicy.egress.allowNamespaces`, or pods cannot reach it.
+- The mirror's own network policy admits only the namespaces listed by name in the mirror chart's `callers` value. List every namespace Tapas runs apps and jobs in. With `config.namespaces.mode` set to `per-user` or `per-team`, that means each namespace Tapas creates. Until a namespace is listed, its pods fall back to conda-forge after connection timeouts.
 - The mirror is for Kubernetes only. With `executor: docker` or `executor: process`, setting `mirror` is refused and the message names the key.
 
 Pods that install a pixi environment (apps and jobs) use the mirror, in the install step and in the app, so a terminal, a coding agent or `pixi add` inside the app uses it too. An app that brings its own image has nothing to install and gets no mirror settings.
@@ -39,7 +40,8 @@ Changing the mirror does not restart running apps. They use the new one at their
 ## What happens when
 
 - **The mirror is down or answers with a server error.** pixi retries, then uses conda-forge. The install succeeds, more slowly, and the install step's log has a warning for each retry.
-- **The mirror does not have a package.** It answers 404, which pixi treats as final, and the install fails. pixi does not fall back on a 404. This happens when a package build has not been copied into the mirror yet. The mirror's README, "What happens when", has the details.
+- **A package is missing upstream.** When the package does not exist in the mirror's source at all, the mirror answers 500 and pixi falls back to conda-forge, so the install succeeds.
+- **A build is late in the mirror.** The package exists but a new version has not been copied yet: the mirror answers 404, which pixi treats as final, and the install fails. pixi does not fall back on a 404. This mostly affects a lockfile solved against conda.anaconda.org directly. The mirror's README, "What happens when", has the details.
 - **The trust bundle ConfigMap is missing in the namespace.** Pods still start and `SSL_CERT_FILE` stays unset. pixi then cannot verify the mirror's certificate and should fall back to conda-forge, so the install works but does not use the mirror. Treat this as the likely behaviour, not a promise, and check it as described below.
 
 ## Are installs using the mirror?

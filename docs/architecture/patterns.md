@@ -27,7 +27,7 @@ Wiring to other packages happens in `servercmd`, as `environmentOptions` does. C
 **Confirmed:** 2026-12-02 (nebari-dev/tapas#25)
 
 ### Env vars the platform sets in pods use the reserved `JAVO_` prefix
-Variables the platform sets use `model.ProductEnvPrefix`, and each one is reserved so a person's own variable cannot replace it (`model/secret.go`).
+Variables the platform sets use `model.ProductEnvPrefix`, and each one is reserved so a person's own variable cannot replace it (`model/secret.go`). New platform names use `TAPAS_` and are reserved one by one in `reservedEnv`, not as a prefix.
 **Confirmed:** 2026-12-02 (nebari-dev/tapas#25)
 
 ### Label and annotation keys are `model.Group + "/x"` constants with a comment naming who reads them

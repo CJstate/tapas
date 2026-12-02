@@ -534,6 +534,22 @@ describe('a conversation that goes wrong, or is reloaded mid-reply', () => {
     expect(await (await log()).findByText('Fried dough.')).toBeTruthy()
   })
 
+  it('reconnects to a reply that is still streaming, and follows it', async () => {
+    const calls = api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: [conv([asked, answered]), conv([asked, answered, { ...asked, id: 'u2', parts: [{ type: 'text', text: 'And churros?' }] }], true)],
+      [`POST /api/chat/conversations/${CONV}/messages`]: () => {
+        throw new TypeError('Failed to fetch')
+      },
+      [`GET /api/chat/conversations/${CONV}/stream`]: reply('Fried dough.'),
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'And churros?{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
+    expect(await (await log()).findByText('Fried dough.')).toBeTruthy()
+    expect(calls.count('GET', `/api/chat/conversations/${CONV}/stream`)).toBe(1)
+  })
+
   it('says a conversation could not load, and loads it on ask', async () => {
     api(running, {
       [`GET /api/chat/conversations/${CONV}`]: [{ status: 502, body: { title: 'Your chat app did not answer. Try again in a moment.', reason: 'ChatUnavailable' } }, conv([asked, answered])],

@@ -252,6 +252,8 @@ export default function ChatSession({ id, first, onControls }: Props) {
   // is still streaming.
   const reconnect = async () => {
     clearError()
+    // Followed here if it streams, not again by the effect above.
+    followed.current = true
     const saved = await refetchHistory()
     if (!saved.data) return
     setMessages(saved.data.messages as UIMessage[])

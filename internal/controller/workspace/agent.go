@@ -21,6 +21,9 @@ const (
 	envAgentBaseURL = "JAVO_AGENT_BASE_URL"
 	envAgentKey     = secretenv.AgentKeyEnv
 	envAgentPrompt  = "JAVO_AGENT_PROMPT"
+	// envAgentConversation is the chat conversation a pi terminal app
+	// continues (model.App.AgentConversation), for pi-start.sh.
+	envAgentConversation = "JAVO_AGENT_CONVERSATION"
 )
 
 // agentModel is where a coding-agent app of owner gets its model
@@ -87,5 +90,8 @@ func addAgent(s *workload.Spec, ws *model.App, t *model.Template, m agentModel, 
 	}
 	if prompt := model.PrintableText(ws.AgentPrompt); prompt != "" {
 		c.Env = append(c.Env, workload.Env{Name: envAgentPrompt, Value: prompt})
+	}
+	if ws.AgentConversation != "" {
+		c.Env = append(c.Env, workload.Env{Name: envAgentConversation, Value: ws.AgentConversation})
 	}
 }

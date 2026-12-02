@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -273,6 +274,12 @@ type App struct {
 	// agentModel) starts working on: its pod gets it as JAVO_AGENT_PROMPT,
 	// and the agent runs it on the app's first start only. Empty for none.
 	AgentPrompt string
+	// AgentConversation is the chat conversation (a UUID) a pi terminal
+	// app continues: its pod gets it as JAVO_AGENT_CONVERSATION, and pi
+	// opens that conversation's session file on every start. While the app
+	// is not stopped it holds the conversation and chat only reads it
+	// (see Holds). Only the gateway's chat routes set it. Empty for none.
+	AgentConversation string
 	// Folders are the folders and files of the owner's home a coding agent
 	// that starts locked in (workloads.landlock) may open besides its
 	// project. They are checked when set and again when the app is planned
@@ -381,6 +388,9 @@ func (a *App) Validate() error {
 	if err := a.ValidateAgentPrompt(); err != nil {
 		v.add("spec.agentPrompt", err.Error())
 	}
+	if a.AgentConversation != "" && !conversationID.MatchString(a.AgentConversation) {
+		v.add("spec.agentConversation", "agentConversation must be a UUID in lower case")
+	}
 	if a.IdleStopMinutes < 0 {
 		v.add("spec.idleStopMinutes", "idleStopMinutes must not be negative")
 	}
@@ -408,6 +418,22 @@ func PrintableText(s string) string {
 		}
 		return -1
 	}, s)
+}
+
+// conversationID is a chat conversation's id: a UUID in its canonical
+// lower-case form, as the chat bridge names them.
+var conversationID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// Holds reports whether a continues the chat conversation id and may have
+// pi running on it: anything but stopped, with its processes gone. A
+// stopped app is Stopping until its pod is gone, and a deleted one until
+// the controller removed it, so both hold it until then.
+func (a *App) Holds(id string) bool {
+	if id == "" || a.AgentConversation != id {
+		return false
+	}
+	stopped := (a.Paused || !a.DeletedAt.IsZero()) && a.Status.Phase == "Stopped"
+	return !stopped
 }
 
 // ValidateAgentPrompt checks AgentPrompt: text of at most MaxAgentPrompt

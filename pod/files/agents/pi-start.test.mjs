@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -38,4 +38,34 @@ test('sends the first prompt once, then continues the session', () => {
 
 test('continues the session of an app with no first prompt', () => {
   assert.equal(start(temp()), `${THEME}[--continue]`)
+})
+
+const CONV = '0f1e2d3c-4b5a-4697-8877-665544332211'
+
+// An app opened from a chat conversation opens that conversation's session
+// file on every start, the first included: it never sends a prompt nor
+// continues another session.
+test('opens the chat conversation on every start', () => {
+  const home = temp()
+  const sessions = join(home, '.pi', 'agent', 'chat-sessions')
+  mkdirSync(sessions, { recursive: true })
+  const file = join(sessions, `2026-12-01T10-00-00-000Z_${CONV}.jsonl`)
+  writeFileSync(join(sessions, '2026-12-01T09-00-00-000Z_11111111-2222-4333-8444-555555555555.jsonl'), '{}\n')
+  writeFileSync(file, '{}\n')
+  const env = { JAVO_AGENT_CONVERSATION: CONV }
+  assert.equal(start(home, env), `${THEME}[--session][${file}]`)
+  assert.equal(start(home, env), `${THEME}[--session][${file}]`)
+})
+
+test('starts a new session when the chat conversation is gone', () => {
+  assert.equal(start(temp(), { JAVO_AGENT_CONVERSATION: CONV }), THEME)
+})
+
+test('ignores a conversation id that is not one', () => {
+  const home = temp()
+  const sessions = join(home, '.pi', 'agent', 'chat-sessions')
+  mkdirSync(sessions, { recursive: true })
+  writeFileSync(join(sessions, 'x_*.jsonl'), '{}\n')
+  assert.equal(start(home, { JAVO_AGENT_CONVERSATION: '*' }), THEME)
+  assert.equal(start(home, { JAVO_AGENT_CONVERSATION: '0f1e2d3c-4b5a-4697-8877-66554433221/' }), THEME)
 })

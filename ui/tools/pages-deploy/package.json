@@ -1,0 +1,15 @@
+{
+  "name": "javo-ui-pages-deploy",
+  "private": true,
+  "description": "Uploads the mock UI build of a pull request to Cloudflare Pages (.github/workflows/ui-preview-deploy.yml). Kept apart from the app so the app's install never fetches wrangler.",
+  "type": "module",
+  "packageManager": "pnpm@10.34.7+sha512.ba98abc585539933375b5971f4bc6d6c73a1b4b7edc4a879e7d102fe5423d1e02309d67c60a11f04955093a96e521ad9c3b138cdd654ca5be563f378b3ae48bd",
+  "devDependencies": {
+    "wrangler": "4.164.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "ws": "8.23.0"
+    }
+  }
+}

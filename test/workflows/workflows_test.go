@@ -10,7 +10,8 @@
 //     image layer cache): what it signs is built from the tagged commit alone;
 //   - repository and organisation secrets (anything but GITHUB_TOKEN) and
 //     OIDC tokens reach only jobs bound to an environment, whose deployment
-//     rules say which refs may run them (release: tags v*);
+//     rules say which refs may run them (release: tags v*; ui-preview:
+//     main), and a job reads only the secrets its environment allows;
 //   - actions/checkout does not leave the token in .git/config.
 package workflows
 
@@ -20,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -53,6 +55,28 @@ var (
 	secretRef  = regexp.MustCompile(`\bsecrets\b(\s*\.\s*[A-Za-z0-9_]+)?`)
 	mainOnly   = regexp.MustCompile(`github\.ref\s*==\s*'refs/heads/main'`)
 )
+
+// secretsIn names the secrets a job bound to each environment may read;
+// nil allows any. ui-preview uploads the pull requests' UI previews.
+var secretsIn = map[string][]string{
+	"release":    nil,
+	"ui-preview": {"CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"},
+}
+
+// notAllowed lists the secrets of used that environment env does not allow.
+func notAllowed(env string, used []string) []string {
+	allowed, ok := secretsIn[env]
+	if ok && allowed == nil {
+		return nil
+	}
+	var out []string
+	for _, s := range used {
+		if !slices.Contains(allowed, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
 // usesOK says whether a uses: value names exactly one immutable thing.
 func usesOK(uses string) bool {
@@ -152,8 +176,8 @@ func problems(file string, src []byte) []string {
 		if j.Uses != "" && !usesOK(j.Uses) {
 			add("job %s: %q is not pinned to a commit SHA", id, j.Uses)
 		}
-		if s := secretsUsed(raw); len(s) > 0 && env != "release" {
-			add("job %s: reads %s outside the release environment", id, strings.Join(s, ", "))
+		if s := notAllowed(env, secretsUsed(raw)); len(s) > 0 {
+			add("job %s: reads %s outside an environment that allows it", id, strings.Join(s, ", "))
 		}
 		if grants(j.Permissions, "id-token") && env == "" {
 			add("job %s: gets an OIDC token (id-token: write) without an environment", id)
@@ -259,15 +283,19 @@ func TestTheRulesCatchWhatTheyAreFor(t *testing.T) {
 		},
 		"secret outside an environment": {
 			"permissions: {contents: read}\njobs:\n  a:\n    steps:\n      - run: echo\n        env:\n          T: ${{ secrets.QUAY_TOKEN }}\n",
-			"reads QUAY_TOKEN outside the release environment",
+			"reads QUAY_TOKEN outside an environment that allows it",
 		},
 		"secret in another environment": {
 			"permissions: {contents: read}\njobs:\n  a:\n    environment: staging\n    steps:\n      - uses: docker/login-action@" + sha + "\n        with:\n          password: ${{ secrets.QUAY_TOKEN }}\n",
-			"reads QUAY_TOKEN outside the release environment",
+			"reads QUAY_TOKEN outside an environment that allows it",
+		},
+		"release secret in the preview environment": {
+			"permissions: {contents: read}\njobs:\n  a:\n    environment: ui-preview\n    steps:\n      - run: echo\n        env:\n          T: ${{ secrets.QUAY_TOKEN }}\n",
+			"reads QUAY_TOKEN outside an environment that allows it",
 		},
 		"every secret at once": {
 			"permissions: {contents: read}\njobs:\n  a:\n    steps:\n      - run: echo\n        env:\n          ALL: ${{ toJSON(secrets) }}\n",
-			"reads secrets outside the release environment",
+			"reads secrets outside an environment that allows it",
 		},
 		"OIDC token without an environment": {
 			"permissions: {contents: read}\njobs:\n  a:\n    permissions: {id-token: write}\n    steps: []\n",
@@ -295,7 +323,9 @@ func TestTheRulesCatchWhatTheyAreFor(t *testing.T) {
 		"      - run: echo\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n" +
 		"  release:\n    environment: {name: release}\n    permissions: {id-token: write, packages: write}\n    steps:\n" +
 		"      - uses: docker://alpine@sha256:" + strings.Repeat("a", 64) + "\n" +
-		"      - run: echo\n        env:\n          T: ${{ secrets.QUAY_TOKEN }}\n"
+		"      - run: echo\n        env:\n          T: ${{ secrets.QUAY_TOKEN }}\n" +
+		"  preview:\n    environment: ui-preview\n    steps:\n" +
+		"      - run: echo\n        env:\n          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n          A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}\n"
 	if p := problems("ok.yml", []byte(ok)); len(p) > 0 {
 		t.Fatalf("a workflow that follows every rule is refused:\n%s", strings.Join(p, "\n"))
 	}

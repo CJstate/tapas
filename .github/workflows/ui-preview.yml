@@ -1,0 +1,68 @@
+name: UI preview
+
+# Builds the UI against the mock API (ui/mock, `pnpm mock`) for each pull
+# request and uploads it as the run's artifact ui-preview. No secret reaches
+# this run: ui-preview-deploy.yml, started when this run ends, puts the
+# artifact on Cloudflare Pages and comments its address on the pull request.
+on:
+  pull_request:
+    paths:
+      - 'ui/**'
+      # The mock reads the connector catalogue.
+      - 'internal/connectors/catalog/**'
+      - '.github/workflows/ui-preview.yml'
+      - '.github/workflows/ui-preview-deploy.yml'
+
+permissions:
+  contents: read
+
+env:
+  # corepack fetches pnpm without asking.
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+
+concurrency:
+  group: ui-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Mock UI build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      # The commit's files from GitHub's tarball endpoint, as ui.yml.
+      - name: Fetch the commit
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar -xz --strip-components=1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # The Node of the Dockerfile's ui stage, which builds the shipped UI.
+          node-version: 22.23.4
+      # pnpm through Node's corepack, at the version and sha512 that
+      # ui/package.json's packageManager names.
+      - run: corepack enable pnpm
+      # pnpm's store, saved by ui.yml from main.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-ui-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-ui-
+      # Lifecycle scripts stay off: no dependency runs code at install.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --store-dir ~/.pnpm-store
+      # root is ui/mock, so ../preview is ui/preview. Pages serves index.html
+      # for any path that is no file (there is no 404.html), so the router's
+      # deep links load.
+      - run: pnpm exec vite build --config vite.mock.config.ts --outDir ../preview --emptyOutDir
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-preview
+          path: ui/preview
+          retention-days: 7
+          if-no-files-found: error

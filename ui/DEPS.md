@@ -175,6 +175,26 @@ Notes
 - After the override: `pnpm audit --audit-level=low` clean; OSV batch over all 52 resolved packages: 0 with vulnerabilities.
 - App lockfile unchanged by the generator (no new app dependencies). Tests mock fetch directly; MSW was not added.
 
+## Pull request previews (ui/tools/pages-deploy, own lockfile, 2026-12-02)
+
+`.github/workflows/ui-preview-deploy.yml` installs this package (`--frozen-lockfile --ignore-scripts`) and runs
+`wrangler pages deploy` to put a pull request's mock UI build on Cloudflare Pages. It is kept apart from the app so the
+app's install never fetches wrangler.
+
+| Package | Version | Published | Maintainers (registry) | Repo |
+|---|---|---|---|---|
+| wrangler | 4.164.0 | 2026-11-17 | wrangler-publisher; published by GitHub Actions trusted publishing with provenance (same publisher config as the releases before it) | cloudflare/workers-sdk (release `wrangler@4.164.0`) |
+| ws (override) | 8.23.0 | 2026-11-12 | lpinca | websockets/ws |
+
+Notes
+- 4.164.0 is the newest release at least 14 days old (4.170.0 was the newest). wrangler itself has no install scripts.
+  esbuild, workerd and sharp in its tree have install scripts, skipped by `--ignore-scripts`; `wrangler --version` and
+  `wrangler pages dev` run without them.
+- Transitive audit first failed: miniflare pins ws 8.21.0 (every release, the newest included), which has a high DoS advisory
+  (GHSA-37g9-w4hg-h9qr). Fixed with a pnpm override to ws 8.23.0 (patched, OSV clean, same maintainer). `pages deploy` starts no
+  WebSocket server, so the advisory was not reachable in practice.
+- After the override: `pnpm audit --audit-level=low` clean; OSV batch over all 91 resolved packages: 0 with vulnerabilities.
+
 ## swagger-ui-dist (API docs page, 2026-10-31)
 
 | Package | Version | Published | Maintainers (registry) | Repo |

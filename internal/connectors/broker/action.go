@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
+	"unicode"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -143,8 +145,9 @@ func (a *CallAction) Apply(ctx context.Context, p actions.Proposal) error {
 	case outcomeOK:
 		return nil
 	case outcomeToolError:
-		// The connector's own words could hold anything: not passed on.
-		return &Refusal{Kind: RefusedRejected, Message: reasons.Msg(reasons.MsgConnectorCallFailed)}
+		// The connector's own words go only to the owner approving, never
+		// to the plan or the audit log (Refusal.Said).
+		return &Refusal{Kind: RefusedRejected, Message: reasons.Msg(reasons.MsgConnectorCallFailed), Said: said(res)}
 	}
 	return refusal(c, res)
 }
@@ -206,6 +209,10 @@ func changesOf(args json.RawMessage) ([]actions.Change, bool) {
 type Refusal struct {
 	Kind    Refused
 	Message string
+	// Said is what the connector answered when it refused an approved call,
+	// for the owner approving it only: it is not Error(), which is stored
+	// on the plan and audited.
+	Said string
 }
 
 func (r *Refusal) Error() string { return r.Message }
@@ -228,6 +235,36 @@ const (
 	// connector's tool answering that it failed.
 	RefusedRejected
 )
+
+// maxSaid caps what the owner is shown of a connector's answer.
+const maxSaid = 500
+
+// said is the text of res, a tool error, cut to maxSaid runes with control
+// characters dropped: the connector's own words, shown to the owner.
+func said(res *sdk.CallToolResult) string {
+	if res == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, c := range res.Content {
+		if t, ok := c.(*sdk.TextContent); ok {
+			if b.Len() > 0 {
+				b.WriteByte(' ')
+			}
+			b.WriteString(t.Text)
+		}
+	}
+	out := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, b.String()))
+	if len(out) > maxSaid {
+		out = append(out[:maxSaid], '…')
+	}
+	return strings.TrimSpace(string(out))
+}
 
 // refusal is res, how c ended, as a Refusal.
 func refusal(c *call, res *sdk.CallToolResult) error {

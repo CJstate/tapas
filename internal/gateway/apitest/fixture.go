@@ -500,6 +500,7 @@ func Decode[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 // Problem is the JSON of a problem answer.
 type Problem struct {
 	Title  string `json:"title"`
+	Detail string `json:"detail"`
 	Status int    `json:"status"`
 	Errors []struct {
 		Location string `json:"location"`

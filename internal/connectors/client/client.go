@@ -181,6 +181,9 @@ type callTransport struct {
 	next         http.RoundTripper
 	unauthorized atomic.Bool
 	tooLarge     atomic.Bool
+	// failed is the status of the last answer that was not a success, for
+	// the log: the status says why, and holds nothing the connector wrote.
+	failed atomic.Int32
 }
 
 func (t *callTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -192,6 +195,9 @@ func (t *callTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		t.unauthorized.Store(true)
+	}
+	if resp.StatusCode >= 400 {
+		t.failed.Store(int32(resp.StatusCode))
 	}
 	resp.Body = &watchedBody{ReadCloser: httpx.LimitBody(resp.Body, MaxBody), over: &t.tooLarge}
 	return resp, nil
@@ -222,6 +228,9 @@ func (t *callTransport) class(ctx context.Context, err error) error {
 		return ErrTimeout
 	case errors.Is(err, httpx.ErrBlockedAddress), errors.Is(err, httpx.ErrNotHTTPS), errors.Is(err, httpx.ErrRedirect):
 		return fmt.Errorf("%w: %w", ErrUpstream, unwrapGuard(err))
+	}
+	if st := t.failed.Load(); st != 0 {
+		return fmt.Errorf("%w: HTTP %d", ErrUpstream, st)
 	}
 	return ErrUpstream
 }

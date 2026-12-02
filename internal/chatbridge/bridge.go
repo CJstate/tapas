@@ -43,6 +43,14 @@ const (
 	RouteStream   = "GET /v1/conversations/{id}/stream"
 	RouteStop     = "POST /v1/conversations/{id}/stop"
 	RouteReplying = "GET /v1/replying"
+	// RouteHold hands a conversation to a pi terminal app: the bridge
+	// stops its own pi for it and starts none until RouteRelease. Refused
+	// while a reply streams or a request uses it.
+	RouteHold    = "POST /v1/conversations/{id}/hold"
+	RouteRelease = "DELETE /v1/conversations/{id}/hold"
+	// RouteSaved reads a conversation from its session file, without pi:
+	// how chat shows a conversation a terminal app holds.
+	RouteSaved    = "GET /v1/conversations/{id}/saved"
 	RouteHealth   = "GET /healthz"
 	StreamHeader  = "X-Vercel-Ai-Ui-Message-Stream"
 	StreamVersion = "v1"
@@ -59,6 +67,9 @@ const (
 	CodeBadRequest = "bad-request"
 	CodePiFailed   = "pi-failed"
 	CodeRefused    = "refused"
+	// CodeHeld answers a request for a conversation a pi terminal app
+	// holds (RouteHold).
+	CodeHeld = "held"
 )
 
 // Error is the body of an error answer.
@@ -120,6 +131,12 @@ type Bridge struct {
 	// closing holds each conversation whose pi is being stopped, until it
 	// has exited, so no second pi is started on the same session file.
 	closing map[string]chan struct{}
+	// held are the conversations a pi terminal app holds (RouteHold): no
+	// pi is started for them until RouteRelease. The gateway, which knows
+	// whether the terminal app still runs, decides when to release; this
+	// is the latch that keeps a message sent as the app starts from
+	// starting a second pi.
+	held map[string]bool
 }
 
 type conv struct {
@@ -230,12 +247,13 @@ func New(cfg Config) *Bridge {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Bridge{cfg: cfg, convs: map[string]*conv{}, closing: map[string]chan struct{}{}}
+	return &Bridge{cfg: cfg, convs: map[string]*conv{}, closing: map[string]chan struct{}{}, held: map[string]bool{}}
 }
 
 var (
 	errNotFound = errors.New("no such conversation")
 	errTooMany  = errors.New("too many conversations at once")
+	errHeld     = errors.New("a terminal app holds the conversation")
 )
 
 // acquire returns the running pi of conversation id, starting it when it
@@ -258,6 +276,9 @@ func (b *Bridge) acquire(ctx context.Context, id string, create bool) (*conv, er
 		b.mu.Lock()
 	}
 	defer b.mu.Unlock()
+	if b.held[id] {
+		return nil, errHeld
+	}
 	if c, ok := b.convs[id]; ok {
 		if c.pi.running() {
 			c.refs++
@@ -362,6 +383,9 @@ func (b *Bridge) Handler() http.Handler {
 	mux.HandleFunc(RouteStream, b.stream)
 	mux.HandleFunc(RouteStop, b.stop)
 	mux.HandleFunc(RouteReplying, b.replying)
+	mux.HandleFunc(RouteHold, b.hold)
+	mux.HandleFunc(RouteRelease, b.unhold)
+	mux.HandleFunc(RouteSaved, b.saved)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := b.cfg.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
@@ -453,6 +477,8 @@ func (b *Bridge) acquireOrFail(w http.ResponseWriter, r *http.Request, create bo
 	switch {
 	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, CodeNotFound, "There is no such conversation.")
+	case errors.Is(err, errHeld):
+		writeError(w, http.StatusConflict, CodeHeld, "A terminal app has this conversation.")
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusTooManyRequests, CodeTooMany, "Too many conversations are replying at once. Wait for one to finish, then try again.")
 	case err != nil:

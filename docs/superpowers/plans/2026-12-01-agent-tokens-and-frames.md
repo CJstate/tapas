@@ -72,7 +72,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 6 | Offline token tables and the per-person lock | tapas | #45 | Slice 5 | 4, 11 |
 | 7 | Waiting revocations and the refresh lease in the store | tapas | #50 | Slice 6 | 7 |
 | 8 | OfflineMinter in authoidc | tapas | #51 | Slice 7 | 3 |
-| 9 | Broker: Token | tapas | tapas#A9 | Slice 8 | 3, 5, 6, 8, 9, 11 |
+| 9 | Broker: Token | tapas | #57 | Slice 8 | 3, 5, 6, 8, 9, 11 |
 | 10 | Broker: collection and revocation | tapas | tapas#A10 | Slice 9 | 7 |
 | 11 | Janitor, switch-off Purge and person removal | tapas | tapas#A11 | Slice 10 | 4, 7, 9 |
 | 12 | Refuse offline_access in sign-in (contract) | tapas | tapas#A12 | Slice 11 | 4 |
@@ -440,7 +440,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 9: Broker: Token
 **Goal:** `agenttoken.Broker.Token` hands a listed service a short-lived token whose `aud` is exactly its audience, for the person in the request only, logging each hand-out, and the offline token never leaves it.
 **Repos / branches:** tapas: `slice/agent-tokens-09-broker-token` (base: `slice/agent-tokens-08-minter`)
-**PRs:** tapas#A9 "Agent token broker: mint per service"
+**PRs:** #57 "Agent token broker: mint per service"
 **Depends on:** Slice 8
 **Contracts touched:** `agenttoken.Broker.Token` with `Request`, `Agent`, `Issued`, `Service` and the five errors, Log event `agent_token.issued`, Log event `agent_token.mint_failed`
 **Docs updated:** `docs/architecture/contracts.md` (`agenttoken.Broker.Token`; both log events), `docs/architecture/patterns.md` (Work that spends a rotating refresh token is serialised per key in the process; those that waited re-read what the first one stored and do not ask the provider again: across replicas by the lease)
@@ -506,6 +506,10 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 5:** Update `contracts.md`. **Commit** `feat(agenttoken): keep, report and revoke a person's agent access`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-02, working tree on 7522da4):** `go test -count=1 -race ./internal/gateway/agenttoken/...`: ok (repeated `-count=5` and `-count=3`: ok); `make test-postgres`: exit 0, 7 packages ok including agenttoken; `make test-local`: exit 0; `go vet ./...`: exit 0. Revokes a person, an admin or a mid-sign-in block ask for are sent (Q90, Q98); a final answer (2xx, or no revocation endpoint) deletes the waiting row and `ErrUnavailable` leaves it for the janitor. Task review: one fix round (`TestRevokeStopsAnotherReplica`: a second replica's warm cache is not served after a revoke or block; it fails when `token()` reads the cache before the row, which the old test did not catch), then approved; minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-02) no critical or major defect; the slice follows the spec's sign-in, revoke, block, unblock and status call stacks. C1 minor, owner's decision: `Revoke` and `Block` send to Keycloak on the request's context, so a browser that disconnects right after the move leaves the token waiting for the janitor (up to an hour) instead of sent at once. C2 minor, owner's decision (or Slice 16): a store error deleting the waiting row after Keycloak's 2xx makes an effective revoke return an error, so the route would answer 500. C3: the three Slice 10 deviation rows await the owner; if the two new log event names are approved, add them to Global Constraints so Slice 11 reuses them verbatim. C4 minor, fixed: the `contracts.md` heading is back to the spec's contract name. Undeclared deviation recorded in `## Deviations`.
 
 ## Slice 11: Janitor, switch-off Purge and person removal
 **Goal:** Stored tokens past `api.tokens.groupsMaxAge`, waiting revocations, every token when the switch goes off, and the token of a removed person are all ended at Keycloak and deleted, retrying until Keycloak gives a final answer.
@@ -1174,3 +1178,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 9 | 12 | Start over once; a second restart's outcome is not named | A second restart answers `ErrUnavailable` with no `mint_failed` line, also right after a successful Mint; the row is kept | Fails closed; bounded work per call | yes (2026-12-02) |
 | 9 | 12 | Files: the slice changes only `internal/gateway/agenttoken` and the docs | `Makefile` `PG_PACKAGES` gains `./internal/gateway/agenttoken/...`, so `make test-postgres` and CI's Postgres job run the two-broker tests (checkpoint C2) | Without it the Validation row's "two-broker tests on Postgres too" was not met and CI never ran them on Postgres | yes (2026-12-02) |
 | 9 | 12 | Layout: `vault.go` is seal and open over `store.OfflineTokens`; call stack names `vault.get`, `vault.rotate` | `vault` holds only the key; the row read and the rotate are `Broker.read` and `Broker.mint` | Keeps the store calls in one place with the lease and lock | yes (2026-12-02) |
+| 10 | 13 | Brief: each method is safe on a nil broker, the rest no-ops | `Keep` on a nil broker returns `ErrOff`; `Revoke`, `Block`, `Unblock` are no-ops returning nil | Spec line 278: with the switch off the host's `KeepOfflineToken` call is an error and stores nothing; nil would report a collection that never happened | |
+| 10 | 13 | Brief: `Status` answers `Enabled: false` on a nil broker | A nil broker returns the zero `Status` | Spec line 378's `Status` type has no `Enabled` field | |
+| 10 | 13 | Spec names no log event for a revoke that waits or cannot be sent | `agent_token.revoke_waits` (provider unavailable, row kept) and `agent_token.revoke_not_sent` (no revocation endpoint, row deleted), each with `person` and `err`; described in contracts.md, not promoted | The spec asks for one warning naming the status; Slice 11's janitor reuses the names | |
+| 10 | 13 | Sign-in call stack: `vault.put` seals, then `store.OfflineTokens.Put` | `Keep` calls `vault.seal` then `rows.Put` directly; there is no `vault.put` | Same shape as Slice 9's approved row for `vault.get` and `vault.rotate` | |

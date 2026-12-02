@@ -15,6 +15,7 @@ import (
 
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/ext/authprovider"
+	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/store"
 )
 
@@ -35,6 +36,10 @@ var (
 	// another replica held the refresh lease past LeaseWait.
 	ErrUnavailable = errors.New("agent token unavailable")
 )
+
+// ErrBlocked is Keep's answer for a person an admin has blocked (Q46): no
+// live row was stored and the collected token waits for revocation (Q109).
+var ErrBlocked = errors.New("agent access blocked for this person")
 
 // ErrScopeTooLow is the agent token's scope being below the service's
 // minTokenScope (Q77): nothing was read and the provider was not asked.
@@ -69,6 +74,14 @@ type Request struct {
 type Issued struct {
 	Token   string
 	Expires time.Time
+}
+
+// Status is a person's agent access, as Settings and the admin's form show
+// it. It never carries a token.
+type Status struct {
+	Active  bool      // a live token is stored for the person and is within the age limit (Q75); waiting revocations do not count (Q87, Q95)
+	Since   time.Time // when it was collected; zero when not Active
+	Blocked bool      // an admin revoked the person and has not allowed them again (Q46)
 }
 
 // Service is one entry of agentTokens.services.
@@ -141,6 +154,163 @@ func New(c Config) (*Broker, error) {
 
 // Enabled reports whether the switch is on.
 func (b *Broker) Enabled() bool { return b != nil }
+
+// Wanted reports whether a sign-in should collect an offline token for the
+// person: false when an admin has blocked them (Q60) and on a nil broker.
+func (b *Broker) Wanted(ctx context.Context, person string) (bool, error) {
+	if b == nil {
+		return false, nil
+	}
+	blocked, err := b.rows.Blocked(ctx, person)
+	if err != nil {
+		return false, fmt.Errorf("agenttoken: read the block: %w", err)
+	}
+	return !blocked, nil
+}
+
+// Keep stores the offline token a sign-in collected, sealed, replacing the
+// person's live row with a new gen (Q3, Q47). The token it replaces is not
+// ended at Keycloak (Q70), and waiting revocations are left as they are
+// (Q95). For a person an admin blocked after the host was asked (Q46) the
+// store keeps no live row and adds the token to the waiting revocations;
+// Keep then sends it to the provider and answers ErrBlocked (Q98, Q109). A
+// nil broker is ErrOff and stores nothing.
+func (b *Broker) Keep(ctx context.Context, person, offline string) error {
+	if b == nil {
+		return ErrOff
+	}
+	sealed, err := b.vault.seal(person, offline)
+	if err != nil {
+		return fmt.Errorf("agenttoken: %w", err)
+	}
+	w, err := b.rows.Put(ctx, person, sealed)
+	switch {
+	case errors.Is(err, store.ErrBlocked):
+		if err := b.end(ctx, w, offline); err != nil {
+			return fmt.Errorf("%w: %w", ErrBlocked, err)
+		}
+		return ErrBlocked
+	case err != nil:
+		return fmt.Errorf("agenttoken: store the collected token: %w", err)
+	}
+	return nil
+}
+
+// Status is the person's agent access. It reads the live row and the block
+// and opens nothing. A row past MaxAge is not active (Q75), and a
+// revocation that waits for Keycloak is not a live row (Q87, Q95). A nil
+// broker answers the zero Status.
+func (b *Broker) Status(ctx context.Context, person string) (Status, error) {
+	if b == nil {
+		return Status{}, nil
+	}
+	var s Status
+	blocked, err := b.rows.Blocked(ctx, person)
+	if err != nil {
+		return Status{}, fmt.Errorf("agenttoken: read the block: %w", err)
+	}
+	s.Blocked = blocked
+	row, err := b.rows.Get(ctx, person)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return s, nil
+	case err != nil:
+		return Status{}, fmt.Errorf("agenttoken: read the stored token: %w", err)
+	}
+	if b.now().Sub(row.CollectedAt) <= b.maxAge {
+		s.Active, s.Since = true, row.CollectedAt
+	}
+	return s, nil
+}
+
+// Revoke is a person's own revoke (Q17, Q42): it moves their live row to
+// the waiting revocations with an agent_access.revoke audit row (Q87, Q94),
+// drops their cached tokens, so from here Token answers ErrSignInAgain, and
+// sends the moved token to the provider (end). Whether the provider could
+// be asked does not change the answer (Q87). No live row is nil: a token an
+// earlier revoke moved still waits. A nil broker does nothing.
+func (b *Broker) Revoke(ctx context.Context, actor model.Actor, person string) error {
+	if b == nil {
+		return nil
+	}
+	w, err := b.rows.MarkRevoking(ctx, actor, person)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil
+	case err != nil:
+		return fmt.Errorf("agenttoken: mark the stored token for revocation: %w", err)
+	}
+	b.cache.drop(person)
+	return b.endMoved(ctx, w)
+}
+
+// Block is an admin's revoke (Q46): the store sets a lasting block and, in
+// the same transaction, moves the person's live row to the waiting
+// revocations, with an agent_access.revoke audit row whether or not there
+// was one. Then as Revoke: the cache is dropped and a moved token is sent.
+// A nil broker does nothing.
+func (b *Broker) Block(ctx context.Context, actor model.Actor, person string) error {
+	if b == nil {
+		return nil
+	}
+	w, moved, err := b.rows.Block(ctx, actor, person)
+	if err != nil {
+		return fmt.Errorf("agenttoken: block the person: %w", err)
+	}
+	b.cache.drop(person)
+	if !moved {
+		return nil
+	}
+	return b.endMoved(ctx, w)
+}
+
+// Unblock clears an admin's block, audited as agent_access.unblock when
+// there was one (Q59); the person's next sign-in collects a token again. A
+// nil broker does nothing.
+func (b *Broker) Unblock(ctx context.Context, actor model.Actor, person string) error {
+	if b == nil {
+		return nil
+	}
+	if _, err := b.rows.Unblock(ctx, actor, person); err != nil {
+		return fmt.Errorf("agenttoken: clear the block: %w", err)
+	}
+	return nil
+}
+
+// endMoved opens a token a revoke moved and ends it (end). A value that
+// does not open is deleted without asking the provider.
+func (b *Broker) endMoved(ctx context.Context, w store.OfflineRevocation) error {
+	offline, err := b.vault.open(w.Person, w.Sealed)
+	if err != nil {
+		return b.forget(ctx, w)
+	}
+	return b.end(ctx, w, offline)
+}
+
+// end sends a waiting revocation's token to the provider. A final answer
+// (Q102: a 2xx, or no revocation endpoint, which is one slog.Warn) deletes
+// the waiting row. authprovider.ErrUnavailable, a refusal among them, keeps
+// it for the janitor with one slog.Warn whose err names the HTTP status
+// (Q87, Q79's rule). Only a store error is returned.
+func (b *Broker) end(ctx context.Context, w store.OfflineRevocation, offline string) error {
+	err := b.minter.RevokeOffline(ctx, offline)
+	switch {
+	case errors.Is(err, authprovider.ErrUnavailable):
+		slog.Warn("agent_token.revoke_waits", "person", w.Person, "err", err)
+		return nil
+	case err != nil: // final: the OfflineMinter contract's only other error is no revocation endpoint (Q102)
+		slog.Warn("agent_token.revoke_not_sent", "person", w.Person, "err", err)
+	}
+	return b.forget(ctx, w)
+}
+
+// forget deletes a waiting revocation; not audited (Q94).
+func (b *Broker) forget(ctx context.Context, w store.OfflineRevocation) error {
+	if _, err := b.rows.DeleteRevoking(ctx, w.Person, w.ID); err != nil {
+		return fmt.Errorf("agenttoken: delete a waiting revocation: %w", err)
+	}
+	return nil
+}
 
 // Token hands the request's agent a token for the named service only (its
 // aud is exactly the service's audience) and for the request's person,

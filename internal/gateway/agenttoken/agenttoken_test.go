@@ -38,9 +38,10 @@ type mintStep struct {
 type mintCall struct{ offline, audience, scope string }
 
 // fakeMinter answers Mint from a script, or from each when the script is
-// empty, counts calls and fails the test on a call nothing expected. Any
-// RevokeOffline call fails the test: Slice 1's C6 means the mint paths never
-// send one.
+// empty, counts calls and fails the test on a call nothing expected. A
+// RevokeOffline call takes the next scripted answer from revokes and fails
+// the test when there is none: Slice 1's C6 means the mint paths never send
+// one, so only a test of a revoke scripts an answer.
 type fakeMinter struct {
 	t     *testing.T
 	mu    sync.Mutex
@@ -52,6 +53,10 @@ type fakeMinter struct {
 	active    int
 	most      int
 	started   chan string // when set, gets the offline token of each call as it starts
+
+	// revokes is RevokeOffline's scripted answers; revoked is the tokens it was sent.
+	revokes []error
+	revoked []string
 }
 
 func (f *fakeMinter) Mint(ctx context.Context, offline, audience, scope string) (authprovider.Minted, error) {
@@ -92,9 +97,30 @@ func (f *fakeMinter) Mint(ctx context.Context, offline, audience, scope string) 
 	return authprovider.Minted{}, errors.New("unexpected Mint call")
 }
 
-func (f *fakeMinter) RevokeOffline(context.Context, string) error {
-	f.t.Errorf("unexpected RevokeOffline call")
-	return errors.New("unexpected RevokeOffline call")
+func (f *fakeMinter) RevokeOffline(_ context.Context, offline string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.revoked = append(f.revoked, offline)
+	if len(f.revokes) == 0 {
+		f.t.Errorf("unexpected RevokeOffline call")
+		return errors.New("unexpected RevokeOffline call")
+	}
+	var err error
+	err, f.revokes = f.revokes[0], f.revokes[1:]
+	return err
+}
+
+// answerRevokes scripts RevokeOffline's next answers, in order.
+func (f *fakeMinter) answerRevokes(errs ...error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.revokes = append(f.revokes, errs...)
+}
+
+func (f *fakeMinter) revokeCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.revoked...)
 }
 
 func (f *fakeMinter) script(steps ...mintStep) {
@@ -165,6 +191,12 @@ func newFixture(t *testing.T, services ...Service) *fixture {
 	t.Cleanup(func() {
 		if n := f.m.left(); n > 0 {
 			t.Errorf("%d scripted Mint answers were not asked for", n)
+		}
+		f.m.mu.Lock()
+		n := len(f.m.revokes)
+		f.m.mu.Unlock()
+		if n > 0 {
+			t.Errorf("%d scripted RevokeOffline answers were not asked for", n)
 		}
 	})
 	return f
@@ -1085,4 +1117,467 @@ func TestTokenCancelledCallerIsNotMintFailed(t *testing.T) {
 		t.Errorf("stored %q, want the rotated token", got)
 	}
 	f.noLease("ada")
+}
+
+// errNoEndpoint is RevokeOffline's answer for a provider with no revocation
+// endpoint: a plain error, final (Q102).
+var errNoEndpoint = errors.New("the provider has no revocation endpoint")
+
+// errDown is RevokeOffline's answer for an endpoint that answered 503: not
+// final (Q102).
+var errDown = fmt.Errorf("%w: revocation endpoint answered 503", authprovider.ErrUnavailable)
+
+// warnLines is the WARN lines in the logs.
+func warnLines(logs *lockedBuffer) []string {
+	var out []string
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "level=WARN") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// Every method but Token, on a nil broker (the switch off): Wanted false,
+// Keep refused with ErrOff and nothing stored, Status the zero value, and
+// the revokes do nothing.
+func TestNilBrokerMethods(t *testing.T) {
+	var b *Broker
+	ctx := context.Background()
+	if ok, err := b.Wanted(ctx, "ada"); ok || err != nil {
+		t.Errorf("Wanted = %v, %v; want false, nil", ok, err)
+	}
+	if err := b.Keep(ctx, "ada", "off-ada"); !errors.Is(err, ErrOff) {
+		t.Errorf("Keep = %v, want ErrOff", err)
+	}
+	if s, err := b.Status(ctx, "ada"); s != (Status{}) || err != nil {
+		t.Errorf("Status = %+v, %v; want the zero Status", s, err)
+	}
+	if err := b.Revoke(ctx, actor, "ada"); err != nil {
+		t.Errorf("Revoke = %v", err)
+	}
+	if err := b.Block(ctx, actor, "ada"); err != nil {
+		t.Errorf("Block = %v", err)
+	}
+	if err := b.Unblock(ctx, actor, "ada"); err != nil {
+		t.Errorf("Unblock = %v", err)
+	}
+}
+
+// Q60: the host is asked before the second request; a blocked person is
+// not wanted.
+func TestWanted(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		blocked bool
+		want    bool
+	}{
+		{"not blocked", false, true},
+		{"blocked", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tc.blocked {
+				if _, _, err := f.rows.Block(context.Background(), actor, "ada"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := f.b.Wanted(context.Background(), "ada")
+			if err != nil || got != tc.want {
+				t.Fatalf("Wanted = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// Q3, Q47, Q70: Keep stores the token sealed for the person with a new gen,
+// and replacing a row sends nothing to RevokeOffline (the fake fails the
+// test on an unscripted call).
+func TestKeepReplacesWithoutRevoking(t *testing.T) {
+	f := newFixture(t)
+	if err := f.b.Keep(context.Background(), "ada", "off-ada"); err != nil {
+		t.Fatal(err)
+	}
+	first := f.row("ada")
+	if f.stored("ada") != "off-ada" {
+		t.Fatal("Keep did not store the token")
+	}
+	if strings.Contains(first.Sealed, "off-ada") {
+		t.Fatal("the stored value is not sealed")
+	}
+	if err := f.b.Keep(context.Background(), "ada", "off-ada-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.stored("ada"); got != "off-ada-2" {
+		t.Fatalf("stored %q, want the new token", got)
+	}
+	if f.row("ada").Gen == first.Gen {
+		t.Error("a new collection kept the gen")
+	}
+	if n := len(f.m.revokeCalls()); n != 0 {
+		t.Errorf("%d RevokeOffline calls, want none", n)
+	}
+	if n := len(f.waiting()); n != 0 {
+		t.Errorf("%d waiting revocations, want none", n)
+	}
+}
+
+// Q46, Q98, Q102, Q109: Keep for a person an admin blocked after the host
+// was asked stores no live row, keeps the token waiting and sends it; a
+// final answer deletes the waiting row and ErrUnavailable leaves it.
+func TestKeepBlocked(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answer  error
+		waiting int
+		warns   int
+		status  string // a text the one warning must carry
+	}{
+		{"a 2xx", nil, 0, 0, ""},
+		{"no revocation endpoint", errNoEndpoint, 0, 1, "no revocation endpoint"},
+		{"unavailable", errDown, 1, 1, "503"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			f := newFixture(t)
+			if _, _, err := f.rows.Block(context.Background(), actor, "ada"); err != nil {
+				t.Fatal(err)
+			}
+			f.m.answerRevokes(tc.answer)
+			err := f.b.Keep(context.Background(), "ada", "off-ada")
+			if !errors.Is(err, ErrBlocked) {
+				t.Fatalf("Keep = %v, want ErrBlocked", err)
+			}
+			if f.stored("ada") != "" {
+				t.Error("a live row was stored for a blocked person")
+			}
+			if got := f.m.revokeCalls(); len(got) != 1 || got[0] != "off-ada" {
+				t.Errorf("RevokeOffline calls %q, want the collected token once", got)
+			}
+			w := f.waiting()
+			if len(w) != tc.waiting {
+				t.Fatalf("%d waiting revocations, want %d", len(w), tc.waiting)
+			}
+			if tc.waiting == 1 {
+				if v, err := f.b.vault.open("ada", w[0].Sealed); err != nil || v != "off-ada" {
+					t.Errorf("the waiting row opens to %q, %v; want the collected token", v, err)
+				}
+			}
+			warns := warnLines(logs)
+			if len(warns) != tc.warns {
+				t.Fatalf("%d warnings, want %d: %q", len(warns), tc.warns, warns)
+			}
+			if tc.warns == 1 && !strings.Contains(warns[0], tc.status) {
+				t.Errorf("the warning %q does not carry %q", warns[0], tc.status)
+			}
+			sealed := ""
+			if len(w) == 1 {
+				sealed = w[0].Sealed
+			}
+			noSecretIn(t, "logs", logs.String(), "off-ada", sealed)
+			noSecretIn(t, "error", err.Error(), "off-ada", sealed)
+		})
+	}
+}
+
+// Q95: a sign-in while a revocation waits stores the new token and leaves
+// the waiting one.
+func TestKeepAfterARevokeThatWaits(t *testing.T) {
+	f := newFixture(t)
+	before := f.collect("ada", "off-ada")
+	f.m.answerRevokes(errDown)
+	if err := f.b.Revoke(context.Background(), actor, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.b.Keep(context.Background(), "ada", "off-ada-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.stored("ada"); got != "off-ada-2" {
+		t.Fatalf("stored %q, want the new token", got)
+	}
+	w := f.waiting()
+	if len(w) != 1 || w[0].Sealed != before.Sealed || w[0].Gen != before.Gen {
+		t.Fatalf("waiting %+v, want only the revoked token, unchanged", w)
+	}
+	s, err := f.b.Status(context.Background(), "ada")
+	if err != nil || !s.Active {
+		t.Errorf("Status = %+v, %v; want active with the new token", s, err)
+	}
+	f.m.script(mintStep{m: minted("svc-ada", "off-ada-2")})
+	if _, err := f.b.Token(context.Background(), req("ada")); err != nil {
+		t.Fatalf("Token = %v", err)
+	}
+	if c := f.m.mintCalls(); len(c) != 1 || c[0].offline != "off-ada-2" {
+		t.Errorf("Mint calls %+v, want one with the new token", c)
+	}
+}
+
+// revokers is the two ways a person's agent access is revoked through the
+// broker: their own in Settings and an admin's (Journey 7; the removal is
+// Task 15's, Keycloak's refusal Task 12's invalid_grant row).
+var revokers = []struct {
+	name    string
+	revoke  func(*Broker, context.Context, string) error
+	blocked bool
+}{
+	{"Settings revoke", func(b *Broker, ctx context.Context, p string) error { return b.Revoke(ctx, actor, p) }, false},
+	{"admin revoke", func(b *Broker, ctx context.Context, p string) error { return b.Block(ctx, actor, p) }, true},
+}
+
+// Journey 7, Q87, Q95: a revoke stops agents at once: the cache is dropped,
+// the next Token is ErrSignInAgain with no Mint although a cached token was
+// fresh, and Status is not active. The moved token is sent and, on a 2xx,
+// deleted.
+func TestRevokeStopsAgents(t *testing.T) {
+	for _, tc := range revokers {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.collect("ada", "off-ada")
+			f.collect("bob", "off-bob")
+			f.m.script(mintStep{m: minted("svc-ada", "off-ada")}, mintStep{m: minted("svc-bob", "off-bob")})
+			for _, p := range []string{"ada", "bob"} {
+				if _, err := f.b.Token(context.Background(), req(p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.m.answerRevokes(nil)
+			if err := tc.revoke(f.b, context.Background(), "ada"); err != nil {
+				t.Fatalf("revoke = %v", err)
+			}
+			if f.cached("ada") {
+				t.Error("the person's cache entries were not dropped")
+			}
+			if !f.cached("bob") {
+				t.Error("another person's cache entries were dropped")
+			}
+			if _, err := f.b.Token(context.Background(), req("ada")); !errors.Is(err, ErrSignInAgain) {
+				t.Fatalf("Token after the revoke = %v, want ErrSignInAgain", err)
+			}
+			if n := len(f.m.mintCalls()); n != 2 {
+				t.Errorf("%d Mint calls, want only the two before the revoke", n)
+			}
+			if got := f.m.revokeCalls(); len(got) != 1 || got[0] != "off-ada" {
+				t.Errorf("RevokeOffline calls %q, want the moved token once", got)
+			}
+			if n := len(f.waiting()); n != 0 {
+				t.Errorf("%d waiting revocations after a 2xx, want none", n)
+			}
+			s, err := f.b.Status(context.Background(), "ada")
+			if err != nil || s.Active || !s.Since.IsZero() || s.Blocked != tc.blocked {
+				t.Errorf("Status = %+v, %v; want not active, blocked %v", s, err, tc.blocked)
+			}
+			if ok, err := f.b.Wanted(context.Background(), "ada"); err != nil || ok == tc.blocked {
+				t.Errorf("Wanted = %v, %v; want %v", ok, err, !tc.blocked)
+			}
+			if _, err := f.b.Token(context.Background(), req("bob")); err != nil {
+				t.Errorf("another person's Token = %v", err)
+			}
+		})
+	}
+}
+
+// Q87, Q95, spec row "Broker to identity provider": after a revoke Token is
+// ErrSignInAgain with no Mint also while a cached token for the person is
+// fresh. The revoke runs on one replica and empties only that one's cache;
+// another replica's entry is still fresh, and its Token must read the row
+// before the cache.
+func TestRevokeStopsAnotherReplica(t *testing.T) {
+	for _, tc := range revokers {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			other := f.broker(f.key, f.m, f.clock)
+			f.collect("ada", "off-ada")
+			f.m.script(mintStep{m: minted("svc-ada", "off-ada")})
+			if _, err := other.Token(context.Background(), req("ada")); err != nil {
+				t.Fatal(err)
+			}
+			f.m.answerRevokes(nil)
+			if err := tc.revoke(f.b, context.Background(), "ada"); err != nil {
+				t.Fatalf("revoke = %v", err)
+			}
+			other.cache.mu.Lock()
+			fresh := len(other.cache.m["ada"]) > 0
+			other.cache.mu.Unlock()
+			if !fresh {
+				t.Fatal("the other replica's cached token is gone: the case is not set up")
+			}
+			got, err := other.Token(context.Background(), req("ada"))
+			if !errors.Is(err, ErrSignInAgain) || got != (Issued{}) {
+				t.Fatalf("the other replica's Token = %+v, %v; want nothing and ErrSignInAgain", got, err)
+			}
+			if n := len(f.m.mintCalls()); n != 1 {
+				t.Errorf("%d Mint calls, want only the one before the revoke", n)
+			}
+		})
+	}
+}
+
+// Q87, Q102: whatever the provider answers, a revoke returns nil; a final
+// answer deletes the waiting row, ErrUnavailable leaves it with one warning
+// whose err names the HTTP status. No token or sealed value is logged.
+func TestRevokeProviderAnswers(t *testing.T) {
+	for _, r := range revokers {
+		for _, tc := range []struct {
+			name    string
+			answer  error
+			waiting int
+			warns   int
+			status  string
+		}{
+			{"a 2xx", nil, 0, 0, ""},
+			{"no revocation endpoint", errNoEndpoint, 0, 1, "no revocation endpoint"},
+			{"unavailable", errDown, 1, 1, "503"},
+		} {
+			t.Run(r.name+", "+tc.name, func(t *testing.T) {
+				logs := captureLogs(t)
+				f := newFixture(t)
+				before := f.collect("ada", "off-ada")
+				f.m.answerRevokes(tc.answer)
+				if err := r.revoke(f.b, context.Background(), "ada"); err != nil {
+					t.Fatalf("revoke = %v, want nil", err)
+				}
+				if f.stored("ada") != "" {
+					t.Error("the live row is still there")
+				}
+				w := f.waiting()
+				if len(w) != tc.waiting {
+					t.Fatalf("%d waiting revocations, want %d", len(w), tc.waiting)
+				}
+				if tc.waiting == 1 && (w[0].Sealed != before.Sealed || w[0].Gen != before.Gen) {
+					t.Error("the waiting row is not the moved row unchanged")
+				}
+				warns := warnLines(logs)
+				if len(warns) != tc.warns {
+					t.Fatalf("%d warnings, want %d: %q", len(warns), tc.warns, warns)
+				}
+				if tc.warns == 1 && !strings.Contains(warns[0], tc.status) {
+					t.Errorf("the warning %q does not carry %q", warns[0], tc.status)
+				}
+				noSecretIn(t, "logs", logs.String(), "off-ada", before.Sealed)
+			})
+		}
+	}
+}
+
+// A revoke with no live row moves nothing and sends nothing; an admin's
+// still leaves the block (Q46, Q87).
+func TestRevokeNothingStored(t *testing.T) {
+	for _, r := range revokers {
+		t.Run(r.name, func(t *testing.T) {
+			f := newFixture(t)
+			if err := r.revoke(f.b, context.Background(), "ada"); err != nil {
+				t.Fatalf("revoke = %v", err)
+			}
+			if n := len(f.m.revokeCalls()); n != 0 {
+				t.Errorf("%d RevokeOffline calls, want none", n)
+			}
+			if n := len(f.waiting()); n != 0 {
+				t.Errorf("%d waiting revocations, want none", n)
+			}
+			s, err := f.b.Status(context.Background(), "ada")
+			if err != nil || s.Blocked != r.blocked {
+				t.Errorf("Status = %+v, %v; want blocked %v", s, err, r.blocked)
+			}
+		})
+	}
+}
+
+// A moved value that does not open is deleted without asking the provider.
+func TestRevokeValueDoesNotOpen(t *testing.T) {
+	for _, r := range revokers {
+		t.Run(r.name, func(t *testing.T) {
+			f := newFixture(t)
+			other := vault{key: newKey(t)}
+			sealed, err := other.seal("ada", "off-ada")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.rows.Put(context.Background(), "ada", sealed); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.revoke(f.b, context.Background(), "ada"); err != nil {
+				t.Fatalf("revoke = %v", err)
+			}
+			if _, err := f.rows.Get(context.Background(), "ada"); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("the live row: %v, want it moved", err)
+			}
+			if n := len(f.m.revokeCalls()); n != 0 {
+				t.Errorf("%d RevokeOffline calls, want none", n)
+			}
+			if n := len(f.waiting()); n != 0 {
+				t.Errorf("%d waiting revocations, want none", n)
+			}
+		})
+	}
+}
+
+// Q46, Q59: Unblock lets the person's next sign-in collect a token again.
+func TestUnblock(t *testing.T) {
+	f := newFixture(t)
+	if err := f.b.Block(context.Background(), actor, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.b.Unblock(context.Background(), actor, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.b.Wanted(context.Background(), "ada"); err != nil || !ok {
+		t.Fatalf("Wanted after Unblock = %v, %v", ok, err)
+	}
+	if err := f.b.Keep(context.Background(), "ada", "off-ada"); err != nil {
+		t.Fatalf("Keep after Unblock = %v", err)
+	}
+	if f.stored("ada") != "off-ada" {
+		t.Error("Keep after Unblock stored nothing")
+	}
+	if err := f.b.Unblock(context.Background(), actor, "ada"); err != nil {
+		t.Errorf("Unblock with no block = %v", err)
+	}
+}
+
+// Q75, Q87, Q95: Status reads the live row and the block only; the value is
+// not opened.
+func TestStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*fixture) time.Time // the collected time Since should be, or zero
+		want  Status
+	}{
+		{"nothing stored", func(*fixture) time.Time { return time.Time{} }, Status{}},
+		{"a live token", func(f *fixture) time.Time { return f.collect("ada", "off-ada").CollectedAt }, Status{Active: true}},
+		{"past MaxAge", func(f *fixture) time.Time {
+			f.collect("ada", "off-ada")
+			f.clock.add(maxAge + time.Minute)
+			return time.Time{}
+		}, Status{}},
+		{"a value that does not open", func(f *fixture) time.Time {
+			if _, err := f.rows.Put(context.Background(), "ada", "v1.not-sealed"); err != nil {
+				f.t.Fatal(err)
+			}
+			return f.row("ada").CollectedAt
+		}, Status{Active: true}},
+		{"blocked", func(f *fixture) time.Time {
+			f.collect("ada", "off-ada")
+			if _, _, err := f.rows.Block(context.Background(), actor, "ada"); err != nil {
+				f.t.Fatal(err)
+			}
+			return time.Time{}
+		}, Status{Blocked: true}},
+		{"a revocation waits", func(f *fixture) time.Time {
+			f.collect("ada", "off-ada")
+			if _, err := f.rows.MarkRevoking(context.Background(), actor, "ada"); err != nil {
+				f.t.Fatal(err)
+			}
+			return time.Time{}
+		}, Status{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			want := tc.want
+			want.Since = tc.setup(f)
+			got, err := f.b.Status(context.Background(), "ada")
+			if err != nil || !got.Since.Equal(want.Since) || got.Active != want.Active || got.Blocked != want.Blocked {
+				t.Fatalf("Status = %+v, %v; want %+v", got, err, want)
+			}
+		})
+	}
 }

@@ -10,8 +10,9 @@
 //     image layer cache): what it signs is built from the tagged commit alone;
 //   - repository and organisation secrets (anything but GITHUB_TOKEN) and
 //     OIDC tokens reach only jobs bound to an environment, whose deployment
-//     rules say which refs may run them (release: tags v*; ui-preview:
-//     main), and a job reads only the secrets its environment allows;
+//     rules say which refs may run them (release: tags v*; ui-preview: any
+//     branch of this repository), and a job reads only the secrets its
+//     environment allows;
 //   - actions/checkout does not leave the token in .git/config.
 package workflows
 

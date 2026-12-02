@@ -177,7 +177,7 @@ Notes
 
 ## Pull request previews (ui/tools/pages-deploy, own lockfile, 2026-12-02)
 
-`.github/workflows/ui-preview-deploy.yml` installs this package (`--frozen-lockfile --ignore-scripts`) and runs
+`.github/workflows/ui-preview.yml` installs this package (`--frozen-lockfile --ignore-scripts`) and runs
 `wrangler pages deploy` to put a pull request's mock UI build on Cloudflare Pages. It is kept apart from the app so the
 app's install never fetches wrangler.
 

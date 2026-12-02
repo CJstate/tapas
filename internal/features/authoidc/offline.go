@@ -2,11 +2,13 @@ package authoidc
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/nebari-dev/javo/internal/ext/authprovider"
+	"github.com/nebari-dev/javo/internal/identity"
 )
 
 // RFC 8693 names. oauth2 has no token-exchange grant, so the exchange is a
@@ -198,4 +201,125 @@ func (p *Provider) RevokeOffline(ctx context.Context, offline string) error {
 		return fmt.Errorf("%w: revocation endpoint answered %d", authprovider.ErrUnavailable, resp.StatusCode)
 	}
 	return nil
+}
+
+// The reasons of agent_token.collect_failed for a failure of the second
+// request itself; the host's are collectReason's.
+const (
+	reasonIdpRefused     = "idp_refused"
+	reasonExchangeFailed = "exchange_failed"
+	reasonIDTokenRefused = "id_token_refused"
+	reasonNoOfflineScope = "no_offline_scope"
+)
+
+// collectReason is the agent_token.collect_failed reason for an error the
+// host answered: person_unknown for authprovider.ErrPersonUnknown, blocked
+// for authprovider.ErrBlocked (an admin blocked the person after the host
+// was asked, Q46), and store_failed for anything else, the host's switch
+// being off among them (a host without a keeper answers WantsOfflineToken
+// false, so the second request reaches KeepOfflineToken only on a host that
+// had one).
+func collectReason(err error) string {
+	switch {
+	case errors.Is(err, authprovider.ErrPersonUnknown):
+		return "person_unknown"
+	case errors.Is(err, authprovider.ErrBlocked):
+		return "blocked"
+	default:
+		return "store_failed"
+	}
+}
+
+// collectFailed logs a host's refusal to collect: the reason, and the error
+// only for a store failure, whose text names no token.
+func collectFailed(err error) {
+	reason := collectReason(err)
+	if reason == "store_failed" {
+		slog.Warn("agent_token.collect_failed", "reason", reason, "err", err)
+		return
+	}
+	slog.Warn("agent_token.collect_failed", "reason", reason)
+}
+
+// offlineOAuth is the second request's client: the same client and
+// redirect address as a sign-in, asking for openid and offline_access only.
+func (p *Provider) offlineOAuth(d *discovered, redirect string) *oauth2.Config {
+	c := p.oauth(d, redirect)
+	c.Scopes = []string{oidc.ScopeOpenID, oidc.ScopeOfflineAccess}
+	return c
+}
+
+// startOffline sends the browser, just signed in as subject, on the second
+// request: a new flow marked k=offline that carries subject, and an
+// authorization request for openid and
+// offline_access with prompt=none, PKCE and a nonce, to the sign-in's
+// redirect address. The identity provider answers it from the browser's
+// session without a screen (keycloak-checks C2).
+func (p *Provider) startOffline(w http.ResponseWriter, r *http.Request, next, subject string) {
+	d := p.discovery()
+	if d == nil { // discovery never ends once it succeeded; the sign-in just used it
+		http.Redirect(w, r, next, http.StatusFound)
+		return
+	}
+	f := flow{state: rand.Text(), verifier: oauth2.GenerateVerifier(), nonce: rand.Text(), next: next, step: stepOffline, subject: subject}
+	c := p.flowCookie(r, f.state)
+	c.Value, c.MaxAge = f.encode(), int(flowMaxAge.Seconds())
+	http.SetCookie(w, &c)
+	u := p.offlineOAuth(d, p.baseURL(r)+callbackPath).AuthCodeURL(f.state, oauth2.S256ChallengeOption(f.verifier),
+		oidc.Nonce(f.nonce), oauth2.SetAuthURLParam("prompt", "none"))
+	http.Redirect(w, r, u, http.StatusFound)
+}
+
+// offlineCallback ends the second request: it redeems the code, checks the
+// ID token, its nonce and that its subject is the sign-in's, and hands the offline token, with the ID token's
+// issuer and subject, to the host. The token response must list
+// offline_access (Q5). The person was signed in by the sign-in callback, so
+// whatever happens they go on to next, and no session cookie is set (Q4).
+// A provider with the switch off (another replica's flow) redeems no code.
+// No token, code or body is logged.
+func (p *Provider) offlineCallback(w http.ResponseWriter, r *http.Request, f flow) {
+	if p.offline {
+		p.collect(r, f)
+	}
+	http.Redirect(w, r, f.next, http.StatusFound)
+}
+
+// collect is offlineCallback's work; each failure is one
+// agent_token.collect_failed warning.
+func (p *Provider) collect(r *http.Request, f flow) {
+	q := r.URL.Query()
+	if e := q.Get("error"); e != "" {
+		slog.Warn("agent_token.collect_failed", "reason", reasonIdpRefused, "error", e)
+		return
+	}
+	d := p.discovery()
+	if d == nil {
+		slog.Warn("agent_token.collect_failed", "reason", reasonExchangeFailed, "err", "discovery has not succeeded")
+		return
+	}
+	ctx := oidc.ClientContext(r.Context(), p.client)
+	tok, err := p.offlineOAuth(d, p.baseURL(r)+callbackPath).Exchange(ctx, q.Get("code"), oauth2.VerifierOption(f.verifier))
+	if err != nil {
+		slog.Warn("agent_token.collect_failed", "reason", reasonExchangeFailed, "err", errText(err))
+		return
+	}
+	// The verification error is not logged: go-oidc can put the JWKS
+	// answer's body in it. The verifier pins the issuer; the subject must
+	// be the one the sign-in just signed in, so the token is kept for the
+	// person who started this flow and no one else.
+	rawID, _ := tok.Extra("id_token").(string)
+	idt, err := d.verifier.Verify(ctx, rawID)
+	if err != nil || idt.Subject == "" || subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(f.nonce)) != 1 ||
+		subtle.ConstantTimeCompare([]byte(idt.Subject), []byte(f.subject)) != 1 {
+		slog.Warn("agent_token.collect_failed", "reason", reasonIDTokenRefused)
+		return
+	}
+	if !responseScopeLists(tok.Extra("scope"), oidc.ScopeOfflineAccess) || tok.RefreshToken == "" {
+		slog.Warn("agent_token.collect_failed", "reason", reasonNoOfflineScope)
+		return
+	}
+	c := identity.Claims{Issuer: p.cfg.Issuer, Subject: idt.Subject}
+	if err := p.host.KeepOfflineToken(r.Context(), c, tok.RefreshToken); err != nil {
+		collectFailed(err)
+	}
 }

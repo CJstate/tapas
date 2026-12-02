@@ -75,7 +75,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 9 | Broker: Token | tapas | #57 | Slice 8 | 3, 5, 6, 8, 9, 11 |
 | 10 | Broker: collection and revocation | tapas | #59 | Slice 9 | 7 |
 | 11 | Janitor, switch-off Purge and person removal | tapas | #60 | Slice 10 | 4, 7, 9 |
-| 12 | Refuse offline_access in sign-in (contract) | tapas | tapas#A12 | Slice 11 | 4 |
+| 12 | Refuse offline_access in sign-in (contract) | tapas | #62 | Slice 11 | 4 |
 | 13 | Collect the offline token at sign-in | tapas | tapas#A13 | Slice 12 | 8, 9 |
 | 14 | AgentRequest and RequireAgentToken | tapas | tapas#A14 | Slice 13 | 11 |
 | 15 | Wiring and gateway start | tapas | tapas#A15 | Slice 14 | 9, 10 |
@@ -567,7 +567,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 12: Refuse offline_access in sign-in (contract)
 **Goal:** A normal sign-in can never put an offline token in a browser session: `offline_access` in `auth.oidc.scopes` fails at load, and a callback whose token response lists it makes no session.
 **Repos / branches:** tapas: `slice/agent-tokens-12-offline-access-refuse` (base: `slice/agent-tokens-11-janitor`)
-**PRs:** tapas#A12 "Refuse offline_access in sign-in"
+**PRs:** #62 "Refuse offline_access in sign-in"
 **Depends on:** Slice 11
 **Contracts touched:** Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access` (contract)
 **Docs updated:** `docs/architecture/contracts.md` (Platform config `auth.oidc.scopes`, and the sign-in callback's answer to a token response listing `offline_access`: refused), `site/src/content/docs/admin/sign-in.mdx` (the note says it is now refused)
@@ -648,6 +648,10 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
 
+**Evidence (2026-12-02, working tree on e171912):** `go test -count=1 -race ./internal/features/... ./internal/gateway/authn/...`: ok; `go vet ./internal/features/...` and `go vet ./...`: clean (both test doubles build); `make test-local`: exit 0. The second request sends `scope=openid offline_access`, `prompt=none`, the same redirect, PKCE and nonce, with a `k=offline` flow cookie (Slice 1's C2 shape); with the switch off nothing asks for `offline_access` (Journey 9); a no-`k` sign-in listing `offline_access` is refused with the switch on too (Slice 12's deviation); a blocked person gets no second request; 13 collection-failure rows each log `agent_token.collect_failed` with the spec's reason and keep the sign-in (Q4); Journey 8 through a real `authn` host, store and broker: refused before, served after one sign-in. Owner decisions in a fix round: the host's errors reach the provider as `authprovider.ErrPersonUnknown` and `authprovider.ErrBlocked`, so production `authoidc` imports neither `store` nor `agenttoken`; the `k=offline` flow cookie carries the signed-in subject, and a second ID token naming another subject stores nothing. Task reviews: Task 17 approved first time; Task 18 approved after one fix round; minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-02) no critical or major defect; the code follows the sign-in call stack and the three touched contracts. C1 minor, fixed: Review Focus 2's scope rows (another order, doubled spaces, Keycloak's real answer, an array, a near-miss) now cover the second callback too. C2 minor, for the Slice 19 docs: a collected token that is not stored (ID token refused, person unknown, store failure) is dropped unrevoked, since revoking it would end the person's Keycloak browser session (C6). C3 minor, a live check: that the sign-in session's refresh token still refreshes after the second `prompt=none` request on real Keycloak; added to Slice 25's narrated checks. C4 minor: the provider's `error` parameter is logged uncapped at Warn, as the sign-in path logs it at Info. Undeclared deviations recorded in `## Deviations`.
+
 ## Slice 14: AgentRequest and RequireAgentToken
 **Goal:** Only a coding agent's own app token can make a broker request, for its owner, under `/api/` and on a mount of its own, and the agent's token scope rides along.
 **Repos / branches:** tapas: `slice/agent-tokens-14-agent-request` (base: `slice/agent-tokens-13-collect`)
@@ -719,7 +723,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 **Interfaces:**
 - Produces: `wiring.AgentTokenBroker(p, db, key, providers) (*agenttoken.Broker, error)` (nil when off), `wiring.OfflineMinter(providers) authprovider.OfflineMinter`, `oidcProvider(c, urls, offline bool)`, `gateway.Config.AgentTokens *agenttoken.Broker`; the apitest option `apitest.WithAgentTokens(minter authprovider.OfflineMinter)`.
 
-- [ ] **Step 1: Failing tests** from the "Start" row: no persistent sessions key, an empty client secret file, or no provider that can mint fails naming the setting (Journey 10); switch off with a minter that never answers still starts (Q43); switch on starts `RunJanitor(ctx, JanitorFirst, JanitorEvery)`; switch off starts `Purge` in a goroutine; `Config.MaxAge` comes from `api.tokens.groupsMaxAge`.
+- [ ] **Step 1: Failing tests** from the "Start" row: no persistent sessions key, an empty client secret file, or no provider that can mint fails naming the setting (Journey 10); switch off with a minter that never answers still starts (Q43); switch on starts `RunJanitor(ctx, JanitorFirst, JanitorEvery)`; switch off starts `Purge` in a goroutine; `Config.MaxAge` comes from `api.tokens.groupsMaxAge`. Owner decision 2026-12-02 (Slice 11 checkpoint C1): `Purge` deletes a live row by the `gen` it read (`DeleteGen`, as `system:gateway`, audited when it went), not by person, so a token a still-switched-on replica stores after `Purge`'s read is kept for the next start; add a `purge_test.go` row where `Put` runs between `List` and the delete and the new row survives. Also leave `Authenticator.OfflineTokens` a nil interface when the switch is off (Task 17 review), and pass a true nil `OfflineMinter` when no provider can mint (Task 14 review).
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement following `wiring.Memory` and `memory.Probe`'s start (`servercmd/gateway.go:224`).
 - [ ] **Step 4:** Re-run, `make test-local`. Expected: PASS.
@@ -881,7 +885,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 **Interfaces:**
 - Consumes: Slice 1's outcomes (C6 wording for "Turn off for this session", C9 statuses, C10 realm values).
 
-- [ ] **Step 1:** Write the pages to the list in the broker spec's Program layout under `site/src/content/docs/admin/` (every bullet of `agent-tokens.md`, `secrets-and-keys.md`, `backups.mdx`, `sign-in.mdx`), plus the `reason` to Keycloak-setting table for `agent_token.mint_failed` that Slice 25 links to, and the upgrade rule that the switch is turned on only once every gateway replica runs this release (Design Risks: flow cookie `k`).
+- [ ] **Step 1:** Write the pages to the list in the broker spec's Program layout under `site/src/content/docs/admin/` (every bullet of `agent-tokens.md`, `secrets-and-keys.md`, `backups.mdx`, `sign-in.mdx`), plus the `reason` to Keycloak-setting table for `agent_token.mint_failed` that Slice 25 links to, the note that a sign-in refused because the token response listed `offline_access` leaves the offline token Keycloak issued unrevoked until the realm's offline idle (owner decision 2026-12-02), the `javo user remove` help text naming agent access (Task 15 review), the note that a collected token that could not be stored (ID token refused, person unknown, store failure) is left unrevoked until the realm's offline idle because revoking it would end the person's Keycloak session (Slice 13 checkpoint C2), and the upgrade rule that the switch is turned on only once every gateway replica runs this release (Design Risks: flow cookie `k`).
 - [ ] **Step 2:** `make docs`. Expected: builds.
 - [ ] **Step 3:** Link the follow-up issue for the `tapas-pack` operator Keycloak client (broker Q55), already filed as nebari-dev/tapas#37, from `agent-tokens.md`. Do not file another.
 - [ ] **Step 4:** Update `contracts.md`. **Commit** `docs: agent tokens admin guide`.
@@ -1155,6 +1159,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 1:** Following only `frames.md` and `agent-tokens.md`, deploy this branch's Tapas and nebari-frames to the test cluster and turn on `agentTokens` and `frames` (Journey 20). Note every doc correction.
 - [ ] **Step 2:** Run the narrated checks: Journeys 1, 2 (realm SSO idle 2 minutes, SSO max 5 minutes), 3 (decoded token; Frames refuses a token minted for the second test audience), 4 and 15 (container and log greps), 7 (the Keycloak-side revoke), 8, 12, 13, 14, 16, 18 (first-use log lines), 19 (Frames scaled to 0), plus the Frames spec's Design Risks hand checks (paused token in pi, a trusted project's `.pi/mcp.json`, a Frame worded as an instruction).
 - [ ] **Step 3:** Re-run the automated checks of every row on this branch and paste results.
+- [ ] **Step 3b:** On the test realm, sign in, let the second `prompt=none` request collect the offline token, then refresh the first sign-in's refresh token: expect 200 (Slice 13 checkpoint C3: the sign-in session survives the second request).
 - [ ] **Step 4:** Fill the Evidence column for rows 1-20 with dated transcripts. A row that fails blocks the completion claim; fix in the owning slice's branch and restack.
 - [ ] **Step 5: Commit** `docs: Frames setup corrections from the test cluster` (doc fixes and the plan's evidence).
 
@@ -1200,3 +1205,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 12 | 16 | `Docs updated` for `sign-in.mdx`: the note says it is now refused | Also the "Remove a person" bullet says agent access is revoked when agent tokens are on | Slice 11's `javo user remove` change had no user-facing doc; the file is in this slice | |
 | 12 | 16 | Files list does not name `op_test.go` | The fake provider gains `tokenScopeJSON` for the array and non-string `scope` rows | Step 0's fake-provider rows need it | |
 | 12 | 16 | Spec line 306 describes only a string `scope` | A JSON-array `scope` is read as a list; other non-string types read as no scope (owner decision 2026-12-02, Step 0) | The owner's Step 0 answer | |
+| 13 | 18 | Step 1: the Provider-to-host and Journey 8 tests in `internal/gateway/authn/browser_test.go` | In `internal/features/authoidc/offline_test.go`, with a real `authn.Authenticator.Register`, a real store and a real broker | The fake OpenID provider is in `authoidc_test`, and the apitest fixture cannot set `Authenticator.OfflineTokens` until Slice 15 | |
+| 13 | 18 | Spec: `startOffline(w, r, next)`; the host's errors are not named on the Mounter | `startOffline(w, r, next, subject)` binds the subject into the flow cookie as `u`; `authprovider` exports `ErrPersonUnknown` and `ErrBlocked`, which `authn.mounter` translates into (spec and contracts updated) | Owner decisions 2026-12-02 after the task review | yes (2026-12-02) |
+| 13 | 18 | Spec silent on a `k=offline` callback reaching a provider without `WithOfflineTokens`, and on `ErrOff` from `KeepOfflineToken` | The callback redeems no code and sends the person on, logging nothing; `ErrOff` maps to `store_failed` (unreachable: no keeper answers `WantsOfflineToken` false first) | Conservative choices where the spec is open | |
+| 13 | 18 | Call stack names only `reason` on `agent_token.collect_failed` | The line also carries `error` (idp_refused) or `err` (exchange_failed, store_failed); a response with no refresh token is `no_offline_scope` | Operators need the provider's code to act; no token or body is in either | |
+| 13 | 18 | Spec: `offlineCallback` does the work | A helper `collect(r, f)` does it; `offlineCallback` gates on the switch and redirects | One exit path for the redirect | |

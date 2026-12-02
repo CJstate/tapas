@@ -74,6 +74,10 @@ type Provider struct {
 	cancel             context.CancelFunc
 	ready              chan struct{}
 
+	// offline is WithOfflineTokens: each sign-in the host wants it for is
+	// followed by the second request, which collects an offline token.
+	offline bool
+
 	mu            sync.RWMutex
 	host          authprovider.Mounter
 	disc          *discovered
@@ -93,6 +97,13 @@ type Option func(*Provider)
 // initial and doubles up to max (default 1 second and 1 minute).
 func WithRetryBackoff(initial, max time.Duration) Option {
 	return func(p *Provider) { p.retryMin, p.retryMax = initial, max }
+}
+
+// WithOfflineTokens turns on the second request after each sign-in: an
+// offline token collected with prompt=none and handed to the host
+// (agentTokens.enabled).
+func WithOfflineTokens() Option {
+	return func(p *Provider) { p.offline = true }
 }
 
 // New returns the provider and starts discovery in the background, so the
@@ -261,20 +272,37 @@ func (p *Provider) Mount(m authprovider.Mounter) {
 	m.Handle("GET "+callbackPath, http.HandlerFunc(p.callback))
 }
 
-// flow is what one sign-in attempt keeps in its cookie.
-type flow struct{ state, verifier, nonce, next string }
+// flow is what one sign-in attempt keeps in its cookie. step, the cookie's
+// k, is "" for a sign-in and stepOffline for the second request that
+// collects an offline token. subject, the cookie's u, is set for the second
+// request only: the subject the sign-in signed in, which the second ID
+// token must name.
+type flow struct{ state, verifier, nonce, next, step, subject string }
+
+// stepOffline marks the second request's flow.
+const stepOffline = "offline"
 
 func (f flow) encode() string {
-	return url.Values{"s": {f.state}, "v": {f.verifier}, "n": {f.nonce}, "x": {f.next}}.Encode()
+	v := url.Values{"s": {f.state}, "v": {f.verifier}, "n": {f.nonce}, "x": {f.next}}
+	if f.step != "" {
+		v.Set("k", f.step)
+	}
+	if f.subject != "" {
+		v.Set("u", f.subject)
+	}
+	return v.Encode()
 }
 
+// decodeFlow reads a flow cookie. A cookie without k is a sign-in; one with
+// k=offline must carry u, the subject; any other k is not a flow.
 func decodeFlow(v string) (flow, bool) {
 	q, err := url.ParseQuery(v)
 	if err != nil {
 		return flow{}, false
 	}
-	f := flow{state: q.Get("s"), verifier: q.Get("v"), nonce: q.Get("n"), next: q.Get("x")}
-	return f, f.state != "" && f.verifier != "" && f.nonce != ""
+	f := flow{state: q.Get("s"), verifier: q.Get("v"), nonce: q.Get("n"), next: q.Get("x"), step: q.Get("k"), subject: q.Get("u")}
+	return f, f.state != "" && f.verifier != "" && f.nonce != "" &&
+		(f.step == "" || f.step == stepOffline && f.subject != "")
 }
 
 // scheme is the platform's (urls.URLScheme, https unless set): never the
@@ -428,6 +456,10 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		renderPage(w, http.StatusBadRequest, reasons.SignInLinkExpired, true)
 		return
 	}
+	if f.step == stepOffline {
+		p.offlineCallback(w, r, f)
+		return
+	}
 	if e := q.Get("error"); e != "" {
 		slog.Info("identity provider refused the sign-in", "error", e)
 		renderPage(w, http.StatusBadRequest, reasons.SignInLinkExpired, true)
@@ -511,6 +543,20 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &signed.Cookie)
+	// The host is asked before the second request starts, so a person it
+	// keeps no token for (switch off at the host, blocked) creates nothing
+	// at the identity provider (Q60). A failure only skips the collection
+	// (Q4).
+	if p.offline {
+		wanted, err := p.host.WantsOfflineToken(r.Context(), identity.Claims{Issuer: claims.Issuer, Subject: claims.Subject})
+		switch {
+		case err != nil:
+			collectFailed(err)
+		case wanted:
+			p.startOffline(w, r, f.next, claims.Subject)
+			return
+		}
+	}
 	http.Redirect(w, r, f.next, http.StatusFound)
 }
 

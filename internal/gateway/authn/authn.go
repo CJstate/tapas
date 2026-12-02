@@ -7,6 +7,7 @@ package authn
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -24,6 +25,7 @@ import (
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/core/registry"
 	"github.com/nebari-dev/javo/internal/ext/authprovider"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/problem"
 	"github.com/nebari-dev/javo/internal/gateway/ratelimit"
 	"github.com/nebari-dev/javo/internal/identity"
@@ -132,7 +134,23 @@ type Authenticator struct {
 	// agent (its template's agentDeploy and agentModel, while the app is
 	// private); nil: nothing.
 	Agents func(ctx context.Context, a token.App) (AgentCaps, error)
+	// OfflineTokens keeps the offline tokens providers collect at sign-in
+	// for agent tokens; nil: none are collected.
+	OfflineTokens OfflineKeeper
 }
+
+// OfflineKeeper is what the host asks of the agent token broker at sign-in;
+// *agenttoken.Broker satisfies it.
+type OfflineKeeper interface {
+	// Wanted is whether an offline token would be kept for person: false
+	// when the switch is off or an admin blocked them (Q60).
+	Wanted(ctx context.Context, person string) (bool, error)
+	// Keep stores offline for person; agenttoken.ErrBlocked when an admin
+	// blocked them after Wanted was asked (Q46).
+	Keep(ctx context.Context, person, offline string) error
+}
+
+var _ OfflineKeeper = (*agenttoken.Broker)(nil)
 
 // AgentCaps is what a coding agent's app token may do besides what every
 // workload token may: Deploy, the AgentDeployWrites; Model, call the
@@ -682,6 +700,57 @@ func (m *mounter) Complete(ctx context.Context, c identity.Claims, s session.Ses
 	return authprovider.Signed{Cookie: m.a.cookie(token), Me: m.a.me(s.Principal)}, nil
 }
 
+// WantsOfflineToken asks the keeper about the person c signs in as. With no
+// keeper it is false and reads nothing. An unknown subject is an error
+// wrapping both authprovider.ErrPersonUnknown and store.ErrNotFound. It is
+// false whenever it answers an error.
+func (m *mounter) WantsOfflineToken(ctx context.Context, c identity.Claims) (bool, error) {
+	if m.a.OfflineTokens == nil {
+		return false, nil
+	}
+	person, err := m.personSigningIn(ctx, c)
+	if err != nil {
+		return false, err
+	}
+	wanted, err := m.a.OfflineTokens.Wanted(ctx, person.Name)
+	return wanted && err == nil, err
+}
+
+// KeepOfflineToken hands offline to the keeper for the person c signs in
+// as. With no keeper it is agenttoken.ErrOff. An unknown subject is an
+// error wrapping both authprovider.ErrPersonUnknown and store.ErrNotFound,
+// and nothing is kept. The keeper's agenttoken.ErrBlocked is answered
+// wrapping both it and authprovider.ErrBlocked; any other keeper error as
+// it is.
+func (m *mounter) KeepOfflineToken(ctx context.Context, c identity.Claims, offline string) error {
+	if m.a.OfflineTokens == nil {
+		return agenttoken.ErrOff
+	}
+	person, err := m.personSigningIn(ctx, c)
+	if err != nil {
+		return err
+	}
+	err = m.a.OfflineTokens.Keep(ctx, person.Name, offline)
+	if errors.Is(err, agenttoken.ErrBlocked) {
+		return fmt.Errorf("%w: %w", authprovider.ErrBlocked, err)
+	}
+	return err
+}
+
+// personSigningIn is the person c signs in as. An unknown subject is an
+// error wrapping both authprovider.ErrPersonUnknown (for providers) and
+// store.ErrNotFound; any other lookup error is wrapped as it is.
+func (m *mounter) personSigningIn(ctx context.Context, c identity.Claims) (model.Person, error) {
+	person, err := m.a.People.BySubject(ctx, c.Issuer, c.Subject)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return model.Person{}, fmt.Errorf("authn: find the person signing in: %w: %w", authprovider.ErrPersonUnknown, err)
+	case err != nil:
+		return model.Person{}, fmt.Errorf("authn: find the person signing in: %w", err)
+	}
+	return person, nil
+}
+
 // Register mounts the provider-neutral routes and every provider's own.
 func (a *Authenticator) Register(api huma.API, mux *http.ServeMux) {
 	m := &mounter{a: a, api: api, mux: mux}
@@ -750,6 +819,9 @@ func (a *Authenticator) Register(api huma.API, mux *http.ServeMux) {
 type People interface {
 	Ensure(ctx context.Context, c store.Claims) (model.Person, error)
 	ByName(ctx context.Context, name string) (model.Person, error)
+	// BySubject is the person who signs in as (issuer, subject), the one
+	// Ensure finds or makes for those claims; store.ErrNotFound when none.
+	BySubject(ctx context.Context, issuer, subject string) (model.Person, error)
 	Search(ctx context.Context, prefix string, limit int) ([]model.Person, error)
 	Reconfirmer
 }

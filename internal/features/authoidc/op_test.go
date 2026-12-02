@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -83,6 +84,9 @@ type op struct {
 	exchangeRedirect    int                  // when set, the token exchange redirects to /landing with this status
 	refreshRedirect     int                  // when set, the refresh grant redirects to /landing with this status
 	tokenScopeJSON      json.RawMessage      // when set, the code grant's scope as raw JSON of any type, in place of tokenScope
+	// offlineNoScope leaves offline_access out of the answer to a code whose
+	// authorization request asked for it.
+	offlineNoScope bool
 	// state
 	codes     map[string]grant
 	refresh   string
@@ -98,11 +102,19 @@ type op struct {
 	landings    int          // requests /landing received; a client that follows no redirect sends none
 	lastAccess  string       // the access token of the latest refresh answer
 	pkceSeen    []string
+	// authRequests is the query of every authorization request, in order.
+	authRequests []url.Values
+	// offlineCodes counts the codes redeemed whose authorization request
+	// asked for offline_access.
+	offlineCodes int
 }
 
 type grant struct {
 	challenge, nonce string
-	claims           map[string]any
+	// offline is whether the authorization request's scope listed
+	// offline_access.
+	offline bool
+	claims  map[string]any
 }
 
 func newOP(t *testing.T) *op {
@@ -185,8 +197,10 @@ func (o *op) authorize(loc string, claims map[string]any) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.pkceSeen = append(o.pkceSeen, q.Get("code_challenge_method"))
+	o.authRequests = append(o.authRequests, q)
 	code := rand.Text()
-	o.codes[code] = grant{challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), claims: claims}
+	offline := slices.Contains(strings.Fields(q.Get("scope")), "offline_access")
+	o.codes[code] = grant{challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), offline: offline, claims: claims}
 	o.issued = append(o.issued, code)
 	return code
 }
@@ -255,6 +269,15 @@ func (o *op) token(w http.ResponseWriter, r *http.Request) {
 		o.access[access] = claims["sub"].(string)
 		o.issued = append(o.issued, id, refresh, access)
 		scope, scopeJSON := o.tokenScope, o.tokenScopeJSON
+		if g.offline {
+			o.offlineCodes++
+			// As Keycloak answers it (keycloak-checks C2): the response to a
+			// request that asked for offline_access lists it, and the refresh
+			// token is the offline token.
+			if scope == "" && scopeJSON == nil && !o.offlineNoScope {
+				scope = "openid offline_access"
+			}
+		}
 		o.mu.Unlock()
 		out := map[string]any{
 			"access_token": access, "token_type": "Bearer", "expires_in": 300,

@@ -30,6 +30,17 @@ type fakeHost struct {
 	mux       *http.ServeMux
 	completed []identity.Claims
 	sessions  []session.Session
+	// wanted are the claims WantsOfflineToken was asked about; kept the
+	// offline tokens KeepOfflineToken was given, in order.
+	wanted []identity.Claims
+	kept   []string
+	// keptFor are the claims each kept token was given with.
+	keptFor []identity.Claims
+	// notWanted makes WantsOfflineToken answer false; wantErr and keepErr
+	// are what the two methods answer (nil: true and nil).
+	notWanted bool
+	wantErr   error
+	keepErr   error
 }
 
 func (h *fakeHost) API() huma.API { return nil }
@@ -47,6 +58,18 @@ func (h *fakeHost) Complete(_ context.Context, c identity.Claims, s session.Sess
 	h.completed = append(h.completed, c)
 	h.sessions = append(h.sessions, s)
 	return authprovider.Signed{Cookie: http.Cookie{Name: "javo_session", Value: "tok", Path: "/"}}, nil
+}
+func (h *fakeHost) WantsOfflineToken(_ context.Context, c identity.Claims) (bool, error) {
+	h.wanted = append(h.wanted, c)
+	if h.wantErr != nil {
+		return false, h.wantErr
+	}
+	return !h.notWanted, nil
+}
+func (h *fakeHost) KeepOfflineToken(_ context.Context, c identity.Claims, offline string) error {
+	h.kept = append(h.kept, offline)
+	h.keptFor = append(h.keptFor, c)
+	return h.keepErr
 }
 
 type fixture struct {
@@ -78,10 +101,10 @@ func newFixtureFor(t *testing.T, o *op, c config.OIDC, hc *http.Client) *fixture
 	return newFixtureAt(t, o, c, hc, config.URLs{Scheme: "http", UIHost: "javo.test"})
 }
 
-func newFixtureAt(t *testing.T, o *op, c config.OIDC, hc *http.Client, urls config.URLs) *fixture {
+func newFixtureAt(t *testing.T, o *op, c config.OIDC, hc *http.Client, urls config.URLs, opts ...authoidc.Option) *fixture {
 	t.Helper()
 	p := authoidc.New(c, urls, hc,
-		authoidc.WithRetryBackoff(5*time.Millisecond, 20*time.Millisecond))
+		append([]authoidc.Option{authoidc.WithRetryBackoff(5*time.Millisecond, 20*time.Millisecond)}, opts...)...)
 	t.Cleanup(p.Close)
 	h := &fakeHost{mux: http.NewServeMux()}
 	p.Mount(h)
@@ -742,8 +765,10 @@ func TestScopeLists(t *testing.T) {
 // one warning without the token, code or response body. The scope is a
 // space-separated set (Review Focus 2); a JSON array is read as a list
 // (owner, 2026-12-02); any other JSON type, or no scope, signs in as before.
-// The callback has no agentTokens switch to read: the refusal holds whatever
-// the switch says.
+// The refusal holds whatever the agentTokens switch says: with it on, a
+// sign-in (no k) whose response lists offline_access is refused before the
+// host is asked about a second request, and only the second request's
+// callback (k=offline) accepts offline_access.
 func TestCallbackRefusesTokenResponseListingOfflineAccess(t *testing.T) {
 	var buf lockedBuffer
 	old := slog.Default()
@@ -754,6 +779,7 @@ func TestCallbackRefusesTokenResponseListingOfflineAccess(t *testing.T) {
 		name, scope string
 		scopeJSON   string // when set, the scope as raw JSON in place of scope
 		refused     bool
+		switchOn    bool // the provider has WithOfflineTokens
 	}{
 		{name: "offline_access after openid", scope: "openid offline_access", refused: true},
 		{name: "offline_access among doubled spaces", scope: "email  offline_access openid", refused: true},
@@ -767,6 +793,8 @@ func TestCallbackRefusesTokenResponseListingOfflineAccess(t *testing.T) {
 		{name: "an object is no scope", scopeJSON: `{"offline_access":true}`},
 		{name: "a bool is no scope", scopeJSON: `true`},
 		{name: "null is no scope", scopeJSON: `null`},
+		{name: "switch on: offline_access after openid", scope: "openid offline_access", refused: true, switchOn: true},
+		{name: "switch on: an array holding offline_access", scopeJSON: `["openid","offline_access"]`, refused: true, switchOn: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			buf.mu.Lock()
@@ -779,7 +807,12 @@ func TestCallbackRefusesTokenResponseListingOfflineAccess(t *testing.T) {
 					o.tokenScopeJSON = json.RawMessage(tc.scopeJSON)
 				}
 			})
-			f := newFixtureFor(t, o, oidcConfig(o), &http.Client{Timeout: 2 * time.Second})
+			var opts []authoidc.Option
+			if tc.switchOn {
+				opts = append(opts, authoidc.WithOfflineTokens())
+			}
+			f := newFixtureAt(t, o, oidcConfig(o), &http.Client{Timeout: 2 * time.Second},
+				config.URLs{Scheme: "http", UIHost: "javo.test"}, opts...)
 			w := f.login("/apps/mine", map[string]any{"preferred_username": "alice"})
 			logs := buf.String()
 			warnings := strings.Count(logs, "auth.offline_access_in_sign_in")
@@ -794,6 +827,17 @@ func TestCallbackRefusesTokenResponseListingOfflineAccess(t *testing.T) {
 				}
 				if c := cookieNamed(w, "javo_session"); c != nil {
 					t.Fatalf("a session cookie was set: %s", c.Name)
+				}
+				// No second request: the host was not asked, no flow was
+				// started and nothing went to the provider.
+				if len(f.host.wanted) != 0 || len(f.host.kept) != 0 {
+					t.Fatalf("the host was asked about an offline token: wanted %d, kept %d", len(f.host.wanted), len(f.host.kept))
+				}
+				if c := liveCookie(w, "javo_oidc_"); c != nil {
+					t.Fatalf("a second flow was started: %s", c.Name)
+				}
+				if loc := w.Header().Get("Location"); loc != "" {
+					t.Fatalf("redirected to %s", loc)
 				}
 				if warnings != 1 || !strings.Contains(logs, "level=WARN msg=auth.offline_access_in_sign_in") {
 					t.Fatalf("%d offline_access warnings, want one WARN:\n%s", warnings, logs)

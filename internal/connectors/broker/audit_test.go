@@ -12,6 +12,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/nebari-dev/javo/internal/actions"
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/authz"
 	"github.com/nebari-dev/javo/internal/connectors"
@@ -204,5 +205,25 @@ func TestAFailedAuditWithholdsTheResult(t *testing.T) {
 	b, _ := json.Marshal(res)
 	if strings.Contains(string(b), "secret-payload") {
 		t.Fatalf("result leaked: %s", b)
+	}
+}
+
+// A call planned but not stored as a plan (the plans route refused after
+// the checks passed) is audited as failed, never as proposed.
+func TestAPlanNotStoredIsNotAuditedAsProposed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, options{})
+	c := writer()
+	c.Propose = func(ctx context.Context, p actions.Proposal) (connectors.Proposed, error) {
+		if _, err := as(f, writer()).Plan(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		return connectors.Proposed{}, &connectors.ProposalRefused{Text: "Could not store the plan."}
+	}
+	call(t, f, c, "fake__post", `{}`)
+	rows := callRows(t, f.db)
+	var d map[string]any
+	if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != "tool_error" || d["plan"] != nil {
+		t.Fatalf("rows %+v", rows)
 	}
 }

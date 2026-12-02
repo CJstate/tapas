@@ -45,8 +45,10 @@ func (b *Broker) propose(ctx context.Context, c *call) *sdk.CallToolResult {
 	var refused *connectors.ProposalRefused
 	switch {
 	case errors.As(err, &refused):
+		// Planning's outcome when its checks refused; a call they passed was
+		// refused after, when its plan was not stored.
 		outcome := planned.outcome
-		if outcome == "" {
+		if outcome == "" || outcome == outcomeProposed {
 			outcome = outcomeToolError
 		}
 		return errorResult(c, outcome, refused.Text)

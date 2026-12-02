@@ -234,7 +234,7 @@ func (a *API) Register(api huma.API) {
 		Summary: "Follow the reply that is streaming, from its start", Tags: tags,
 		Description: "After a reload or a dropped connection: the reply streaming now, from its start, as the same " +
 			"UI message stream as sending a message gives. 204 when nothing is streaming, or your chat app is not running.",
-		Errors: []int{http.StatusForbidden, http.StatusTooManyRequests, http.StatusBadGateway},
+		Errors: []int{http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests, http.StatusBadGateway},
 		Responses: map[string]*huma.Response{
 			"200": {
 				Description: "Server-sent events, each one chunk of the UI message stream, ending with data: [DONE]",

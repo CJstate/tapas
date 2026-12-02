@@ -4760,6 +4760,10 @@ export type ResumeChatReplyErrors = {
      */
     403: ErrorModel;
     /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
      * Unprocessable Entity
      */
     422: ErrorModel;

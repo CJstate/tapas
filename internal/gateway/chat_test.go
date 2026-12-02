@@ -410,9 +410,18 @@ func TestChatTurnedOff(t *testing.T) {
 	if got := chatStatus(t, f, c); got["enabled"] != false || got["app"] != nil {
 		t.Errorf("status with chat off: %v", got)
 	}
-	w := f.Do("GET", "/api/chat/conversations", "", c)
-	if w.Code != http.StatusNotFound || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgChatOff) {
-		t.Errorf("list with chat off: %d %s", w.Code, w.Body)
+	conv := "/api/chat/conversations/" + chatConv
+	for _, r := range []struct{ method, path, body string }{
+		{"GET", "/api/chat/conversations", ""},
+		{"GET", conv, ""},
+		{"POST", conv + "/messages", `{"text":"hi"}`},
+		{"GET", conv + "/stream", ""},
+		{"POST", conv + "/stop", ""},
+	} {
+		w := f.Do(r.method, r.path, r.body, c)
+		if w.Code != http.StatusNotFound || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgChatOff) {
+			t.Errorf("%s %s with chat off: %d %s", r.method, r.path, w.Code, w.Body)
+		}
 	}
 }
 

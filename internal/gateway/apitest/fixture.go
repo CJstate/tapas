@@ -485,3 +485,30 @@ func (f *Fixture) GetWorkspace(owner, short string) *model.App {
 	}
 	return &app
 }
+
+// CodingAgentTemplate is a coding agent's template, "coder": its apps get
+// read and write API access by default, and their own tokens carry
+// coding-agent caps (agentDeploy and agentModel), which the gateway's
+// Authenticator.Agents (apps.AgentTokens) gives on every request while the
+// app is private and its owner may use the template.
+func CodingAgentTemplate() *model.Template {
+	t := AgentTemplate()
+	t.Name, t.Spec.DisplayName, t.Spec.Category = "coder", "coder", model.CategoryAgents
+	t.Spec.AgentDeploy, t.Spec.AgentModel = true, true
+	return t
+}
+
+// AppToken is a new token of app's own, of scope, made as the controller
+// makes it. app is a seeded app; the token works while app wants a token of
+// that scope (its API access).
+func (f *Fixture) AppToken(app *model.App, scope token.Scope) string {
+	f.T.Helper()
+	text, _, err := f.Tokens.Create(context.Background(), model.Actor{System: model.SystemController}, token.Token{
+		Name: app.Name, Owner: app.Owner, Scope: scope,
+		App: &token.App{Namespace: app.Namespace, Name: app.ObjectName(), Short: app.Name},
+	})
+	if err != nil {
+		f.T.Fatal(err)
+	}
+	return text
+}

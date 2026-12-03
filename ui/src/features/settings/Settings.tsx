@@ -316,6 +316,7 @@ const ADMIN: { to: string; label: string; icon: Part }[] = [
   { to: 'storage', label: 'Storage', icon: 'storage' },
   { to: 'ai', label: 'AI', icon: 'ai' },
   { to: 'agents', label: 'Agents', icon: 'trust' },
+  { to: 'connectors', label: 'Connectors', icon: 'connectors' },
 ]
 
 /** Settings: API tokens and secrets, and for platform admins the admin pages beside them. */
@@ -332,12 +333,20 @@ export function Settings() {
       <h1>Settings</h1>
       <nav ref={nav} className="tablist subnav" aria-label="Settings sections">
         <NavLink to="/settings" end>
+          <PartIcon part="general" size={16} />
+          General
+        </NavLink>
+        <NavLink to="/settings/tokens">
           <PartIcon part="tokens" size={16} />
           API tokens
         </NavLink>
         <NavLink to="/settings/secrets">
           <PartIcon part="secrets" size={16} />
           Secrets
+        </NavLink>
+        <NavLink to="/settings/connections">
+          <PartIcon part="connectors" size={16} />
+          Connected accounts
         </NavLink>
         {admin &&
           ADMIN.map((a) => (

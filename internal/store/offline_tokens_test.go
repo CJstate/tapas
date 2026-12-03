@@ -150,8 +150,8 @@ func TestLeaseClockIsTheDatabaseNowInMillis(t *testing.T) {
 	}
 }
 
-// Migration 28 adds the offline token tables, and its Down removes them.
-func TestMigration00028(t *testing.T) {
+// Migration 29 adds the offline token tables, and its Down removes them.
+func TestMigration00029(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := storetest.Open(t, storetest.Config(t))
@@ -161,16 +161,16 @@ func TestMigration00028(t *testing.T) {
 		return s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n) == nil
 	}
 
-	if err := s.MigrateTo(ctx, 27); err != nil {
+	if err := s.MigrateTo(ctx, 28); err != nil {
 		t.Fatal(err)
 	}
 	for _, table := range tables {
 		if exists(table) {
-			t.Errorf("%s exists before migration 28", table)
+			t.Errorf("%s exists before migration 29", table)
 		}
 	}
 
-	if err := s.MigrateTo(ctx, 28); err != nil {
+	if err := s.MigrateTo(ctx, 29); err != nil {
 		t.Fatal(err)
 	}
 	inserts := []struct {
@@ -205,12 +205,12 @@ func TestMigration00028(t *testing.T) {
 		t.Errorf("%d waiting revocations, want 2", waiting)
 	}
 
-	if err := s.MigrateDownTo(ctx, 27); err != nil {
+	if err := s.MigrateDownTo(ctx, 28); err != nil {
 		t.Fatal(err)
 	}
 	for _, table := range tables {
 		if exists(table) {
-			t.Errorf("%s exists after migration 28's Down", table)
+			t.Errorf("%s exists after migration 29's Down", table)
 		}
 	}
 }

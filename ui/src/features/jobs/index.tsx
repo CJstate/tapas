@@ -1,7 +1,7 @@
 import type { FeatureModule } from '..'
-import { PART_ICONS } from '../../components/Section'
+import { Zap } from 'lucide-react'
 import { JobDetail } from './JobDetail'
-import { JobsHomeSection, useJobsAttention } from './JobsHome'
+import { useJobsAttention } from './attention'
 import { JobsList } from './JobsList'
 import { EditJob, NewJob } from './NewJob'
 
@@ -13,7 +13,7 @@ export const jobsFeature: FeatureModule = {
     { path: 'jobs/:name', element: <JobDetail /> },
     { path: 'jobs/:name/edit', element: <EditJob /> },
   ],
-  nav: { to: '/jobs', label: 'Jobs', icon: PART_ICONS.jobs },
-  homeSections: [JobsHomeSection],
+  // Jobs are shown as Workflows, above Apps, as the Intelligence Hub sidebar has them.
+  nav: { to: '/jobs', label: 'Workflows', icon: Zap, first: true },
   useAttention: useJobsAttention,
 }

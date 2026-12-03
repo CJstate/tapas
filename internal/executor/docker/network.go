@@ -39,6 +39,16 @@ func (n Network) isolated() bool {
 	return n.Driver == "bridge" && n.Internal && !n.EnableIPv6 && n.Options[gatewayMode] == "isolated"
 }
 
+// has reports whether container, by name or id, is on the network.
+func (n Network) has(container string) bool {
+	for id, member := range n.Containers {
+		if id == container || member.Name == container {
+			return true
+		}
+	}
+	return false
+}
+
 // NetworkCreate makes a network no container can leave: an internal
 // bridge with no address of the host on it. There is no other kind to
 // ask for. subnet is its address range, or empty for one the daemon

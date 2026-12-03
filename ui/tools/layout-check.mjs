@@ -164,7 +164,7 @@ const PAGES = [
   { path: '/settings/policies?admin=1' },
   { path: '/settings/policies?admin=1&policies=broken', name: 'rules that did not load' },
   { path: '/settings/policies/greenhouse.rego%3A6?admin=1', name: 'a rule as a flow' },
-  { path: '/settings/policies?admin=1', name: 'try a call', act: [`(() => { const set = (l, v) => { const i = [...document.querySelectorAll('label')].find((x) => x.textContent === l)?.control; if (i) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v); i.dispatchEvent(new Event('input', { bubbles: true })) } }; set('Connector', 'greenhouse'); set('Tool', 'list_candidates') })()`, click('button', 'Check the call'), 'new Promise((r) => setTimeout(r, 300))'] },
+  { path: '/settings/policies/greenhouse.rego%3A6?admin=1', name: 'a call traced through a rule', act: [`(() => { const set = (l, v) => { const i = [...document.querySelectorAll('label')].find((x) => x.textContent === l)?.control; if (i) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v); i.dispatchEvent(new Event('input', { bubbles: true })) } }; set('Tool', 'list_candidates') })()`, click('button', 'Trace the call'), 'new Promise((r) => setTimeout(r, 2500))'] },
   { path: '/settings/apps' },
   { path: '/settings/apps', name: 'admin stop confirmation', act: [click('button', 'Stop')] },
   { path: '/settings/usage' },

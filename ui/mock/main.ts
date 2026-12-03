@@ -679,17 +679,40 @@ const policySet = {
     ? { failed: { revision: '9d1e0b77a2c4', error: '1 error occurred: slack.rego:7: rego_parse_error: unexpected eof token\n\tdeny contains\n\t            ^' } }
     : {}),
 }
-function tryPolicy(b: { connector: string; tool: string; groups?: string[]; approved?: boolean }) {
-  const hit = policyRules.filter(
-    (r) =>
-      r.connectors.includes(b.connector) &&
-      (r.tools.length === 0 || r.tools.includes(b.tool)) &&
-      (r.effect === 'deny' ? !(b.groups ?? []).includes('recruiting') : !b.approved),
-  )
+// How each check of a mock rule goes for a call: the checks the mock rules have, read by their kind.
+function traceRule(r: (typeof policyRules)[number], b: { connector: string; tool: string; groups?: string[]; approved?: boolean }) {
+  let held = true
+  const checks = r.conditions.map((c) => {
+    if (!held) return 'skipped'
+    const ok =
+      c.kind === 'connector'
+        ? (c.values ?? []).includes(b.connector)
+        : c.kind === 'tool'
+          ? (c.values ?? []).includes(b.tool)
+          : c.kind === 'group'
+            ? (b.groups ?? []).includes((c.values ?? [])[0]) !== !!c.negated
+            : c.kind === 'approval'
+              ? !!b.approved !== !!c.negated
+              : true
+    held = ok
+    return ok ? 'held' : 'failed'
+  })
+  return { rule: r.id, held, checks }
+}
+function tryPolicy(b: { connector: string; tool: string; groups?: string[]; approved?: boolean; rule?: string }) {
+  const traces = policyRules.map((r) => traceRule(r, b))
+  const hit = policyRules.filter((_, i) => traces[i].held)
   const deny = hit.filter((r) => r.effect === 'deny')
   const rules = deny.length ? deny : hit
-  if (!rules.length) return { effect: 'allow', rules: [], revision: policySet.revision }
-  return { effect: rules[0].effect, reason: rules.map((r) => r.description).join('; '), rules: rules.map((r) => ({ id: r.id, title: r.title })), revision: policySet.revision }
+  const trace = b.rule ? traces.find((t) => t.rule === b.rule) : undefined
+  if (!rules.length) return { effect: 'allow', rules: [], revision: policySet.revision, ...(trace ? { trace } : {}) }
+  return {
+    effect: rules[0].effect,
+    reason: rules.map((r) => r.description).join('; '),
+    rules: rules.map((r) => ({ id: r.id, title: r.title })),
+    revision: policySet.revision,
+    ...(trace ? { trace } : {}),
+  }
 }
 
 // Connectors (Settings, Connectors). ?connectors=off answers as a platform with connectors.enabled false.

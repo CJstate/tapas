@@ -140,7 +140,7 @@ require_approval contains rego.metadata.rule() if {
 }
 ```
 
-**Try a call** on the same page asks the loaded rules about a call (a connector, a tool, its mode, the person's groups, and whether it is approved) and shows the decision and the rules that made it. Nothing is sent to the connector and nothing is recorded. The page also says when no rules have loaded, or when a newer version of the files did not load and the older rules still apply, with the error.
+**Try a call**, on a rule's page under its flow, asks the loaded rules about a call (a connector, a tool, its mode, the person's groups, and whether it is approved). The flow traces the call through the rule: each check that held lights up, the first that did not takes its "no" branch, and the checks after it fade. Below it are what all the loaded rules decide for the call and the rules that decided it, since another rule can block a call this one would hold. Nothing is sent to the connector and nothing is recorded. The page also says when no rules have loaded, or when a newer version of the files did not load and the older rules still apply, with the error.
 
 ## Testing rules
 

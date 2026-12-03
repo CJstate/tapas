@@ -81,6 +81,10 @@ type ruleSet struct {
 	// ids is each rule's id by what a decision knows of it: its package,
 	// effect and title.
 	ids map[ruleKey]string
+	// compiler compiled the rules, and traces is what tracing each rule
+	// needs, by id.
+	compiler *ast.Compiler
+	traces   map[string]traceable
 }
 
 // ruleKey is a rule as a decision sees it.
@@ -173,7 +177,7 @@ func (e *Engine) load(ctx context.Context) error {
 	if rev == e.failed {
 		return &stillBroken{e.failedErr}
 	}
-	q, rules, err := compile(ctx, files)
+	q, c, rules, traces, err := compile(ctx, files)
 	if err != nil {
 		if ctx.Err() == nil { // the files' fault, not a load cut short
 			e.failed, e.failedErr = rev, err
@@ -181,7 +185,7 @@ func (e *Engine) load(ctx context.Context) error {
 		return err
 	}
 	e.failed, e.failedErr = "", nil
-	rs := &ruleSet{query: q, revision: rev, rules: rules, ids: map[ruleKey]string{}}
+	rs := &ruleSet{query: q, revision: rev, rules: rules, ids: map[ruleKey]string{}, compiler: c, traces: traces}
 	for _, f := range files {
 		rs.files = append(rs.files, policy.RuleFile{Name: f.name, Source: string(f.src)})
 	}
@@ -317,34 +321,34 @@ var schemas = sync.OnceValue(func() *ast.SchemaSet {
 
 // compile parses, checks and prepares files as one rule set, and
 // describes its rules.
-func compile(ctx context.Context, files []ruleFile) (rego.PreparedEvalQuery, []policy.Rule, error) {
+func compile(ctx context.Context, files []ruleFile) (rego.PreparedEvalQuery, *ast.Compiler, []policy.Rule, map[string]traceable, error) {
 	modules := map[string]*ast.Module{}
 	effects := 0
 	for _, f := range files {
 		m, err := ast.ParseModuleWithOpts(f.name, string(f.src), ast.ParserOptions{ProcessAnnotation: true, RegoVersion: ast.RegoV1})
 		if err != nil {
-			return rego.PreparedEvalQuery{}, nil, err
+			return rego.PreparedEvalQuery{}, nil, nil, nil, err
 		}
 		n, err := checkModule(f.name, m)
 		if err != nil {
-			return rego.PreparedEvalQuery{}, nil, err
+			return rego.PreparedEvalQuery{}, nil, nil, nil, err
 		}
 		effects += n
 		modules[f.name] = m
 	}
 	if effects == 0 {
-		return rego.PreparedEvalQuery{}, nil, errors.New("no deny or require_approval rule: rules that decide nothing are taken for rules that did not load")
+		return rego.PreparedEvalQuery{}, nil, nil, nil, errors.New("no deny or require_approval rule: rules that decide nothing are taken for rules that did not load")
 	}
 	// Described before compiling: the compiler rewrites the bodies.
-	rules := describe(files, modules)
+	rules, traces := describe(files, modules)
 	c := ast.NewCompiler().WithCapabilities(capabilities()).WithStrict(true).WithSchemas(schemas())
 	if c.Compile(modules); c.Failed() {
-		return rego.PreparedEvalQuery{}, nil, c.Errors
+		return rego.PreparedEvalQuery{}, nil, nil, nil, c.Errors
 	}
 	q, err := rego.New(
 		rego.Query(query), rego.Compiler(c), rego.Capabilities(capabilities()), rego.StrictBuiltinErrors(true), rego.SetRegoVersion(ast.RegoV1),
 	).PrepareForEval(ctx)
-	return q, rules, err
+	return q, c, rules, traces, err
 }
 
 // checkModule refuses a module outside the rules' packages, and a deny or

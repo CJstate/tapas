@@ -10,11 +10,24 @@ import (
 	"github.com/nebari-dev/javo/internal/connectors/policy"
 )
 
+// traceable is what tracing a rule needs: its package and imports, which
+// its checks are read in, and its checks as parsed, copied before the
+// compiler rewrites them. byBody is false when the rule's conditions are
+// its custom.when, not its checks.
+type traceable struct {
+	pkg     *ast.Package
+	imports []*ast.Import
+	body    ast.Body
+	byBody  bool
+}
+
 // describe is the deny and require_approval rules of the modules, for
 // admins to read: their METADATA, where they are, their source and their
-// checks. It changes nothing a decision reads.
-func describe(files []ruleFile, modules map[string]*ast.Module) []policy.Rule {
+// checks, and what tracing each needs, by id. It changes nothing a
+// decision reads.
+func describe(files []ruleFile, modules map[string]*ast.Module) ([]policy.Rule, map[string]traceable) {
 	var out []policy.Rule
+	traces := map[string]traceable{}
 	for _, f := range files {
 		m := modules[f.name]
 		lines := strings.Split(string(f.src), "\n")
@@ -33,6 +46,7 @@ func describe(files []ruleFile, modules map[string]*ast.Module) []policy.Rule {
 				pr.Title, pr.Description = a.Title, a.Description
 			}
 			pr.Connectors, pr.Tools = about(m, r)
+			traces[pr.ID] = traceable{pkg: m.Package.Copy(), imports: copyImports(m.Imports), body: r.Body.Copy(), byBody: customWhen(a) == nil}
 			if when := customWhen(a); when != nil {
 				pr.Conditions = when
 			} else {
@@ -42,6 +56,14 @@ func describe(files []ruleFile, modules map[string]*ast.Module) []policy.Rule {
 			}
 			out = append(out, pr)
 		}
+	}
+	return out, traces
+}
+
+func copyImports(in []*ast.Import) []*ast.Import {
+	out := make([]*ast.Import, len(in))
+	for i, im := range in {
+		out[i] = im.Copy()
 	}
 	return out
 }

@@ -103,20 +103,6 @@ describe('Policies settings', () => {
     expect(screen.getByLabelText('Rego of Email sends need approval').textContent).toContain('send := {"send_email"}')
   })
 
-  it('traces a call through the checks to what the rule does', async () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} }))
-    mockApi({ 'GET /api/me': { body: adminMe }, 'GET /api/admin/connector-policies': { body: set() }, 'GET /api/admin/connectors': { body: { items: [] } } })
-    renderApp('/settings/policies/greenhouse.rego%3A6')
-    const flow = await screen.findByRole('list', { name: 'How Only recruiting uses Greenhouse decides' })
-    const steps = within(flow).getAllByRole('listitem')
-    expect(steps.some((s) => s.dataset.state === 'lit')).toBe(false)
-    await userEvent.click(screen.getByRole('button', { name: 'Trace a call' }))
-    // With reduced motion every step lights at once.
-    expect(steps.every((s) => s.dataset.state === 'lit')).toBe(true)
-    expect(steps[1].querySelector('.pflow-head')?.textContent).toBe('The person is not in the grouprecruiting')
-    expect(steps[2].textContent).toContain('Blocked')
-  })
-
   it('says when a rule is gone from the loaded rules', async () => {
     mockApi({ 'GET /api/me': { body: adminMe }, 'GET /api/admin/connector-policies': { body: set() } })
     renderApp('/settings/policies/gone.rego%3A1')
@@ -124,7 +110,8 @@ describe('Policies settings', () => {
     expect(screen.getByRole('link', { name: 'All policies' })).toBeTruthy()
   })
 
-  it('tries a call and names the rule that decided it', async () => {
+  it('traces a tried call through the rule, then says what every rule decides', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} }))
     const api = mockApi({
       'GET /api/me': { body: adminMe },
       'GET /api/admin/connector-policies': { body: set() },
@@ -132,26 +119,70 @@ describe('Policies settings', () => {
         body: { items: [{ id: 'c1', slug: 'greenhouse', name: 'Greenhouse', tools: [{ name: 'list_candidates' }], toolModes: { list_candidates: 'read' } }] },
       },
       'POST /api/admin/connector-policies/evaluate': {
-        body: { effect: 'deny', reason: 'Only the recruiting group may use Greenhouse.', rules: [{ id: 'greenhouse.rego:6', title: 'Only recruiting uses Greenhouse' }] },
+        body: {
+          effect: 'allow',
+          rules: [],
+          trace: { rule: 'greenhouse.rego:6', held: false, checks: ['failed'] },
+        },
       },
     })
-    renderApp('/settings/policies')
-    await userEvent.type(await screen.findByLabelText('Connector'), 'greenhouse')
+    renderApp('/settings/policies/greenhouse.rego%3A6')
+    const flow = await screen.findByRole('list', { name: 'How Only recruiting uses Greenhouse decides' })
+    const steps = within(flow).getAllByRole('listitem')
+    expect(steps.some((s) => s.dataset.state)).toBe(false)
+    // It starts with the rule's own connector.
+    expect((screen.getByLabelText('Connector') as HTMLInputElement).value).toBe('greenhouse')
     await userEvent.type(screen.getByLabelText('Tool'), 'list_candidates')
-    await userEvent.type(screen.getByLabelText('Groups'), 'sales, ops')
-    await userEvent.click(screen.getByRole('button', { name: 'Check the call' }))
+    await userEvent.type(screen.getByLabelText('Groups'), 'recruiting')
+    await userEvent.click(screen.getByRole('button', { name: 'Trace the call' }))
     await waitFor(() =>
       expect(api.calls.find((c) => c.method === 'POST')?.body).toEqual({
         connector: 'greenhouse',
         tool: 'list_candidates',
         mode: 'read',
-        groups: ['sales', 'ops'],
+        groups: ['recruiting'],
         approved: false,
+        rule: 'greenhouse.rego:6',
       }),
     )
-    const result = await screen.findByRole('status', { name: 'What the rules decide' })
-    expect(result.textContent).toContain('Blocked')
-    expect(within(result).getByRole('link', { name: 'Only recruiting uses Greenhouse' }).getAttribute('href')).toBe('/settings/policies/greenhouse.rego%3A6')
+    // With reduced motion the whole trace shows at once.
+    await waitFor(() => expect(steps.map((s) => s.dataset.state)).toEqual(['held', 'failed', 'skipped']))
+    expect(within(steps[1]).getByText(', does not hold')).toBeTruthy()
+    expect(screen.getByText('The call took a "no" branch, so this rule does not act on it.')).toBeTruthy()
+    const result = screen.getByRole('status', { name: 'What the rules decide' })
+    expect(result.textContent).toContain('This rule does not apply to the call.')
+    expect(result.textContent).toContain('Allowed')
+  })
+
+  it('shows when the call passes every check', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} }))
+    mockApi({
+      'GET /api/me': { body: adminMe },
+      'GET /api/admin/connector-policies': { body: set() },
+      'GET /api/admin/connectors': { body: { items: [] } },
+      'POST /api/admin/connector-policies/evaluate': {
+        body: {
+          effect: 'deny',
+          reason: 'Only the recruiting group may use Greenhouse.',
+          rules: [{ id: 'greenhouse.rego:6', title: 'Only recruiting uses Greenhouse' }],
+          trace: { rule: 'greenhouse.rego:6', held: true, checks: ['held'] },
+        },
+      },
+    })
+    renderApp('/settings/policies/greenhouse.rego%3A6')
+    await userEvent.type(await screen.findByLabelText('Tool'), 'list_candidates')
+    await userEvent.click(screen.getByRole('button', { name: 'Trace the call' }))
+    const flow = screen.getByRole('list', { name: 'How Only recruiting uses Greenhouse decides' })
+    await waitFor(() => expect(within(flow).getAllByRole('listitem').map((s) => s.dataset.state)).toEqual(['held', 'held', 'held']))
+    expect(screen.getByText('The call passed every check, so this rule acts: blocked.')).toBeTruthy()
+    expect(screen.getByRole('status', { name: 'What the rules decide' }).textContent).toContain('This rule applies to the call.')
+  })
+
+  it('leaves trying a call to the rule pages', async () => {
+    mockApi({ 'GET /api/me': { body: adminMe }, 'GET /api/admin/connector-policies': { body: set() }, 'GET /api/admin/connectors': { body: { items: [] } } })
+    renderApp('/settings/policies')
+    await screen.findByRole('table', { name: 'Policies' })
+    expect(screen.queryByRole('button', { name: /the call/ })).toBeNull()
   })
 
   it('is for platform admins only', async () => {

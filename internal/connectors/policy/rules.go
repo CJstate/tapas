@@ -1,5 +1,10 @@
 package policy
 
+import (
+	"context"
+	"errors"
+)
+
 // RuleSet is the rules a checker has loaded, as a platform admin reads
 // them in Settings > Policies. Nothing in it changes a decision.
 type RuleSet struct {
@@ -83,3 +88,30 @@ type Describer interface {
 	Checker
 	Rules() RuleSet
 }
+
+// CheckState is how one check of a rule went for one call.
+type CheckState string
+
+const (
+	CheckHeld    CheckState = "held"    // it holds
+	CheckFailed  CheckState = "failed"  // it does not: the rule does not apply
+	CheckSkipped CheckState = "skipped" // an earlier check failed, so it was not reached
+	CheckUnknown CheckState = "unknown" // it could not be checked on its own
+)
+
+// Trace is how a rule's checks went for one call. Checks are in the order
+// of the rule's Conditions; nil when those came from custom.when, which
+// says nothing a call can be checked against. Held is whether every check
+// held, so the rule fired.
+type Trace struct {
+	Held   bool
+	Checks []CheckState
+}
+
+// Tracer can say how each check of one of its rules goes for a call.
+type Tracer interface {
+	Trace(ctx context.Context, in Input, ruleID string) (Trace, error)
+}
+
+// ErrNoRule is a trace of a rule the loaded rules do not have.
+var ErrNoRule = errors.New("no such rule in the loaded rules")

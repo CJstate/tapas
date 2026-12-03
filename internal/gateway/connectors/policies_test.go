@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
@@ -137,5 +139,43 @@ func TestAdminTriesACall(t *testing.T) {
 	}
 	if w := f.Do("POST", "/api/admin/connector-policies/evaluate", `{"connector":"slack","tool":"post","arguments":[1]}`, admin); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("arguments not an object: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAdminTracesACallThroughARule(t *testing.T) {
+	t.Parallel()
+	f := policyFixture(t)
+	admin := f.Session(apitest.AdminID, "javo-admins")
+	type traced struct {
+		Effect string
+		Trace  *struct {
+			Rule   string
+			Held   bool
+			Checks []string
+		}
+	}
+	for _, tc := range []struct {
+		name, body, effect string
+		held               bool
+		checks             []string
+	}{
+		{"fires", `{"connector":"gmail","tool":"send_email","rule":"email.rego:8"}`, "require_approval", true, []string{"held", "held", "held"}},
+		{"stops at the tool", `{"connector":"gmail","tool":"read_inbox","mode":"read","rule":"email.rego:8"}`, "allow", false, []string{"held", "failed", "skipped"}},
+		{"stops at the approval", `{"connector":"gmail","tool":"send_email","approved":true,"rule":"email.rego:8"}`, "allow", false, []string{"held", "held", "failed"}},
+	} {
+		w := f.Do("POST", "/api/admin/connector-policies/evaluate", tc.body, admin)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.name, w.Code, w.Body)
+		}
+		d := apitest.Decode[traced](t, w)
+		if d.Effect != tc.effect || d.Trace == nil || d.Trace.Rule != "email.rego:8" || d.Trace.Held != tc.held || !reflect.DeepEqual(d.Trace.Checks, tc.checks) {
+			t.Errorf("%s: %+v %+v", tc.name, d, d.Trace)
+		}
+	}
+	if w := f.Do("POST", "/api/admin/connector-policies/evaluate", `{"connector":"gmail","tool":"x"}`, admin); strings.Contains(w.Body.String(), `"trace"`) {
+		t.Errorf("a trace without a rule: %s", w.Body)
+	}
+	if w := f.Do("POST", "/api/admin/connector-policies/evaluate", `{"connector":"gmail","tool":"x","rule":"gone.rego:1"}`, admin); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("an unknown rule: %d %s", w.Code, w.Body)
 	}
 }

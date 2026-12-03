@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -66,6 +67,14 @@ type PolicyTry struct {
 	Groups    []string        `json:"groups,omitempty" maxItems:"100" doc:"That person's groups"`
 	Approved  bool            `json:"approved,omitempty" doc:"Check the call as a plan a person approved, about to run"`
 	Arguments json.RawMessage `json:"arguments,omitempty" doc:"The call's arguments, a JSON object"`
+	Rule      string          `json:"rule,omitempty" maxLength:"300" doc:"A rule's id: the answer also says how each of its checks went"`
+}
+
+// PolicyTrace is how one rule's checks went for a tried call.
+type PolicyTrace struct {
+	Rule   string   `json:"rule"`
+	Held   bool     `json:"held" doc:"Every check held, so the rule fired; what the call gets is still the decision's effect, as a deny elsewhere beats it"`
+	Checks []string `json:"checks" doc:"Each check's state, in the order of the rule's conditions: held, failed, skipped (an earlier check failed) or unknown (it cannot be asked on its own). Empty when the conditions are the rule's custom.when"`
 }
 
 // PolicyRuleRef is a rule that made a decision.
@@ -80,6 +89,7 @@ type PolicyDecision struct {
 	Reason   string          `json:"reason,omitempty" doc:"What the person would be told: the deciding rules' descriptions"`
 	Rules    []PolicyRuleRef `json:"rules" doc:"The rules that decided it; empty for an allow, and for a deny no rule made (rules not loaded, a failed check)"`
 	Revision string          `json:"revision,omitempty"`
+	Trace    *PolicyTrace    `json:"trace,omitempty" doc:"With rule in the request: how that rule's checks went"`
 }
 
 type policyTryInput struct{ Body PolicyTry }
@@ -120,7 +130,8 @@ func (a *API) registerPolicies(api huma.API) {
 				return nil, huma.Error422UnprocessableEntity("arguments must be a JSON object", &huma.ErrorDetail{Location: "body.arguments", Message: "must be a JSON object"})
 			}
 		}
-		d := policy.Evaluate(ctx, a.Policy, tryInput(authn.User(ctx).ID, in.Body))
+		call := tryInput(authn.User(ctx).ID, in.Body)
+		d := policy.Evaluate(ctx, a.Policy, call)
 		out := PolicyDecision{Effect: string(d.Effect), Reason: d.Reason, Revision: d.Revision, Rules: []PolicyRuleRef{}}
 		for i, title := range d.Rules {
 			ref := PolicyRuleRef{Title: title}
@@ -128,6 +139,22 @@ func (a *API) registerPolicies(api huma.API) {
 				ref.ID = d.RuleIDs[i]
 			}
 			out.Rules = append(out.Rules, ref)
+		}
+		if in.Body.Rule != "" {
+			tr, ok := a.Policy.(policy.Tracer)
+			if !ok {
+				return &policyDecisionOutput{Body: out}, nil
+			}
+			t, err := tr.Trace(ctx, call, in.Body.Rule)
+			switch {
+			case errors.Is(err, policy.ErrNoRule):
+				return nil, huma.Error422UnprocessableEntity("rule is not in the loaded rules", &huma.ErrorDetail{Location: "body.rule", Message: "not in the loaded rules"})
+			case err == nil:
+				out.Trace = &PolicyTrace{Rule: in.Body.Rule, Held: t.Held, Checks: []string{}}
+				for _, s := range t.Checks {
+					out.Trace.Checks = append(out.Trace.Checks, string(s))
+				}
+			}
 		}
 		return &policyDecisionOutput{Body: out}, nil
 	})

@@ -1624,6 +1624,10 @@ export type PolicyDecision = {
      * The rules that decided it; empty for an allow, and for a deny no rule made (rules not loaded, a failed check)
      */
     rules: Array<PolicyRuleRef> | null;
+    /**
+     * With rule in the request: how that rule's checks went
+     */
+    trace?: PolicyTrace;
 };
 
 export type PolicyFile = {
@@ -1689,6 +1693,18 @@ export type PolicySet = {
     rules: Array<PolicyRule> | null;
 };
 
+export type PolicyTrace = {
+    /**
+     * Each check's state, in the order of the rule's conditions: held, failed, skipped (an earlier check failed) or unknown (it cannot be asked on its own). Empty when the conditions are the rule's custom.when
+     */
+    checks: Array<string> | null;
+    /**
+     * Every check held, so the rule fired; what the call gets is still the decision's effect, as a deny elsewhere beats it
+     */
+    held: boolean;
+    rule: string;
+};
+
 export type PolicyTry = {
     /**
      * Check the call as a plan a person approved, about to run
@@ -1714,6 +1730,10 @@ export type PolicyTry = {
      * Who the call is for; default the admin asking
      */
     person?: string;
+    /**
+     * A rule's id: the answer also says how each of its checks went
+     */
+    rule?: string;
     /**
      * The tool's name, without the connector's prefix
      */

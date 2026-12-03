@@ -112,11 +112,6 @@ export function AdminPolicies() {
           </table>
         </div>
       )}
-      {set.revision && (
-        <div className="section-sm">
-          <TryCall rules={rules} />
-        </div>
-      )}
       {set.revision && <p className="faint small">Revision {set.revision}</p>}
     </section>
   )
@@ -128,6 +123,14 @@ export function AdminPolicy() {
   const { id = '' } = useParams()
   const q = useConnectorPolicies(admin)
   const conns = useConnectors(admin).data ?? []
+  const [tried, setTried] = useState<PolicyDecision>()
+  const [runs, setRuns] = useState(0)
+  // Another rule's page starts with nothing tried.
+  const [seenId, setSeenId] = useState(id)
+  if (seenId !== id) {
+    setSeenId(id)
+    setTried(undefined)
+  }
   if (!admin) return null
   if (q.isError) return <Banner tone="err" title={problemText(q.error)} />
   if (!q.data) return <div className="muted">Loading</div>
@@ -171,7 +174,8 @@ export function AdminPolicy() {
       </div>
       <Card className="pad section-sm">
         <h3 className="card-h">How it decides</h3>
-        <PolicyFlow rule={rule} connectorName={(slug) => known(slug)?.name ?? slug} />
+        <PolicyFlow rule={rule} connectorName={(slug) => known(slug)?.name ?? slug} trace={tried?.trace ?? undefined} run={runs} />
+        <TryCall key={rule.id} rule={rule} rules={q.data.rules ?? []} onResult={(d) => (setTried(d), setRuns((n) => n + 1))} result={tried} />
       </Card>
       <Card className="pad section-sm">
         <h3 className="card-h">Rego</h3>
@@ -188,14 +192,18 @@ const MODES = [
 
 type Mode = (typeof MODES)[number]['value']
 
-/** Try a call against the loaded rules: the decision, and the rules that made it. Nothing reaches the connector. */
-function TryCall({ rules }: { rules: PolicyRule[] }) {
+/**
+ * Try a call against the loaded rules: how each check of this rule went,
+ * which the flow above traces, and what the rules decide overall. Nothing
+ * reaches the connector. It starts with the rule's own connector and tool.
+ */
+function TryCall({ rule, rules, onResult, result }: { rule: PolicyRule; rules: PolicyRule[]; onResult: (d: PolicyDecision) => void; result?: PolicyDecision }) {
   const admin = useIsAdmin()
   const connectors = useConnectors(admin).data ?? []
   const tryIt = useTryConnectorPolicy()
   const ids = { connector: useId(), connectors: useId(), tool: useId(), tools: useId(), mode: useId(), groups: useId() }
-  const [connector, setConnector] = useState('')
-  const [tool, setTool] = useState('')
+  const [connector, setConnector] = useState(rule.connectors?.[0] ?? '')
+  const [tool, setTool] = useState(rule.tools?.[0] ?? '')
   const [mode, setMode] = useState<Mode>('write')
   const [groups, setGroups] = useState('')
   const [approved, setApproved] = useState(false)
@@ -216,17 +224,17 @@ function TryCall({ rules }: { rules: PolicyRule[] }) {
       .split(',')
       .map((g) => g.trim())
       .filter(Boolean)
-    tryIt.mutate({ connector: connector.trim(), tool: tool.trim(), mode, groups: list, approved })
+    tryIt.mutate({ connector: connector.trim(), tool: tool.trim(), mode, groups: list, approved, rule: rule.id }, { onSuccess: onResult })
   }
 
   return (
-    <Card className="pad">
+    <div className="policy-try-box">
       <form onSubmit={submit} noValidate aria-describedby={`${ids.connector}-hint`}>
-        <PartTitle part="review" as="h3" className="card-h">
+        <PartTitle part="review" as="h4" className="card-h">
           Try a call
         </PartTitle>
         <p className="sub small" id={`${ids.connector}-hint`}>
-          See what the loaded rules decide for a call. Nothing is sent to the connector.
+          Trace a call through this rule and see what the loaded rules decide. Nothing is sent to the connector.
         </p>
         <div className="policy-try">
           <div className="field">
@@ -293,24 +301,29 @@ function TryCall({ rules }: { rules: PolicyRule[] }) {
         </div>
         <div className="row tok-form-act">
           <Button type="submit" variant="primary" disabled={!connector.trim() || !tool.trim() || tryIt.isPending}>
-            Check the call
+            Trace the call
           </Button>
         </div>
       </form>
       {tryIt.isError && <Banner tone="err" title={problemText(tryIt.error)} />}
-      {tryIt.data && <TryResult d={tryIt.data} />}
-    </Card>
+      {result && <TryResult d={result} />}
+    </div>
   )
 }
 
 function TryResult({ d }: { d: PolicyDecision }) {
   const rules = d.rules ?? []
+  const thisRule = d.trace ? (d.trace.held ? 'This rule applies to the call.' : 'This rule does not apply to the call.') : ''
   const Icon = d.effect === 'allow' ? CircleCheck : d.effect === 'deny' ? Ban : Hand
   return (
     <div className={`policy-result ${d.effect}`} role="status" aria-label="What the rules decide">
       <Icon size={18} aria-hidden="true" className="policy-step-ico" />
       <div>
-        <div className="policy-step-t">{EFFECT_LABELS[d.effect]}</div>
+        {thisRule && <div className="policy-step-t">{thisRule}</div>}
+        <div className={thisRule ? 'small' : 'policy-step-t'}>
+          {thisRule ? 'Overall, with every loaded rule: ' : ''}
+          <b>{EFFECT_LABELS[d.effect]}</b>
+        </div>
         {d.effect === 'allow' && <div className="small">No rule applies, so the call goes ahead.</div>}
         {d.reason && d.effect !== 'allow' && <div className="small">{d.reason}</div>}
         {rules.length > 0 && (

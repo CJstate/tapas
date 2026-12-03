@@ -5,7 +5,6 @@ import {
   CornerDownRight,
   FileCode2,
   ListChecks,
-  Play,
   Plug,
   ShieldAlert,
   SlidersHorizontal,
@@ -15,9 +14,8 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { PolicyCondition, PolicyRule } from '../../../api'
-import { Button } from '../../../components/Button'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { PolicyCondition, PolicyRule, PolicyTrace } from '../../../api'
 import { CopyButton } from '../../../components/CopyButton'
 
 type Kind = NonNullable<PolicyCondition['kind']>
@@ -96,42 +94,79 @@ export function checkView(c: PolicyCondition, connectorName: (slug: string) => s
 
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-/** The step a trace has reached, from the agent's call (0) to the outcome (checks + 1); -1 before a trace. */
-function useTrace(last: number) {
+type StepState = 'held' | 'failed' | 'skipped' | 'unknown'
+
+/** Each check's state in a trace; with custom.when, which has none, every check is as the rule went. */
+function statesOf(trace: PolicyTrace, n: number): StepState[] {
+  const known = ['held', 'failed', 'skipped', 'unknown']
+  const checks = (trace.checks ?? []).filter((c): c is StepState => known.includes(c))
+  if (checks.length === n) return checks
+  return Array.from({ length: n }, () => (trace.held ? 'held' : 'unknown'))
+}
+
+/**
+ * How far a trace has been played: the step reached, from the agent's call
+ * (0) to the outcome (last); -1 with nothing to play. Each new run plays it
+ * again, one step at a time, or all at once with reduced motion.
+ */
+function usePlayback(run: number, last: number, on: boolean) {
   const [at, setAt] = useState(-1)
-  const timer = useRef<ReturnType<typeof setInterval>>(undefined)
-  useEffect(() => () => clearInterval(timer.current), [])
-  const start = () => {
-    clearInterval(timer.current)
+  useEffect(() => {
+    if (!on) {
+      setAt(-1)
+      return
+    }
     if (reducedMotion()) {
       setAt(last)
       return
     }
     setAt(0)
-    timer.current = setInterval(() => {
+    const t = setInterval(() => {
       setAt((n) => {
-        if (n + 1 >= last) clearInterval(timer.current)
+        if (n + 1 >= last) clearInterval(t)
         return Math.min(n + 1, last)
       })
-    }, 650)
-  }
-  return { at, start }
+    }, 550)
+    return () => clearInterval(t)
+  }, [run, last, on])
+  return at
 }
+
+const STATE_WORDS: Record<StepState, string> = { held: 'holds', failed: 'does not hold', skipped: 'not reached', unknown: 'could not be checked on its own' }
 
 /**
  * A rule's checks in turn, left to right: the agent's call, each check (a
  * check that does not hold means the rule does not apply), and what the rule
- * does. "Trace a call" lights the steps one by one.
+ * does. With a trace it plays the call through them: checks that held light
+ * up, the one that failed takes its "no" branch, and those after it fade.
  */
-export function PolicyFlow({ rule, connectorName = (s) => s }: { rule: PolicyRule; connectorName?: (slug: string) => string }) {
+export function PolicyFlow({
+  rule,
+  connectorName = (s) => s,
+  trace,
+  run = 0,
+}: {
+  rule: PolicyRule
+  connectorName?: (slug: string) => string
+  trace?: PolicyTrace
+  run?: number
+}) {
   const checks = rule.conditions ?? []
   const outcome = OUTCOMES[rule.effect]
-  const { at, start } = useTrace(checks.length + 1)
-  const lit = (i: number) => (at >= i ? 'lit' : undefined)
+  const at = usePlayback(run, checks.length + 1, !!trace)
+  const states = trace ? statesOf(trace, checks.length) : []
+  // A step's state once the playback reached it; the outcome holds when the rule did.
+  const stateAt = (i: number): StepState | undefined => {
+    if (!trace || at < i) return undefined
+    if (i === 0) return 'held'
+    if (i <= checks.length) return states[i - 1]
+    return trace.held ? 'held' : 'skipped'
+  }
+  const played = trace && at >= checks.length + 1
   return (
     <div className="pflow-wrap">
-      <ol className="pflow" aria-label={`How ${rule.title} decides`}>
-        <li className="pflow-step" data-state={lit(0)}>
+      <ol className="pflow" aria-label={`How ${rule.title} decides`} data-traced={trace ? '' : undefined}>
+        <li className="pflow-step" data-state={stateAt(0)}>
           <div className="pflow-node start">
             <span className="pflow-ico" aria-hidden="true">
               <Bot size={16} />
@@ -142,8 +177,9 @@ export function PolicyFlow({ rule, connectorName = (s) => s }: { rule: PolicyRul
         {checks.map((c, i) => {
           const v = checkView(c, connectorName)
           const Icon = v.icon
+          const st = stateAt(i + 1)
           return (
-            <li key={i} className="pflow-step" data-state={lit(i + 1)}>
+            <li key={i} className="pflow-step" data-state={st}>
               <span className="pflow-edge" aria-hidden="true">
                 {i > 0 && <span className="pflow-yes">yes</span>}
               </span>
@@ -151,6 +187,7 @@ export function PolicyFlow({ rule, connectorName = (s) => s }: { rule: PolicyRul
                 <span className="pflow-label">
                   <Icon size={13} aria-hidden="true" />
                   {v.label}
+                  {st && <span className="sr-only">, {STATE_WORDS[st]}</span>}
                 </span>
                 <span className="pflow-head">{v.head}</span>
               </div>
@@ -162,7 +199,7 @@ export function PolicyFlow({ rule, connectorName = (s) => s }: { rule: PolicyRul
             </li>
           )
         })}
-        <li className="pflow-step pflow-outcome" data-state={lit(checks.length + 1)}>
+        <li className="pflow-step pflow-outcome" data-state={stateAt(checks.length + 1)}>
           <span className="pflow-edge" aria-hidden="true">
             {checks.length > 0 && <span className="pflow-yes">yes</span>}
           </span>
@@ -177,12 +214,15 @@ export function PolicyFlow({ rule, connectorName = (s) => s }: { rule: PolicyRul
           </div>
         </li>
       </ol>
-      <div className="pflow-foot">
-        <p>{checks.length ? 'Every check must hold for this rule to act.' : 'This rule has no checks: it acts on every call.'}</p>
-        <Button size="sm" icon={Play} onClick={start}>
-          Trace a call
-        </Button>
-      </div>
+      <p className="pflow-foot" role="status">
+        {played
+          ? trace.held
+            ? `The call passed every check, so this rule acts: ${outcome.title.toLowerCase()}.`
+            : 'The call took a "no" branch, so this rule does not act on it.'
+          : checks.length
+            ? 'Every check must hold for this rule to act.'
+            : 'This rule has no checks: it acts on every call.'}
+      </p>
     </div>
   )
 }

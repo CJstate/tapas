@@ -4257,6 +4257,10 @@
               "array",
               "null"
             ]
+          },
+          "trace": {
+            "$ref": "#/components/schemas/PolicyTrace",
+            "description": "With rule in the request: how that rule's checks went"
           }
         },
         "required": [
@@ -4432,6 +4436,34 @@
         ],
         "type": "object"
       },
+      "PolicyTrace": {
+        "additionalProperties": false,
+        "properties": {
+          "checks": {
+            "description": "Each check's state, in the order of the rule's conditions: held, failed, skipped (an earlier check failed) or unknown (it cannot be asked on its own). Empty when the conditions are the rule's custom.when",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "held": {
+            "description": "Every check held, so the rule fired; what the call gets is still the decision's effect, as a deny elsewhere beats it",
+            "type": "boolean"
+          },
+          "rule": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "held",
+          "checks"
+        ],
+        "type": "object"
+      },
       "PolicyTry": {
         "additionalProperties": false,
         "properties": {
@@ -4470,6 +4502,11 @@
           "person": {
             "description": "Who the call is for; default the admin asking",
             "maxLength": 256,
+            "type": "string"
+          },
+          "rule": {
+            "description": "A rule's id: the answer also says how each of its checks went",
+            "maxLength": 300,
             "type": "string"
           },
           "tool": {

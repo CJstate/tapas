@@ -42,7 +42,7 @@ func TestBrandingWithoutConfigIsTapasAndPublic(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d %s", w.Code, w.Body)
 	}
-	if got := apitest.Decode[view](t, w); got != (view{Name: "Tapas"}) {
+	if got := apitest.Decode[view](t, w); got != (view{Name: config.DefaultBrandName}) {
 		t.Fatalf("branding = %+v", got)
 	}
 	if w := f.Do("GET", "/branding/logo-light", "", nil); w.Code != http.StatusNotFound {

@@ -85,7 +85,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 19 | Dev realm, chart values and broker admin docs | tapas | #83 | Slice 18 | 10 |
 | 20 | Frames config, template flag and Frames cap | tapas | #84 | Slice 19 | 17, 18 |
 | 21 | The Frames MCP forwarder | tapas | #85 | Slice 20 | 14, 16, 19 |
-| 22 | Frames endpoint in the gateway | tapas | tapas#A22 | Slice 21 | 14, 16, 18, 19 |
+| 22 | Frames endpoint in the gateway | tapas | #86 | Slice 21 | 14, 16, 18, 19 |
 | 23 | Helper route and agent pod wiring | tapas | tapas#A23 | Slice 22 | 15, 17 |
 | 24 | pi and Claude Code configuration | tapas | tapas#A24 | Slice 23 | 15, 17 |
 | 25 | Frames docs and the test cluster | tapas | tapas#A25 | Slice 24 | 1, 2, 3, 4, 7, 8, 12, 13, 14, 15, 16, 18, 19, 20 |
@@ -1020,7 +1020,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 22: Frames endpoint in the gateway
 **Goal:** With Frames on, a coding agent's app token reaches `/frames/mcp` on the gateway (including its internal host) and gets Frames' answer for its own person, using the broker's token, and anything else is refused.
 **Repos / branches:** tapas: `slice/frames-22-mount` (base: `slice/frames-21-forwarder`)
-**PRs:** tapas#A22 "Mount the Frames endpoint"
+**PRs:** #86 "Mount the Frames endpoint"
 **Depends on:** Slice 21
 **Contracts touched:** Gateway Frames endpoint `/frames/mcp`, The internal host serves the Frames endpoint
 **Docs updated:** `docs/architecture/contracts.md` (Gateway Frames endpoint `/frames/mcp`; The internal host serves the Frames endpoint), `docs/architecture/patterns.md` (The gateway's internal host (`JAVO_API_URL`, where pods call it) serves `/api/` only; every other path there goes to the app proxy when apps have their own host: plus `frames.Route`)
@@ -1100,6 +1100,10 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 5:** Update `contracts.md` and `patterns.md`. **Commit** `feat(workspace): give Frames apps JAVO_FRAMES_URL and the Frames guide`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-03, working tree on da0f89f):** `go test -count=1 ./internal/agenthelper/... ./internal/controller/... ./internal/cli/...` (envtest assets 1.37.0): ok, and `build_test.go:687`, `:699`, `secretnames_test.go:170`, `apitoken_test.go:75` unmodified (`git diff da0f89f` empty for those files); `go test -race ./internal/agenthelper/...`: ok; `make test-local`: exit 0; `go vet ./...`: exit 0. The helper forwards exactly `/frames` (any method, query passed on) to the gateway's `/frames/mcp` on its internal host with its own app token, after removing `Authorization`, `Proxy-Authorization` and `Cookie`; `/frames/`, sub-paths, traversal and a helper with no token answer 404 with no gateway call; answers stream; logs carry method and path only. `Inputs.Frames` is decided once in the reconciler (Frames on, `agentFrames`, category agents, a token); only then does the main unit get `JAVO_FRAMES_URL=http://127.0.0.1:7690/frames` and the Frames guide, which the Secret holds beside the plain one. Task reviews: Task 33 and Task 34 approved first time; minors in the ledger.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-03) no blocking findings; the code matches the three contracts. C1 major, fixed: a reconciler row now covers an app with no token (the case Q56 exists for); it fails when `&& hasToken` is removed. C2 minor, controller ruling: an added machine-host condition had no reader, so it was dropped and the code keeps the spec's four conditions. C3 and C4 minor, fixed: stale consumer lines in contracts.md, and a test for the query the helper passes on. C5 minor: `podcmd`'s `TestPauseBlocksUntilToldToEnd` failed once in seven runs; not in this diff (ledger). Undeclared deviations recorded in `## Deviations`.
 
 ## Slice 24: pi and Claude Code configuration
 **Goal:** pi and Claude Code apps start with a `frames` MCP server at the helper's address (and Claude Code runs the read tools without a prompt), keep the person's own servers, and start exactly as today with Frames off.
@@ -1278,3 +1282,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 22 | 32 | Spec: `run` starts `go frames.Probe(...)` inline | A function `probeFrames(ctx, platform)`, gated on `wiring.FramesOn` | Testable without a running gateway | |
 | 22 | 32 | Spec row "Tool to scope": every scope through the real mount | `read` and `read-write` through the real fixture; `propose` through `mountFrames` with a test `Authenticator` and a stub broker | The real gateway does not issue a propose app token | |
 | 22 | 32 | Docs updated: two contracts.md entries and one patterns.md heading | Also the consumer lines of the `AgentRequest`, `RequireAgentToken` and Frames tool-error entries, which still said "a later slice" | They now name the consumer that exists | |
+| 23 | 34 | Files: new rows in `apitoken_test.go` and `agenthelper_test.go` | The new Pod build, Guide and reconciler tests are in a new `frames_guide_test.go`; `apitoken_test.go` untouched, `agenthelper_test.go` gains the `false` argument | Keeps the existing tests the Validation row requires unmodified | |
+| 23 | 34 | Spec "Guide" row: a fake bundle store; a Secret with an old guide in either key is rewritten | Runs against envtest; only a missing second key is exercised | The reconciler's Secret handling runs against the API server in this package's tests | |
+| 23 | 34 | Spec Data models: `var apiGuideFramesPart []byte` | `var framesGuide []byte` and a helper `apiGuideWithFrames()` | Naming | |
+| 23 | 34 | Docs updated: three contracts.md entries | Also the consumer lines of two Slice 22 entries that said "a later slice" | They now name `agenthelper.routeOf` | |

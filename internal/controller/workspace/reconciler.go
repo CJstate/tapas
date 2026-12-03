@@ -106,6 +106,10 @@ type Reconciler struct {
 	// Nebi integration is on: apps whose template asks for it then get
 	// their owner's Nebi token (WithNebi). Empty gives no app Nebi.
 	NebiURL string
+	// Frames is whether the platform's Frames integration is on
+	// (wiring.FramesOn): agent apps whose template sets agentFrames then get
+	// JAVO_FRAMES_URL and the guide with the Frames part.
+	Frames bool
 	// SecretKeys opens the values of people's secrets, which apps get
 	// through a bundle of their own (in Secrets). Nil when the controller
 	// has no key-encryption key: an app that gets secrets then fails as
@@ -473,6 +477,10 @@ func (r *Reconciler) run(ctx context.Context, p *pass) (verdict, error) {
 	if r.NebiURL != "" && model.NebiTokenFor(app, tpl) {
 		in.NebiURL = r.NebiURL
 	}
+	// Decided here once: true only where addAgentHelper sets the variable
+	// (an agents template with a token), so the guide
+	// and the variable cannot disagree.
+	in.Frames = r.Frames && tpl.Spec.AgentFrames && tpl.Spec.Category == model.CategoryAgents && hasToken
 	if in.EnvFiles, err = r.environmentFiles(ctx, app); err != nil {
 		return verdict{}, err
 	}

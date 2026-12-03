@@ -155,6 +155,7 @@ func (o *controllerOptions) appReconciler(common *commonFlags, platform config.P
 		CloneImage: platform.Source.CloneImage, CloneGitConfig: platform.Source.GitConfig, RunnerImage: o.platformImage(),
 		PixiImage:  platform.Environments.PixiImage,
 		NebiURL:    wiring.NebiURL(platform),
+		Frames:     wiring.FramesOn(platform),
 		AgentModel: aisettings.AgentModelOf(db, platform.AI),
 		Access:     wiring.JobAccess(db.People(store.IDRange{}), platform.Roles),
 		// Checked again at each pod build, so a tightened list stops

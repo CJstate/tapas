@@ -56,3 +56,7 @@ spec:
   apiGuidePaths: [/home/AGENTS.md]
   agentDeploy: true
   agentModel: true
+  # As the pi template: with Frames on (config frames.enabled) Home chat gets
+  # the organization's Frames through a read-only MCP server at the helper's
+  # address.
+  agentFrames: true

@@ -126,7 +126,8 @@ down dev-down:
 #   e2e-full   every suite, with the dev Keycloak and the hermetic Git side
 #              (JAVO_E2E_GIT=1: Gitea and a fake GitHub pull request list, for
 #              the Git and preview suites; also: make e2e); then the
-#              namespace-modes test, which reconfigures the release
+#              namespace-modes and node-environments tests, each of which
+#              reconfigures the release and runs alone (TAPAS_E2E_NODE_ENVS=1)
 # JAVO_E2E_GITHUB=1 adds one live smoke test against github.com, for a cluster
 # without JAVO_E2E_GIT (whose DNS rule sends github.com to Gitea).
 # JAVO_DB=postgres runs them on Postgres (see scripts/dev/up.sh).
@@ -156,6 +157,7 @@ e2e e2e-full:
 	JAVO_KEYCLOAK=1 JAVO_E2E_GIT=1 scripts/dev/up.sh
 	$(E2E_ENV) JAVO_E2E_KEYCLOAK=1 $(E2E_TEST) -timeout 40m ./test/e2e/
 	$(E2E_ENV) JAVO_E2E_KEYCLOAK=1 JAVO_E2E_NAMESPACE_MODES=1 $(E2E_TEST) -timeout 15m -run TestNamespaceModes ./test/e2e/
+	$(E2E_ENV) JAVO_E2E_KEYCLOAK=1 TAPAS_E2E_NODE_ENVS=1 $(E2E_TEST) -timeout 20m -run TestNodeEnvironments ./test/e2e/
 
 # The live smoke test against github.com: previews on, no hermetic Git (its DNS
 # rule would catch github.com).

@@ -16,6 +16,7 @@ import { AdminAI } from '../features/settings/admin/AdminAI'
 import { AdminAgents } from '../features/settings/admin/AdminAgents'
 import { AdminApps } from '../features/settings/admin/AdminApps'
 import { AdminConnectors } from '../features/settings/admin/AdminConnectors'
+import { AdminPolicies, AdminPolicy } from '../features/settings/admin/AdminPolicies'
 import { Backups } from '../features/settings/admin/Backups'
 import { Storage } from '../features/settings/admin/Storage'
 import { Usage } from '../features/settings/admin/Usage'
@@ -62,6 +63,8 @@ export function AppRoutes() {
             { path: 'ai', element: <AdminAI /> },
             { path: 'agents', element: <AdminAgents /> },
             { path: 'connectors', element: <AdminConnectors /> },
+            { path: 'policies', element: <AdminPolicies /> },
+            { path: 'policies/:id', element: <AdminPolicy /> },
           ],
         },
         { path: 'plans/:id', element: <PlanPage /> },

@@ -16,6 +16,7 @@ import (
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/connectors"
 	"github.com/nebari-dev/javo/internal/connectors/catalog"
+	"github.com/nebari-dev/javo/internal/connectors/policy"
 	"github.com/nebari-dev/javo/internal/connectors/registry"
 	"github.com/nebari-dev/javo/internal/connectors/vault"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
@@ -36,6 +37,9 @@ type API struct {
 	SignIn SignIn
 	Tools  ToolLister
 	Roles  config.Roles
+	// Policy is the rules connector calls are checked against, shown to
+	// admins in Settings > Policies; nil denies every call.
+	Policy policy.Checker
 	// PublicURL is mcp.publicURL, the OAuth redirect address's base.
 	PublicURL string
 }
@@ -150,6 +154,7 @@ type updateInput struct {
 func (a *API) Register(api huma.API) {
 	const base = "/api/admin/connectors"
 	conflict := []int{http.StatusConflict}
+	a.registerPolicies(api)
 	authn.RegisterAdmin(api, a.Roles, huma.Operation{
 		OperationID: "adminConnectorCatalog", Method: http.MethodGet, Path: base + "/catalog",
 		Summary: "The built-in catalogue of connectors (platform admins)", Errors: conflict,

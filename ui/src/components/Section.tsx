@@ -38,6 +38,7 @@ import {
   Server,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Terminal,
@@ -106,6 +107,7 @@ export const PART_ICONS = {
   ai: Sparkles,
   connectors: Plug,
   trust: ShieldAlert,
+  policies: ShieldCheck,
   review: ClipboardCheck,
   // What went wrong, on a failure card and in an AI diagnosis.
   cause: CircleAlert,

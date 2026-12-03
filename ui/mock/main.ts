@@ -619,6 +619,79 @@ const secrets: { name: string; note: string; createdAt: string; updatedAt: strin
 // The weekly report's runs get the warehouse password; changing its secrets changes this copy.
 const weekly = { ...weeklyDetail, env: [{ name: 'PGPASSWORD', secret: 'WAREHOUSE_PASSWORD' }, { name: 'REGION', value: 'emea' }] }
 const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('')
+// Connector policy (Settings, Policies): the example rules of deploy/policy/examples as the gateway describes them, with
+// one more check on Greenhouse that has no words, to show a check only its Rego says.
+// ?policies=broken answers as if a newer version of the files did not load.
+const exampleRule = (id: string, effect: 'deny' | 'require_approval', title: string, description: string, connector: string, tools: string[], conditions: { text?: string; rego?: string }[], body: string) => {
+  const [file, line] = id.split(':')
+  const source = `# METADATA\n# title: ${title}\n# description: ${description}\n${effect} contains rego.metadata.rule() if {\n${body}\n}`
+  return { id, package: `tapas.rules.${file.replace('.rego', '')}`, effect, title, description, file, line: Number(line), connectors: [connector], tools, conditions, source }
+}
+const policyRules = [
+  exampleRule(
+    'email.rego:9',
+    'require_approval',
+    'Email sends need approval',
+    "An email leaves the company in the person's name, so they approve each send in the browser first.",
+    'gmail',
+    ['send_draft', 'send_email', 'send_message'],
+    [
+      { text: 'The connector is gmail', rego: 'input.where.connector == "gmail"' },
+      { text: 'The tool is one of send_draft, send_email, send_message', rego: 'input.where.tool in send' },
+      { text: 'The call is not approved yet', rego: 'not input.approval' },
+    ],
+    '\tinput.where.connector == "gmail"\n\tinput.where.tool in send\n\tnot input.approval',
+  ),
+  exampleRule(
+    'frames.rego:10',
+    'require_approval',
+    'Frames changes need approval',
+    'A Frame is shared context the whole organization reads, so a person approves each change to one in the browser.',
+    'frames',
+    ['create_frame', 'update_frame'],
+    [
+      { text: 'The connector is frames', rego: 'input.where.connector == "frames"' },
+      { text: 'The tool is one of create_frame, update_frame', rego: 'input.where.tool in write' },
+      { text: 'The call is not approved yet', rego: 'not input.approval' },
+    ],
+    '\tinput.where.connector == "frames"\n\tinput.where.tool in write\n\tnot input.approval',
+  ),
+  exampleRule(
+    'greenhouse.rego:6',
+    'deny',
+    'Only recruiting uses Greenhouse',
+    "Greenhouse holds candidates' personal data, so only people in the recruiting group may use it through an agent.",
+    'greenhouse',
+    [],
+    [
+      { text: 'The connector is greenhouse', rego: 'input.where.connector == "greenhouse"' },
+      { text: 'The person is not in the recruiting group', rego: 'not "recruiting" in input.who.groups' },
+      { rego: 'count(input.what.arguments) < 100' },
+    ],
+    '\tinput.where.connector == "greenhouse"\n\tnot "recruiting" in input.who.groups\n\tcount(input.what.arguments) < 100',
+  ),
+]
+const policySet = {
+  revision: 'c177efd6afde',
+  files: policyRules.map((r) => ({ name: r.file, source: `package ${r.package}\n\n${r.source}\n` })),
+  rules: policyRules,
+  ...(params.get('policies') === 'broken'
+    ? { failed: { revision: '9d1e0b77a2c4', error: '1 error occurred: slack.rego:7: rego_parse_error: unexpected eof token\n\tdeny contains\n\t            ^' } }
+    : {}),
+}
+function tryPolicy(b: { connector: string; tool: string; groups?: string[]; approved?: boolean }) {
+  const hit = policyRules.filter(
+    (r) =>
+      r.connectors.includes(b.connector) &&
+      (r.tools.length === 0 || r.tools.includes(b.tool)) &&
+      (r.effect === 'deny' ? !(b.groups ?? []).includes('recruiting') : !b.approved),
+  )
+  const deny = hit.filter((r) => r.effect === 'deny')
+  const rules = deny.length ? deny : hit
+  if (!rules.length) return { effect: 'allow', rules: [], revision: policySet.revision }
+  return { effect: rules[0].effect, reason: rules.map((r) => r.description).join('; '), rules: rules.map((r) => ({ id: r.id, title: r.title })), revision: policySet.revision }
+}
+
 // Connectors (Settings, Connectors). ?connectors=off answers as a platform with connectors.enabled false.
 const connectorsOff = params.get('connectors') === 'off'
 // Each connector's redirect address is this followed by its slug.
@@ -1143,6 +1216,11 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.pathname === '/api/admin/agents' && me.roles.includes('platform-admin')) {
     if (req.method === 'PUT') agentSettings = { ...agentSettings, allowTrusted: (await req.json()).allowTrusted }
     return reply(200, agentSettings)
+  }
+  if (url.pathname.startsWith('/api/admin/connector-policies') && me.roles.includes('platform-admin')) {
+    if (connectorsOff) return reply(409, { status: 409, title: 'Connectors are off on this platform (connectors.enabled in the platform config).' })
+    if (key === 'GET /api/admin/connector-policies') return reply(200, policySet)
+    if (key === 'POST /api/admin/connector-policies/evaluate') return reply(200, tryPolicy(await req.json()))
   }
   if (url.pathname.startsWith('/api/connectors')) {
     if (connectorsOff) return reply(409, { status: 409, title: 'Connectors are off on this platform (connectors.enabled in the platform config).' })

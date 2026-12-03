@@ -1590,6 +1590,124 @@ export type PodRun = {
     line: string;
 };
 
+export type PolicyCondition = {
+    /**
+     * The line of the rule it came from; empty for a check the rule's METADATA custom.when wrote
+     */
+    rego?: string;
+    /**
+     * The check in words; empty when only its Rego says it
+     */
+    text?: string;
+};
+
+export type PolicyDecision = {
+    effect: 'allow' | 'deny' | 'require_approval';
+    /**
+     * What the person would be told: the deciding rules' descriptions
+     */
+    reason?: string;
+    revision?: string;
+    /**
+     * The rules that decided it; empty for an allow, and for a deny no rule made (rules not loaded, a failed check)
+     */
+    rules: Array<PolicyRuleRef> | null;
+};
+
+export type PolicyFile = {
+    name: string;
+    source: string;
+};
+
+export type PolicyLoadFailure = {
+    error: string;
+    revision: string;
+};
+
+export type PolicyRule = {
+    /**
+     * The rule's checks in order; it applies when every one holds. From METADATA custom.when when the rule has it, else read off its body
+     */
+    conditions: Array<PolicyCondition> | null;
+    /**
+     * The connectors' slugs the rule is about; empty: any, or its checks do not say
+     */
+    connectors: Array<string> | null;
+    description: string;
+    /**
+     * deny blocks the call; require_approval holds it for a person to approve
+     */
+    effect: 'deny' | 'require_approval';
+    file: string;
+    /**
+     * Where the rule is, file:line
+     */
+    id: string;
+    line: number;
+    package: string;
+    /**
+     * The rule's Rego, METADATA included
+     */
+    source: string;
+    title: string;
+    /**
+     * The tools the rule is about; empty: any, or its checks do not say
+     */
+    tools: Array<string> | null;
+};
+
+export type PolicyRuleRef = {
+    /**
+     * The rule's id in the rule set; empty when the rule did not name itself by its METADATA
+     */
+    id: string;
+    title: string;
+};
+
+export type PolicySet = {
+    /**
+     * A newer version of the files that did not load; the rules above still decide
+     */
+    failed?: PolicyLoadFailure;
+    files: Array<PolicyFile> | null;
+    /**
+     * The loaded rules' revision; empty: none have loaded, so every connector call is denied
+     */
+    revision: string;
+    rules: Array<PolicyRule> | null;
+};
+
+export type PolicyTry = {
+    /**
+     * Check the call as a plan a person approved, about to run
+     */
+    approved?: boolean;
+    /**
+     * The call's arguments, a JSON object
+     */
+    arguments?: unknown;
+    /**
+     * The connector's slug
+     */
+    connector: string;
+    /**
+     * That person's groups
+     */
+    groups?: Array<string> | null;
+    /**
+     * The tool's mode; default write
+     */
+    mode?: 'read' | 'write';
+    /**
+     * Who the call is for; default the admin asking
+     */
+    person?: string;
+    /**
+     * The tool's name, without the connector's prefix
+     */
+    tool: string;
+};
+
 export type PollDeviceLoginRequest = {
     deviceCode: string;
 };
@@ -3411,6 +3529,84 @@ export type AdminRestoreResponses = {
 };
 
 export type AdminRestoreResponse = AdminRestoreResponses[keyof AdminRestoreResponses];
+
+export type AdminConnectorPoliciesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/admin/connector-policies';
+};
+
+export type AdminConnectorPoliciesErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorModel;
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type AdminConnectorPoliciesError = AdminConnectorPoliciesErrors[keyof AdminConnectorPoliciesErrors];
+
+export type AdminConnectorPoliciesResponses = {
+    /**
+     * OK
+     */
+    200: PolicySet;
+};
+
+export type AdminConnectorPoliciesResponse = AdminConnectorPoliciesResponses[keyof AdminConnectorPoliciesResponses];
+
+export type AdminTryConnectorPolicyData = {
+    body: PolicyTry;
+    path?: never;
+    query?: never;
+    url: '/api/admin/connector-policies/evaluate';
+};
+
+export type AdminTryConnectorPolicyErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorModel;
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type AdminTryConnectorPolicyError = AdminTryConnectorPolicyErrors[keyof AdminTryConnectorPolicyErrors];
+
+export type AdminTryConnectorPolicyResponses = {
+    /**
+     * OK
+     */
+    200: PolicyDecision;
+};
+
+export type AdminTryConnectorPolicyResponse = AdminTryConnectorPolicyResponses[keyof AdminTryConnectorPolicyResponses];
 
 export type AdminListConnectorsData = {
     body?: never;

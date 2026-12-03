@@ -148,6 +148,7 @@ function Parts({ message, streaming, links }: { message: UIMessage; streaming: b
             )
           case 'reasoning':
             return (
+              // Collapsed: the header says pi is thinking, or how long it thought; a click shows the reasoning.
               <Reasoning key={key} isStreaming={streaming && p.state === 'streaming'} defaultOpen={false}>
                 <ReasoningTrigger />
                 <ReasoningContent linkSafety={links}>{p.text}</ReasoningContent>
@@ -381,13 +382,13 @@ export default function ChatSession({ id, first, onControls }: Props) {
                   <Link to={`/apps/${encodeURIComponent(app.state.ws.name)}`}>Open your chat app</Link>
                 </span>
               ) : (
-                <Link to="/">Start a new chat</Link>
+                <Link to="/chat">Start a new chat</Link>
               )}
             </Banner>
           )}
           {missing && (
             <Banner tone="err" title="There is no such conversation.">
-              <Link to="/">Start a new chat</Link>
+              <Link to="/chat">Start a new chat</Link>
             </Banner>
           )}
           {history.isError && !missing && (

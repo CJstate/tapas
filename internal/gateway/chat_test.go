@@ -178,6 +178,28 @@ func TestChatReachesOnlyTheCallersOwnPod(t *testing.T) {
 	}
 }
 
+// Deleting a conversation asks the caller's own chat pod to remove it, and
+// passes on its refusal while pi replies.
+func TestChatDeleteReachesTheCallersOwnPod(t *testing.T) {
+	f, bridges := chatFixture(t)
+	alice := f.LoginAlice()
+	w := f.Do("DELETE", "/api/chat/conversations/"+chatConv, "", alice)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	if got := bridges[apitest.LocalAlice()].requests(); len(got) != 1 || got[0] != "DELETE /v1/conversations/"+chatConv {
+		t.Errorf("alice's pod got %v", got)
+	}
+	if got := bridges["bob-1"].requests(); len(got) != 0 {
+		t.Errorf("bob's pod got %v", got)
+	}
+	bridges[apitest.LocalAlice()].status, bridges[apitest.LocalAlice()].code = http.StatusConflict, "busy"
+	w = f.Do("DELETE", "/api/chat/conversations/"+chatConv, "", alice)
+	if w.Code != http.StatusConflict || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgChatBusy) {
+		t.Errorf("delete while replying: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestChatWithAPersonalToken(t *testing.T) {
 	f, bridges := chatFixture(t)
 	c := f.LoginAlice()
@@ -208,6 +230,7 @@ func TestChatRefusesAnAppsToken(t *testing.T) {
 		{"GET", "/api/chat/conversations/" + chatConv, ""},
 		{"POST", "/api/chat/conversations/" + chatConv + "/messages", `{"text":"hi"}`},
 		{"POST", "/api/chat/conversations/" + chatConv + "/stop", ""},
+		{"DELETE", "/api/chat/conversations/" + chatConv, ""},
 	} {
 		if w := f.Bearer(r.method, r.path, r.body, text, nil); w.Code != http.StatusForbidden {
 			t.Errorf("%s %s with an app's token: %d %s", r.method, r.path, w.Code, w.Body)
@@ -306,6 +329,7 @@ func TestChatBridgeErrors(t *testing.T) {
 		{http.StatusTooManyRequests, "too-many", http.StatusTooManyRequests, reasons.Msg(reasons.MsgChatTooMany)},
 		{http.StatusBadGateway, "pi-failed", http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable)},
 		{http.StatusForbidden, "refused", http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable)},
+		{http.StatusMethodNotAllowed, "", http.StatusConflict, reasons.Msg(reasons.MsgChatAppOutdated)},
 	} {
 		f, bridges := chatFixture(t)
 		bridges[apitest.LocalAlice()].status, bridges[apitest.LocalAlice()].code = c.status, c.code
@@ -417,6 +441,7 @@ func TestChatTurnedOff(t *testing.T) {
 		{"POST", conv + "/messages", `{"text":"hi"}`},
 		{"GET", conv + "/stream", ""},
 		{"POST", conv + "/stop", ""},
+		{"DELETE", conv, ""},
 	} {
 		w := f.Do(r.method, r.path, r.body, c)
 		if w.Code != http.StatusNotFound || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgChatOff) {

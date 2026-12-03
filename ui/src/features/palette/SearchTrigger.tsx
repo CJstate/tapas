@@ -21,7 +21,7 @@ export function SearchTrigger({ onOpen, ref }: { onOpen: () => void; ref?: Ref<H
       aria-keyshortcuts="Meta+K Control+K"
       onClick={onOpen}
     >
-      <Search size={20} strokeWidth={1.75} aria-hidden="true" />
+      <Search size={20} strokeWidth={1.6} aria-hidden="true" />
       <span className="lbl">Search</span>
       <span className="side-keys" aria-hidden="true">
         {shortcut()}

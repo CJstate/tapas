@@ -33,12 +33,12 @@ function withTemplates() {
 }
 
 describe('Templates', () => {
-  it('is reachable from the sidebar', async () => {
+  it('is not in the sidebar, and opens at /templates', async () => {
     withTemplates()
-    renderApp('/')
-    const nav = screen.getByRole('navigation', { name: 'Main' })
-    await userEvent.click(within(nav).getByRole('link', { name: 'Templates' }))
+    renderApp('/templates')
     expect(await screen.findByRole('heading', { level: 1, name: 'Templates' })).toBeTruthy()
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    expect(within(nav).queryByRole('link', { name: 'Templates' })).toBeNull()
   })
 
   it('lists every template under its category heading, each card with one line', async () => {

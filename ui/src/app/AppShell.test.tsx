@@ -10,14 +10,15 @@ import { me, storageView } from '../test/fixtures'
 
 const sha = '0123456789abcdef0123456789abcdef01234567'
 
-function setup(path = '/', who: object = me, info: object = { apiDocs: false, version: 'v0.2.22', commit: sha }) {
-  mockApi({ 'GET /api/me': { body: who }, 'GET /api/storage': { body: storageView() }, 'GET /api/info': { body: info } })
-  return render(
+function setup(path = '/', who: object = me, info: object = { apiDocs: false, version: 'v0.2.22', commit: sha }, more: Parameters<typeof mockApi>[0] = {}) {
+  const api = mockApi({ 'GET /api/me': { body: who }, 'GET /api/storage': { body: storageView() }, 'GET /api/info': { body: info }, ...more })
+  const view = render(
     <QueryClientProvider client={makeQueryClient()}>
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route element={<AppShell />}>
           <Route index element={<p>Home placeholder</p>} />
+          <Route path="chat" element={<p>Chat placeholder</p>} />
           <Route path="apps/new" element={<p>New app placeholder</p>} />
           <Route path="apps" element={<p>Apps placeholder</p>} />
           <Route path="shared" element={<p>Shared placeholder</p>} />
@@ -27,28 +28,112 @@ function setup(path = '/', who: object = me, info: object = { apiDocs: false, ve
     </MemoryRouter>
     </QueryClientProvider>,
   )
+  // The calls the shell made, for a test that checks what was sent.
+  return Object.assign(view, { calls: api.calls })
 }
 
 describe('AppShell', () => {
-  it('renders the routed page, navigation and theme switch', () => {
+  it('renders the routed page and the navigation', () => {
     setup('/apps')
     expect(screen.getByText('Apps placeholder')).toBeTruthy()
     const nav = screen.getByRole('navigation', { name: 'Main' })
     expect(within(nav).getByRole('link', { name: 'Home' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /^Appearance/ })).toBeTruthy()
   })
 
-  it('goes to the new app route from the primary button', async () => {
+  it('has no top bar, and leaves the theme and the build to Settings', async () => {
     setup('/apps')
-    await userEvent.click(screen.getByRole('button', { name: 'New app' }))
-    expect(screen.getByText('New app placeholder')).toBeTruthy()
+    expect(screen.queryByRole('banner')).toBeNull()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByRole('button', { name: /^Appearance/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'v0.2.22' })).toBeNull()
   })
 
-  it('shows a slim header on Home, the chat: New chat, no New app or theme switch', () => {
-    setup('/')
-    expect(screen.getByRole('link', { name: 'New chat' }).getAttribute('href')).toBe('/')
-    expect(screen.queryByRole('button', { name: 'New app' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Appearance/ })).toBeNull()
+  it('starts a chat from New, second in the sidebar, for a person with the chat', async () => {
+    setup('/apps', me, undefined, { 'GET /api/chat/status': { body: { enabled: true, template: 'chat' } } })
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    const item = await within(nav).findByRole('link', { name: 'New chat' })
+    expect(item.textContent).toBe('New')
+    expect(item.getAttribute('href')).toBe('/chat')
+    const order = [...nav.querySelectorAll('a, button')].map((el) => el.getAttribute('aria-label'))
+    expect(order.slice(0, 3)).toEqual(['Home', 'New chat', 'Search'])
+  })
+
+  it('lists conversations under All by day, each opening its conversation', async () => {
+    const now = Date.now()
+    const at = (days: number) => new Date(now - days * 86_400_000).toISOString()
+    const items = [
+      { id: 'c0', title: 'Chart sales', createdAt: at(0), updatedAt: at(0) },
+      { id: 'c1', title: '', createdAt: at(3), updatedAt: at(3) },
+      { id: 'c2', title: 'Old notes', createdAt: at(60), updatedAt: at(60) },
+    ]
+    setup('/apps', me, undefined, {
+      'GET /api/chat/status': { body: { enabled: true, template: 'chat' } },
+      'GET /api/chat/conversations': { body: { items } },
+    })
+    const all = await screen.findByRole('navigation', { name: 'All' })
+    await within(all).findByRole('link', { name: 'Chart sales' })
+    expect(within(all).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Today', 'Previous 7 days', 'Older'])
+    expect(within(all).getByRole('link', { name: 'Chart sales' }).getAttribute('href')).toBe('/chat/c0')
+    expect(within(all).getByRole('link', { name: 'Untitled conversation' })).toBeTruthy()
+    expect(within(all).getByRole('button', { name: 'All conversations' })).toBeTruthy()
+  })
+
+  it('filters the conversations in place, and closes the search with Escape', async () => {
+    const items = [
+      { id: 'c0', title: 'Chart sales by month', createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' },
+      { id: 'c1', title: 'Write a FastAPI service', createdAt: '2026-11-30T10:00:00Z', updatedAt: '2026-11-30T10:00:00Z' },
+    ]
+    setup('/apps', me, undefined, {
+      'GET /api/chat/status': { body: { enabled: true, template: 'chat' } },
+      'GET /api/chat/conversations': { body: { items } },
+    })
+    const all = await screen.findByRole('navigation', { name: 'All' })
+    await within(all).findByRole('link', { name: 'Chart sales by month' })
+    await userEvent.click(within(all).getByRole('button', { name: 'Search conversations' }))
+    const field = screen.getByRole('searchbox', { name: 'Search conversations' })
+    expect(document.activeElement).toBe(field)
+    await userEvent.type(field, 'fastapi')
+    const list = screen.getByRole('navigation', { name: 'Conversations' })
+    expect(within(list).getAllByRole('link').map((a) => a.textContent)).toEqual(['Write a FastAPI service'])
+    await userEvent.type(field, ' nothing')
+    expect(within(list).getByText('No conversation matches.')).toBeTruthy()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(within(screen.getByRole('navigation', { name: 'All' })).getAllByRole('link')).toHaveLength(2)
+  })
+
+  it('deletes a conversation after asking, and leaves it when it is open', async () => {
+    const items = [
+      { id: 'c0', title: 'Chart sales', createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' },
+      { id: 'c1', title: 'Old notes', createdAt: '2026-11-30T10:00:00Z', updatedAt: '2026-11-30T10:00:00Z' },
+    ]
+    let listed = items
+    const api = setup('/chat', me, undefined, {
+      'GET /api/chat/status': { body: { enabled: true, template: 'chat' } },
+      'GET /api/chat/conversations': () => ({ body: { items: listed } }),
+      'DELETE /api/chat/conversations/c0': () => {
+        listed = items.slice(1)
+        return { status: 204 }
+      },
+    })
+    const all = await screen.findByRole('navigation', { name: 'All' })
+    await userEvent.click(await within(all).findByRole('button', { name: 'Delete Chart sales' }))
+    const ask = screen.getByRole('alertdialog', { name: 'Delete “Chart sales”?' })
+    // Cancel keeps it, and focus returns to its delete button.
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
+    expect(document.activeElement).toBe(within(all).getByRole('button', { name: 'Delete Chart sales' }))
+    expect(api.calls.filter((c) => c.method === 'DELETE')).toEqual([])
+    await userEvent.click(within(all).getByRole('button', { name: 'Delete Chart sales' }))
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(within(all).queryByRole('link', { name: 'Chart sales' })).toBeNull())
+    expect(within(all).getByRole('link', { name: 'Old notes' })).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('has no New for a person without the chat', async () => {
+    setup('/apps', me, undefined, { 'GET /api/chat/status': { body: { enabled: false } } })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByRole('link', { name: 'New chat' })).toBeNull()
   })
 
   it('links to the apps list from the navigation', async () => {
@@ -159,21 +244,6 @@ describe('AppShell', () => {
     expect(screen.getByText('Settings placeholder')).toBeTruthy()
   })
 
-  it('shows the running release above the Settings section, linking to its release page', async () => {
-    setup()
-    const foot = screen.getByRole('navigation', { name: 'Settings and help' })
-    const version = await screen.findByRole('link', { name: 'v0.2.22' })
-    expect(version.getAttribute('href')).toBe('https://github.com/nebari-dev/tapas/releases/tag/v0.2.22')
-    expect(foot.contains(version)).toBe(false)
-    expect(version.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-
-  it('shows a dev build by its short commit, linking to the commit', async () => {
-    setup('/', me, { apiDocs: false, version: 'dev', commit: sha })
-    const version = await screen.findByRole('link', { name: 'dev+0123456' })
-    expect(version.getAttribute('href')).toBe(`https://github.com/nebari-dev/tapas/commit/${sha}`)
-  })
-
   it('opens the navigation from the menu button on small screens and closes it after a choice', async () => {
     setup('/')
     const menu = screen.getByRole('button', { name: 'Open menu' })
@@ -209,14 +279,13 @@ describe('AppShell', () => {
     const account = await screen.findByRole('button', { name: 'Account: Alice' })
     expect(screen.getByRole('complementary').contains(account)).toBe(true)
     expect(account.textContent).toContain('alice')
-    expect(screen.getByRole('banner').contains(account)).toBe(false)
   })
 
-  it('puts Home and Search first, then a divider, then the section links', () => {
+  it('puts Home and Search first, then a divider, then Workflows, Apps and Approvals', () => {
     setup('/apps')
     const nav = screen.getByRole('navigation', { name: 'Main' })
     const order = [...nav.querySelectorAll('a, button, hr')].map((el) => el.getAttribute('aria-label') ?? el.tagName)
-    expect(order.slice(0, 4)).toEqual(['Home', 'Search', 'HR', 'Apps'])
+    expect(order).toEqual(['Home', 'Search', 'HR', 'Workflows', 'Apps', 'Approvals'])
   })
 
   it('opens the search palette from the sidebar and shows its shortcut', async () => {

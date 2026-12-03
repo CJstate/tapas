@@ -36,7 +36,7 @@ export function useJobsPalette(): { section: PaletteSection; actions: PaletteIte
   const jobs = useJobs().data ?? []
   return {
     section: {
-      heading: 'Jobs',
+      heading: 'Workflows',
       items: jobs.map((job) => ({
         id: `job:${job.name}`,
         label: job.displayName,

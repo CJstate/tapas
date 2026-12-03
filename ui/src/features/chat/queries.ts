@@ -1,6 +1,6 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
-import { getChatStatus, listChatConversations, startWorkspace, type ChatStatus, type Workspace } from '../../api'
+import { deleteChatConversation, getChatStatus, listChatConversations, startWorkspace, type ChatConversation, type ChatStatus, type Workspace } from '../../api'
 import { ApiError, problemText } from '../../lib/http'
 import { keys, templatesQuery, useCreateWorkspace, useWorkspace } from '../../lib/queries'
 
@@ -95,13 +95,47 @@ export function useChatApp() {
 
 export const conversationsKey = ['chat', 'conversations'] as const
 
+// Conversations started in this tab that pi has not saved yet: the first
+// message waits for the chat app, and pi saves the session as it replies.
+// Each is the object put in the cache, so a list read again keeps it first
+// until the chat app lists it itself.
+const unsaved = new WeakSet<ChatConversation>()
+
+/** List a conversation just started, at once, before pi saves it. */
+export function noteStarted(qc: QueryClient, id: string, title: string) {
+  const now = new Date().toISOString()
+  const c: ChatConversation = { id, title, createdAt: now, updatedAt: now }
+  unsaved.add(c)
+  qc.setQueryData<ChatConversation[]>(conversationsKey, (list) => [c, ...(list ?? []).filter((x) => x.id !== id)])
+}
+
 /** The person's saved conversations, the most recent first. Their chat app must run to list them. */
 export function useChatConversations(enabled: boolean) {
+  const qc = useQueryClient()
   return useQuery({
     queryKey: conversationsKey,
     enabled,
     retry: false,
-    queryFn: async () => (await listChatConversations({ throwOnError: true })).data.items,
+    queryFn: async () => {
+      const saved = (await listChatConversations({ throwOnError: true })).data.items ?? []
+      const ids = new Set(saved.map((c) => c.id))
+      const pending = (qc.getQueryData<ChatConversation[]>(conversationsKey) ?? []).filter((c) => unsaved.has(c) && !ids.has(c.id))
+      return [...pending, ...saved]
+    },
+  })
+}
+
+/** Delete a conversation for good. It leaves the list at once; pi refuses while it is replying in it. */
+export function useDeleteConversation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await deleteChatConversation({ path: { id }, throwOnError: true })
+    },
+    onSuccess: (_, id) => {
+      qc.setQueryData<{ id: string }[]>(conversationsKey, (list) => list?.filter((c) => c.id !== id))
+      void qc.invalidateQueries({ queryKey: conversationsKey })
+    },
   })
 }
 

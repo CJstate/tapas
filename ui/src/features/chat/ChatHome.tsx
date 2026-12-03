@@ -1,15 +1,17 @@
-// Home: a chat with pi. With no conversation open it is a greeting and the
-// composer in the middle of the screen; the first message opens
+// The chat with pi. At /chat, with no conversation open, it is the mark,
+// "How can I help?", the composer in the middle of the screen and prompt
+// suggestions under it; the first message opens
 // /chat/{id}, and the composer moves to the bottom as the reply streams in.
 // The composer stays mounted through that move, and so does the open
-// conversation (ChatSession), which owns the stream.
-import { Hammer } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { Link, Navigate, useNavigate, useParams } from 'react-router'
+// conversation (ChatSession), which owns the stream. /chat?prompt= fills the
+// composer without sending, for Home's starter ideas.
+import { ArrowUp } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   PromptInput,
   PromptInputBody,
-  PromptInputButton,
   PromptInputFooter,
   PromptInputProvider,
   PromptInputSubmit,
@@ -18,12 +20,12 @@ import {
 } from '@/components/ai-elements/prompt-input'
 import { Banner } from '../../components/Banner'
 import { BrandLogo } from '../../components/BrandLogo'
-import { problemText } from '../../lib/http'
-import { useMe } from '../../lib/queries'
-import { agentLabel, useAgentStatus, useBuildWithAgent } from '../ai/ai'
+import { useAgentStatus } from '../ai/ai'
 import type { ChatControls } from './ChatSession'
-import { newConversationId, useChatStatus } from './queries'
-import { withTransition } from './shell'
+import { conversationsKey, newConversationId, noteStarted, useChatStatus } from './queries'
+import { AttachButton, Attachments, ConnectorsChip, ModelChip, VoiceButton, withFiles } from './ComposerTools'
+import { titleOf, useChatTitle, withTransition } from './shell'
+import { SUGGESTIONS } from './suggestions'
 
 const loadSession = () => import('./ChatSession')
 
@@ -31,25 +33,29 @@ const loadSession = () => import('./ChatSession')
 const LOADING: ChatControls = { busy: true, streaming: false, send: () => {}, stop: () => {} }
 const ChatSession = lazy(loadSession)
 
-/** "Good morning", "Good afternoon" or "Good evening", by the person's clock. */
-export function greeting(now = new Date()): string {
-  const h = now.getHours()
-  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
-}
+/** The longest prompt /chat?prompt= puts in the composer. */
+const MAX_PREFILL = 4000
 
 interface ComposerProps {
   controls?: ChatControls
+  /** Put the cursor in the composer: it holds a prompt to read over and send. */
+  focus?: boolean
   onSend: (text: string) => void
-  /** In the empty Home's composer, beside Send: build an app with pi in a terminal instead. */
-  build?: { label: string; onBuild: (text: string) => void; pending: boolean }
 }
 
-function Composer({ controls, onSend, build }: ComposerProps) {
+function Composer({ controls, focus, onSend }: ComposerProps) {
   const { textInput } = usePromptInputController()
+  // Files of the home folder going with the next message, by their path.
+  const [files, setFiles] = useState<string[]>([])
   const busy = controls?.busy ?? false
   const empty = textInput.value.trim() === ''
+  const submit = (text: string) => {
+    if (!text.trim() || busy) return
+    onSend(withFiles(text, files))
+    setFiles([])
+  }
   return (
-    <PromptInput className="chat-composer" onSubmit={({ text }) => (text.trim() && !busy ? onSend(text) : undefined)}>
+    <PromptInput className="chat-composer" onSubmit={({ text }) => submit(text)}>
       {/* The text box stays enabled while pi replies, so it keeps focus and the next
           message can be typed; Enter sends nothing until the reply ends. */}
       <PromptInputBody
@@ -60,51 +66,82 @@ function Composer({ controls, onSend, build }: ComposerProps) {
           }
         }}
       >
+        <Attachments files={files} onRemove={(f) => setFiles((fs) => fs.filter((x) => x !== f))} />
         <PromptInputTextarea
           aria-label="Message pi"
-          placeholder="Ask pi to build or explain something"
+          placeholder="Ask or build anything"
+          autoFocus={focus}
           // Load the conversation's code now, so the move to it does not wait on a download.
           onFocus={() => void loadSession()}
         />
       </PromptInputBody>
-      <PromptInputFooter>
-        {build ? (
-          <PromptInputButton
-            variant="outline"
-            className="text-foreground"
-            disabled={empty || build.pending}
-            onClick={() => {
-              build.onBuild(textInput.value)
-              textInput.clear()
-            }}
-          >
-            <Hammer aria-hidden="true" />
-            {build.label}
-          </PromptInputButton>
-        ) : (
-          <span />
-        )}
+      <PromptInputFooter className="composer-bar">
+        <AttachButton onAdd={(f) => setFiles((fs) => (fs.includes(f) ? fs : [...fs, f]))} />
+        <ConnectorsChip />
+        <span className="composer-spacer" />
+        <ModelChip />
+        <VoiceButton />
         {controls?.streaming ? (
-          <PromptInputSubmit status="streaming" type="button" aria-label="Stop the reply" onClick={controls.stop} />
+          <PromptInputSubmit status="streaming" type="button" className="composer-send" aria-label="Stop the reply" onClick={controls.stop} />
         ) : (
-          <PromptInputSubmit status={busy ? 'submitted' : 'ready'} aria-label="Send" disabled={busy || empty} />
+          <PromptInputSubmit status={busy ? 'submitted' : 'ready'} className="composer-send" aria-label="Send" disabled={busy || empty}>
+            {busy ? undefined : <ArrowUp className="size-4" aria-hidden="true" />}
+          </PromptInputSubmit>
         )}
       </PromptInputFooter>
     </PromptInput>
   )
 }
 
+/** Prompt suggestions under a new chat's composer, until the first message is sent: choosing one fills it in. */
+function Suggestions() {
+  const { textInput } = usePromptInputController()
+  return (
+    <ul className="chat-suggestions" aria-label="Suggestions">
+      {SUGGESTIONS.map(({ label, icon: Icon, tone, prompt }) => (
+        <li key={label}>
+          <button type="button" className="chat-suggestion" onClick={() => textInput.setInput(prompt)}>
+            <Icon size={16} className={`tone-${tone}`} aria-hidden="true" />
+            {label}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function ChatHome() {
   const status = useChatStatus()
   const agent = useAgentStatus()
-  const me = useMe().data
   const { id } = useParams()
   const navigate = useNavigate()
-  const buildApp = useBuildWithAgent()
+  // A prompt handed over in the address fills the composer once, and leaves
+  // the address so a reload or Back does not bring it again.
+  const [params, setParams] = useSearchParams()
+  const [prefill] = useState(() => (params.get('prompt') ?? '').slice(0, MAX_PREFILL))
+  useEffect(() => {
+    if (!params.has('prompt')) return
+    setParams(
+      (p) => {
+        p.delete('prompt')
+        return p
+      },
+      { replace: true },
+    )
+  }, [params, setParams])
   // The first message of the conversation Home just started, sent once its chat app runs.
   const [first, setFirst] = useState<{ id: string; text: string }>()
   const [controls, setControls] = useState<ChatControls>()
   const onControls = useCallback((c: ChatControls) => setControls(c), [])
+  // When a reply ends, pi has saved the conversation: the sidebar reads the
+  // list again, for its title and to move it to the top.
+  const qc = useQueryClient()
+  const wasBusy = useRef(false)
+  const busy = controls?.busy ?? false
+  useEffect(() => {
+    if (wasBusy.current && !busy) void qc.invalidateQueries({ queryKey: conversationsKey })
+    wasBusy.current = busy
+  }, [busy, qc])
   // The first message goes once. Once another conversation, or Home, is
   // open it is dropped, so returning to its conversation (Back, or
   // Conversations) loads it rather than sending it again.
@@ -112,12 +149,22 @@ export function ChatHome() {
     setFirst((f) => (f?.id === id ? f : undefined))
   }, [id])
 
+  // With no top bar, the open conversation's title names the browser tab.
+  const title = useChatTitle()
+  useEffect(() => {
+    if (!title) return
+    const before = document.title
+    document.title = `${title} · ${before}`
+    return () => {
+      document.title = before
+    }
+  }, [title])
+
   // Apps when chat is off, or when its status never loaded; a failed refetch keeps what is shown.
   if ((status.isError && !status.data) || status.data?.enabled === false) return <Navigate to="/apps" replace />
   if (!status.data) return null
 
   const noModel = agent.data?.mode === 'login'
-  const pi = agent.data?.available && !noModel ? agentLabel(agent.data.template) : undefined
 
   const send = (text: string) => {
     if (id) {
@@ -125,6 +172,8 @@ export function ChatHome() {
       return
     }
     const next = newConversationId()
+    // It shows in the sidebar now, not once pi has saved it.
+    noteStarted(qc, next, titleOf(text))
     withTransition(() => {
       setControls(undefined)
       setFirst({ id: next, text })
@@ -132,10 +181,6 @@ export function ChatHome() {
     })
   }
 
-  const onBuild = (text: string) =>
-    buildApp.mutate(text, { onSuccess: (ws) => navigate(`/apps/${encodeURIComponent(ws.name)}`, { state: { building: true } }) })
-
-  const name = me?.displayName?.split(' ')[0]
   return (
     <div className={`chat ${id ? 'chat-open' : 'chat-empty'}`}>
       {id ? (
@@ -147,7 +192,7 @@ export function ChatHome() {
           <div className="chat-mark" aria-hidden="true">
             <BrandLogo />
           </div>
-          <h1 className="chat-hello">{name ? `${greeting()}, ${name}` : greeting()}</h1>
+          <h1 className="chat-hello">How can I help?</h1>
         </div>
       )}
       <div className="chat-dock">
@@ -156,15 +201,11 @@ export function ChatHome() {
             Add your own model key in <Link to="/settings/secrets">Settings</Link>, or ask an admin to set one for everyone.
           </Banner>
         ) : (
-          <PromptInputProvider>
-            <Composer
-              controls={id ? (controls ?? LOADING) : undefined}
-              onSend={send}
-              build={!id && pi ? { label: `Build with ${pi}`, onBuild, pending: buildApp.isPending } : undefined}
-            />
+          <PromptInputProvider initialInput={id ? '' : prefill}>
+            <Composer controls={id ? (controls ?? LOADING) : undefined} focus={!id && prefill !== ''} onSend={send} />
+            {!id && <Suggestions />}
           </PromptInputProvider>
         )}
-        {buildApp.isError && <Banner tone="err" title={problemText(buildApp.error)} />}
       </div>
     </div>
   )

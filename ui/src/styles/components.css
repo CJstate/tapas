@@ -33,9 +33,7 @@
 .nav :is(a,.side-item) svg{flex:none;color:var(--text-2)}
 .nav .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .side-keys{flex:none;font-size:var(--fs-2xs);font-weight:400;color:var(--text-3)}
-/* Home and Search sit apart from the sections, a little more spread. */
-.nav-primary .side-item,.nav-primary>a:first-of-type{margin-bottom:6px}
-.side-divider{width:100%;height:1px;margin:2px 0 10px;border:0;background:var(--border)}
+.side-divider{width:100%;height:1px;margin:6px 0;border:0;background:var(--border)}
 .nav.sliding{position:relative}
 .nav.sliding>:is(a,.side-item){position:relative;z-index:1}
 .nav-tint{position:absolute;left:0;right:0;top:0;border-radius:var(--radius-lg);background:var(--hover);opacity:0;pointer-events:none;transition:transform .18s ease,height .18s ease,opacity .12s ease}
@@ -45,40 +43,61 @@
 /* The current page: the accent's soft fill, as the Intelligence Hub sidebar marks it. */
 .nav a.active{background:var(--accent-soft);color:var(--text)}
 .nav a.active svg{color:var(--text)}
-.nav-foot{margin-top:auto}
-.nav-foot a{width:auto;align-self:flex-start;padding:6px 8px;border-radius:var(--radius-md)}
-.nav-foot a svg{width:16px;height:16px}
-.side a.side-version{display:block;margin-top:auto;padding:2px 10px 8px;text-decoration:none;font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:600;color:var(--text-2)}
-.side a.side-version:hover{background:transparent;color:var(--text);text-decoration:underline}
-.side-version+.nav-foot{margin-top:0}
+.nav-foot{margin-top:auto;align-self:flex-start}
+/* Conversations under the sections: "All" with search and the full list, then the conversations by day.
+ * The expanded panel only, as the rail has no room for titles; the list scrolls when it is long. */
+.side-chats{display:flex;flex-direction:column;gap:2px;padding-top:20px;min-height:0;overflow-y:auto;flex:0 1 auto}
+.side-chats-head{display:flex;align-items:center;gap:2px;height:28px;padding-left:10px;flex:none}
+.side-chats-title{margin:0;flex:1;font-size:var(--fs-2xs);font-weight:500;line-height:18px;color:var(--text-2)}
+.side-icon{display:inline-grid;place-items:center;width:28px;height:28px;flex:none;border:0;border-radius:var(--radius-md);background:transparent;color:var(--text-2);cursor:pointer}
+.side-icon:hover{color:var(--text);background:var(--hover)}
+.side-icon:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.side-chats-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:28px;padding-left:8px;margin-left:-10px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface);color:var(--text-3)}
+.side-chats-search:focus-within{border-color:var(--accent)}
+.side-chats-search input{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font:inherit;font-size:var(--fs-xs);outline:none}
+/* One close button: the browser's own clear button would make two. */
+.side-chats-search input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
+.side-chats-search .side-icon{width:24px;height:24px}
+.side-chats-none{margin:0;padding:8px 10px;font-size:var(--fs-2xs);color:var(--text-3)}
+.side-chats-group{display:flex;flex-direction:column}
+.side-chats-day{margin:0;padding:12px 10px 4px;font-size:var(--fs-3xs);font-weight:400;line-height:16px;color:var(--text-3)}
+.side-chats ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.side-chats a{display:block;padding:6px 10px;border-radius:var(--radius-md);color:var(--text-body);font-size:var(--fs-xs);line-height:20px;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-chats a:hover{background:var(--hover);color:var(--text)}
+.side-chats a.active{background:var(--accent-soft);color:var(--text)}
+.side-chats a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* A conversation's delete button sits over the end of its row, shown on hover and when focus is in the row. */
+.side-chat{position:relative}
+.side-chat .side-chat-delete{position:absolute;right:2px;top:50%;translate:0 -50%;width:24px;height:24px;opacity:0}
+.side-chat:hover .side-chat-delete,.side-chat:focus-within .side-chat-delete{opacity:1}
+.side-chat:hover a,.side-chat:focus-within a{padding-right:30px}
+@media (hover:none){.side-chat .side-chat-delete{opacity:1}.side-chat a{padding-right:30px}}
+.nav.nav-foot a{width:36px;height:36px;padding:8px;border-radius:var(--radius-lg)}
 .nav-sec{font-size:var(--fs-2xs);font-family:var(--font-meta);font-weight:400;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);padding:16px 12px 6px}
 /* The icon rail: 36px items in a 64px column, the avatar above the toggle. Wide screens only: on phones the sidebar is a drawer, always labeled. */
 @media (min-width:761px){
 .app.collapsed{grid-template-columns:64px minmax(0,1fr)}
 .app.collapsed .side{padding:20px 14px;align-items:center;gap:6px}
-.app.collapsed :is(.side-who,.nav .lbl,.side-keys,.side a.side-version){display:none}
+.app.collapsed :is(.side-who,.nav .lbl,.side-keys){display:none}
 .app.collapsed .side-head{flex-direction:column;gap:6px;padding:0;margin-bottom:0}
 .app.collapsed .side-account{justify-content:center}
 .app.collapsed .collapse-btn{margin:0;width:36px;height:36px}
 .app.collapsed .nav{align-items:center;gap:6px}
 .app.collapsed .nav :is(a,.side-item){justify-content:center;width:36px;height:36px;padding:0}
-.app.collapsed .nav-primary .side-item,.app.collapsed .nav-primary>a:first-of-type{margin-bottom:0}
 .app.collapsed .side-divider{width:24px;margin:0}
+.app.collapsed .side-chats{display:none}
+.app.collapsed .nav-foot{align-self:center}
 }
-.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;padding:14px max(32px,calc((100% - 1440px) / 2 + 32px));background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid var(--border)}
-.top-actions{margin-left:auto;display:flex;align-items:center;gap:10px}
 .main{padding:32px 32px 64px;max-width:1440px;width:100%;margin-inline:auto}
-.top .icon-btn{width:var(--btn-h);height:var(--btn-h)}
-.top .icon-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.top .icon-btn.menu-btn{display:none}
+/* No top bar: the menu button that opens the sidebar on phones sits in the page's corner. */
+.app-col>.menu-btn{display:none;position:fixed;top:12px;left:12px;z-index:20;width:var(--btn-h);height:var(--btn-h);background:var(--surface);box-shadow:var(--shadow)}
+.app-col>.menu-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .nav-backdrop{display:none}
 @media (max-width:760px){
 .app{grid-template-columns:minmax(0,1fr)}
-.main{padding:20px 16px 64px}.top{padding:12px 16px}
-.top .icon-btn.menu-btn{display:inline-grid}
+.main{padding:64px 16px 64px}
+.app-col>.menu-btn{display:inline-grid}
 .collapse-btn{display:none}
-.top .btn.new-app{width:var(--btn-h);min-width:0;padding:0}
-.new-app .new-app-label{display:none}
 /* On phones the sidebar is a drawer, always the labeled panel. */
 .side{position:fixed;top:0;left:0;bottom:0;width:min(280px,85vw);height:100dvh;z-index:30;padding:16px 12px;background:var(--chrome);transform:translateX(-100%);visibility:hidden;transition:transform .2s ease,visibility .2s;box-shadow:var(--shadow-lg)}
 .side.open{transform:none;visibility:visible}

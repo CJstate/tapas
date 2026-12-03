@@ -4,9 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentStatus, ChatStatus } from '../../api'
 import { go, location, mockApi, renderApp, type Reply } from '../../test/api'
 import { allReady, me, stepsAt, templates, ws } from '../../test/fixtures'
-import { greeting } from './ChatHome'
 import { failureOf, ownAddress } from './ChatSession'
 import { titleOf } from './shell'
+import { SUGGESTIONS } from './suggestions'
 
 const CONV = '11111111-2222-4333-8444-555555555555'
 const ID = /^\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -78,29 +78,75 @@ async function composer() {
   return (await screen.findByRole('textbox', { name: 'Message pi' })) as HTMLTextAreaElement
 }
 
-describe('Home is the chat', () => {
-  it('greets the person with the composer in the middle, and starts no app', async () => {
+describe('The chat at /chat', () => {
+  it('asks how it can help, with the composer in the middle and suggestions under it, and starts no app', async () => {
     const calls = api({ enabled: true, template: 'chat' })
-    renderApp('/')
-    const hello = await screen.findByRole('heading', { level: 1, name: new RegExp(`^${greeting()}`) })
-    // The ring mark sits above the greeting.
+    renderApp('/chat')
+    const hello = await screen.findByRole('heading', { level: 1, name: 'How can I help?' })
+    // The ring mark sits above the heading.
     expect(hello.closest('.chat-intro')?.querySelectorAll('.chat-mark img.brand-mark')).toHaveLength(2)
-    await composer()
-    expect(screen.getByRole('button', { name: 'Build with Pi' })).toBeTruthy()
+    expect((await composer()).getAttribute('placeholder')).toBe('Ask or build anything')
+    expect(within(screen.getByRole('list', { name: 'Suggestions' })).getAllByRole('button')).toHaveLength(SUGGESTIONS.length)
+    expect(screen.queryByRole('button', { name: /^Build with/ })).toBeNull()
     expect(screen.getByRole('link', { name: 'New chat' })).toBeTruthy()
+    expect(calls.calls.filter((c) => c.method !== 'GET')).toEqual([])
+  })
+
+  it('fills the composer with a suggestion without sending it, and keeps the suggestions while typing', async () => {
+    const calls = api({ enabled: true, template: 'chat' })
+    renderApp('/chat')
+    await userEvent.click(await screen.findByRole('button', { name: SUGGESTIONS[0].label }))
+    expect((await composer()).value).toBe(SUGGESTIONS[0].prompt)
+    await userEvent.type(await composer(), ' now')
+    expect(screen.getByRole('list', { name: 'Suggestions' })).toBeTruthy()
+    expect(calls.calls.filter((c) => c.method !== 'GET')).toEqual([])
+  })
+
+  it('shows the model pi uses, with where to change it, and the connected accounts', async () => {
+    api(
+      { enabled: true, template: 'chat' },
+      {
+        'GET /api/connectors': {
+          body: {
+            items: [
+              { id: 'c1', slug: 'github', name: 'GitHub', catalogId: 'github', connectUrl: '', connected: true },
+              { id: 'c2', slug: 'slack', name: 'Slack', catalogId: 'slack', connectUrl: '', connected: false },
+            ],
+          },
+        },
+      },
+      { ...agent, model: 'claude-sonnet-5' },
+    )
+    renderApp('/chat')
+    await userEvent.click(await screen.findByRole('button', { name: 'Model: claude-sonnet-5' }))
+    expect((await screen.findByRole('menuitem', { name: 'Change the model in Settings' })).getAttribute('href')).toBe('/settings/secrets')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Connectors: 1 connected' }))
+    expect(await screen.findByRole('menuitem', { name: 'GitHub' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Slack' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Manage connected accounts' }).getAttribute('href')).toBe('/settings/connections')
+  })
+
+  it('fills the composer from ?prompt= without sending it, and drops it from the address', async () => {
+    const calls = api({ enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
+    renderApp('/chat?prompt=Build%20me%20a%20review%20board')
+    const box = await composer()
+    expect(box.value).toBe('Build me a review board')
+    await waitFor(() => expect(document.activeElement).toBe(box))
+    await waitFor(() => expect(location()).toBe('/chat'))
     expect(calls.calls.filter((c) => c.method !== 'GET')).toEqual([])
   })
 
   it('goes to the Apps page when chat is off or not the person’s', async () => {
     api({ enabled: false })
-    renderApp('/')
+    renderApp('/chat')
     await waitFor(() => expect(location()).toBe('/apps'))
     expect(await screen.findByRole('heading', { level: 1, name: 'Apps' })).toBeTruthy()
   })
 
   it('tells a person with no model to add one in Settings, with no composer', async () => {
     api({ enabled: true, template: 'chat' }, {}, { ...agent, mode: 'login' })
-    renderApp('/')
+    renderApp('/chat')
     const note = await screen.findByText('Pi needs a model before it can chat.')
     expect(within(note.closest('.banner') as HTMLElement).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings/secrets')
     expect(screen.queryByRole('textbox', { name: 'Message pi' })).toBeNull()
@@ -129,7 +175,7 @@ describe('Home is the chat', () => {
       return fetchMock(req)
     }) as typeof fetch
 
-    renderApp('/')
+    renderApp('/chat')
     const box = await composer()
     await userEvent.type(box, 'Chart sales.csv by month{Enter}')
     await waitFor(() => expect(location()).toMatch(ID))
@@ -137,11 +183,32 @@ describe('Home is the chat', () => {
     expect(calls.calls.find((c) => c.method === 'POST' && c.path === '/api/workspaces')?.body).toEqual({ displayName: 'pi chat', template: 'chat', sample: true })
     expect(await screen.findByText('plan')).toBeTruthy()
     expect(sent).toEqual({ text: 'Chart sales.csv by month' })
-    // The finished reply is announced once, and the header shows the title.
+    // The finished reply is announced once, and the browser tab shows the title.
     await waitFor(() => expect(screen.getByText(/^pi replied: Here is the/)).toBeTruthy())
-    expect(screen.getByText('Chart sales.csv by month', { selector: '.chat-title' })).toBeTruthy()
-    // Build with Pi is only beside the empty composer.
-    expect(screen.queryByRole('button', { name: 'Build with Pi' })).toBeNull()
+    expect(document.title).toMatch(/^Chart sales\.csv by month · /)
+    // Suggestions are only under a new chat's composer.
+    expect(screen.queryByRole('list', { name: 'Suggestions' })).toBeNull()
+  })
+
+  it('lists a new conversation in the sidebar at once, and reads the list again when the reply ends', async () => {
+    let saved: object[] = []
+    const calls = api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
+      { 'GET /api/chat/conversations': () => ({ body: { items: saved } }) },
+    )
+    answerMessages(() => 'Here you go.')
+    renderApp('/chat')
+    await userEvent.type(await composer(), 'Chart sales by month{Enter}')
+    // Pi has not saved it yet, and it is listed already.
+    const all = await screen.findByRole('navigation', { name: 'All' })
+    const link = await within(all).findByRole('link', { name: 'Chart sales by month' })
+    expect(link.getAttribute('href')).toMatch(ID)
+    const id = link.getAttribute('href')!.slice('/chat/'.length)
+    saved = [{ id, title: 'Chart sales by month', createdAt: '2026-12-03T10:00:00Z', updatedAt: '2026-12-03T10:00:01Z' }]
+    const before = calls.count('GET', '/api/chat/conversations')
+    expect(await (await log()).findByText('Here you go.')).toBeTruthy()
+    await waitFor(() => expect(calls.count('GET', '/api/chat/conversations')).toBeGreaterThan(before))
+    expect(within(all).getAllByRole('link', { name: 'Chart sales by month' })).toHaveLength(1)
   })
 
   it('starts a stopped chat app before the first message', async () => {
@@ -153,7 +220,7 @@ describe('Home is the chat', () => {
         'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
       },
     )
-    renderApp('/')
+    renderApp('/chat')
     await userEvent.type(await composer(), 'Hello{Enter}')
     expect(await screen.findByText(/Starting your chat app/)).toBeTruthy()
     expect(await screen.findByRole('list', { name: 'Startup steps' })).toBeTruthy()
@@ -243,7 +310,7 @@ describe('Home is the chat', () => {
     renderApp(`/chat/${CONV}`)
     const gone = await screen.findByRole('alert')
     expect(within(gone).getByText('There is no such conversation.')).toBeTruthy()
-    expect(within(gone).getByRole('link', { name: 'Start a new chat' }).getAttribute('href')).toBe('/')
+    expect(within(gone).getByRole('link', { name: 'Start a new chat' }).getAttribute('href')).toBe('/chat')
   })
 
   it('does not create a chat app to reload a conversation when the person has none', async () => {
@@ -251,7 +318,7 @@ describe('Home is the chat', () => {
     renderApp(`/chat/${CONV}`)
     const gone = await screen.findByRole('alert')
     expect(within(gone).getByText('There is no such conversation.')).toBeTruthy()
-    expect(within(gone).getByRole('link', { name: 'Start a new chat' }).getAttribute('href')).toBe('/')
+    expect(within(gone).getByRole('link', { name: 'Start a new chat' }).getAttribute('href')).toBe('/chat')
     expect(calls.calls.filter((c) => c.method !== 'GET')).toEqual([])
   })
 
@@ -265,7 +332,7 @@ describe('Home is the chat', () => {
       },
     )
     const sent = answerMessages((n) => `Done ${n}.`)
-    renderApp('/')
+    renderApp('/chat')
     await userEvent.type(await composer(), 'First try{Enter}')
     expect(await screen.findByText('No machine has room.')).toBeTruthy()
     expect((await log()).getByText('First try')).toBeTruthy()
@@ -282,12 +349,12 @@ describe('Home is the chat', () => {
       () => 'Deleted.',
       (id) => ({ id, messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Delete old files' }] }, { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Deleted.', state: 'done' }] }] }),
     )
-    renderApp('/')
+    renderApp('/chat')
     await userEvent.type(await composer(), 'Delete old files{Enter}')
     expect(await (await log()).findByText('Deleted.')).toBeTruthy()
     conv = location()
     await userEvent.click(screen.getByRole('link', { name: 'New chat' }))
-    await waitFor(() => expect(location()).toBe('/'))
+    await waitFor(() => expect(location()).toBe('/chat'))
     act(() => go(-1))
     await waitFor(() => expect(location()).toBe(conv))
     expect(await (await log()).findByText('Deleted.')).toBeTruthy()
@@ -307,7 +374,7 @@ describe('Home is the chat', () => {
             : [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Delete old files' }] }, { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Deleted.', state: 'done' }] }],
       }),
     )
-    renderApp('/')
+    renderApp('/chat')
     await userEvent.type(await composer(), 'Delete old files{Enter}')
     expect(await (await log()).findByText('Deleted.')).toBeTruthy()
     const first = location()
@@ -338,7 +405,7 @@ describe('Home is the chat', () => {
     // Pi saves the exchange; the page leaves, then comes back.
     saved.push({ ...asked, id: 'u2', parts: [{ type: 'text', text: 'And churros?' }] }, { ...answered, id: 'a2', parts: [{ type: 'text', text: 'Fried dough.', state: 'done' }] })
     await userEvent.click(screen.getByRole('link', { name: 'New chat' }))
-    await waitFor(() => expect(location()).toBe('/'))
+    await waitFor(() => expect(location()).toBe('/chat'))
     act(() => go(-1))
     await waitFor(() => expect(location()).toBe(`/chat/${CONV}`))
     const l = await log()
@@ -370,14 +437,6 @@ describe('Home is the chat', () => {
     expect(location()).toBe(`/chat/${CONV}`)
   })
 
-  it('builds with Pi from the composer’s text', async () => {
-    const calls = api({ enabled: true, template: 'chat' }, { 'POST /api/ai/agent/build': { status: 201, body: ws('pi-1', 'Sales chart', 'Starting', stepsAt(0, 'Starting'), { kind: 'pi', template: 'pi' }) } })
-    renderApp('/')
-    await userEvent.type(await composer(), 'A sales dashboard')
-    await userEvent.click(screen.getByRole('button', { name: 'Build with Pi' }))
-    await waitFor(() => expect(location()).toBe('/apps/pi-1'))
-    expect(calls.calls.find((c) => c.path === '/api/ai/agent/build')?.body).toEqual({ request: 'A sales dashboard' })
-  })
 })
 
 describe('links in a reply', () => {
@@ -653,6 +712,26 @@ describe('past conversations', () => {
     { id: '22222222-2222-4333-8444-555555555555', title: 'Chart sales by month', createdAt: '2026-11-30T10:00:00Z', updatedAt: '2026-11-30T10:05:00Z' },
   ]
 
+  it('deleting the open conversation leaves it for a new chat', async () => {
+    let listed = items
+    const calls = api(running, {
+      'GET /api/chat/conversations': () => ({ body: { items: listed } }),
+      [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+      [`DELETE /api/chat/conversations/${CONV}`]: () => {
+        listed = items.slice(1)
+        return { status: 204 }
+      },
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    const all = await screen.findByRole('navigation', { name: 'All' })
+    await userEvent.click(await within(all).findByRole('button', { name: 'Delete Tell me about tapas' }))
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(location()).toBe('/chat'))
+    expect(await screen.findByRole('heading', { level: 1, name: 'How can I help?' })).toBeTruthy()
+    expect(calls.count('DELETE', `/api/chat/conversations/${CONV}`)).toBe(1)
+  })
+
   it('lists them newest first and reopens one', async () => {
     api(running, {
       'GET /api/chat/conversations': { body: { items } },
@@ -661,7 +740,7 @@ describe('past conversations', () => {
     })
     renderApp(`/chat/${CONV}`)
     await (await log()).findByText('Small plates.')
-    await userEvent.click(screen.getByRole('button', { name: 'Past conversations' }))
+    await userEvent.click(screen.getByRole('button', { name: 'All conversations' }))
     const sheet = await screen.findByRole('dialog', { name: 'Conversations' })
     const links = await within(sheet).findAllByRole('link')
     expect(links.map((a) => a.textContent)).toEqual([expect.stringContaining('Tell me about tapas'), expect.stringContaining('Chart sales by month')])
@@ -691,8 +770,8 @@ describe('past conversations', () => {
         'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
       },
     )
-    renderApp('/')
-    await userEvent.click(await screen.findByRole('button', { name: 'Past conversations' }))
+    renderApp('/chat')
+    await userEvent.click(await screen.findByRole('button', { name: 'All conversations' }))
     const sheet = await screen.findByRole('dialog', { name: 'Conversations' })
     expect(await within(sheet).findByText(/conversations are kept/)).toBeTruthy()
     held = new Promise((r) => (release = () => r(undefined)))

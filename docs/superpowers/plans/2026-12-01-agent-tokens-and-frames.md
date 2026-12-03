@@ -84,7 +84,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 18 | Backups and restores hold no offline token | tapas | #82 | Slice 7 | 4 |
 | 19 | Dev realm, chart values and broker admin docs | tapas | #83 | Slice 18 | 10 |
 | 20 | Frames config, template flag and Frames cap | tapas | #84 | Slice 19 | 17, 18 |
-| 21 | The Frames MCP forwarder | tapas | tapas#A21 | Slice 20 | 14, 16, 19 |
+| 21 | The Frames MCP forwarder | tapas | #85 | Slice 20 | 14, 16, 19 |
 | 22 | Frames endpoint in the gateway | tapas | tapas#A22 | Slice 21 | 14, 16, 18, 19 |
 | 23 | Helper route and agent pod wiring | tapas | tapas#A23 | Slice 22 | 15, 17 |
 | 24 | pi and Claude Code configuration | tapas | tapas#A24 | Slice 23 | 15, 17 |
@@ -965,7 +965,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 21: The Frames MCP forwarder
 **Goal:** A stateless MCP handler offers exactly `list_frames` and `get_frame`, forwards them to Frames with the token a source gives, refuses writes without calling Frames, and turns every failure into a clear tool error within the timeout.
 **Repos / branches:** tapas: `slice/frames-21-forwarder` (base: `slice/frames-20-config-caps`)
-**PRs:** tapas#A21 "A read-only Frames MCP forwarder"
+**PRs:** #85 "A read-only Frames MCP forwarder"
 **Depends on:** Slice 20
 **Contracts touched:** Log events `frames.ready`, `frames.unreachable`, `frames.token_refused`, Agent-facing texts of Frames tool errors, The local build imports no go-sdk
 **Docs updated:** `docs/architecture/contracts.md` (Log events `frames.ready`, `frames.unreachable`, `frames.token_refused`; Agent-facing texts of Frames tool errors; The local build imports no go-sdk; Frames' MCP tools `list_frames` and `get_frame`)
@@ -1049,6 +1049,10 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 5:** Update `contracts.md` and `patterns.md`. **Commit** `feat(gateway): the Frames endpoint`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-03, working tree on b113c57):** `go test -count=1 ./internal/gateway/... ./internal/cli/...`: ok (how CI runs); the Frames tests also pass under `-race`, repeated; the full `-race` run shows timing and race failures in tests this slice does not touch, which a clean checkout of the base shows too (ledger). `make test-local`: exit 0; `go vet ./...`: exit 0. `/frames/mcp` is `CrossOriginProtection(RequireAgentToken(requireFramesCap(h)))`: a cookie session gets 401; a personal, job or shared-app token, or an agent app whose caps are only agentModel, Deploy or Trusted, gets 403 before any broker or Frames call; the person comes only from `AgentRequest`. Each broker error reaches the agent as the spec's text (`ErrScopeTooLow` and `ErrUnavailable` included); the endpoint built from a loaded config uses the defaulted 10 s timeout; the start probe runs in the background with a client timeout. The internal host serves `/frames/mcp` (tested with a pod's real Host, local address and peer). Task review approved first time; minors in the ledger; to check on the test cluster: a curl from an agent pod to `/frames/mcp` is not refused by go-sdk's loopback Host check.
+
+**Checkpoint review:** (fable-reviewer, 2026-12-03) no critical or blocking findings; the code matches the spec's contracts, signatures and call stacks. C1 minor: the full `-race` row does not end ok, from load-dependent races and timing in packages this slice does not touch (two parallel tests share gitleaks' global viper); the owner accepts it knowingly or files it separately. C2: deviations recorded below. C3 minor, an owner decision: a broker error that is not one of its five (for example the token table cannot be read) reaches the agent as unavailable with no log line, so an operator cannot tell Tapas's database from Frames.
 
 ## Slice 23: Helper route and agent pod wiring
 **Goal:** An agent app whose template sets `agentFrames`, with Frames on, gets `JAVO_FRAMES_URL` pointing at its helper and the Frames guide, and the helper's `/frames` route forwards to the gateway with the app token so the agent holds no credential.
@@ -1264,8 +1268,13 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 | 20 | 29 | Task 29 Files: `AgentRequest`'s caps rule in `authn.go` | The rule is in `agentaccess.go`, where `AgentRequest` lives | The function's file | yes (2026-12-03) |
 | 20 | 29 | Step 5: update four contracts.md entries | Also the `RequireAgentToken` entry, and a written rule in it and in `AgentRequest`'s: a consumer checks its own cap (`ViaFramesToken`) before calling `AgentRequest` | Matches the spec's `requireFramesCap` call stack; keeps a Frames-only app away from any other service a later slice adds | yes (2026-12-03) |
 | 21 | 31 | Spec 194: descriptions do not mention Frames' write tools | The tools' descriptions comply; the mirrored `source` property description names `update_frame` | Owner decision 2026-12-03: keep the exact mirror | yes (2026-12-03) |
-| 21 | 31 | Call stack: `context.WithTimeout(frames.timeout)` around the Frames leg | The leg runs on a context of its own with the agent's cancellation re-attached, carrying none of the request's values | The agent's negotiated MCP protocol version leaked through the request context into the call to Frames (go-sdk v1.8.0 `streamable.go:2462`), which refused it | |
-| 21 | 31 | Call stack: the client adds `Bearer <Frames token>` | The bearer is sent only to `frames.url`'s scheme and host and removed on any other request | Stricter: a redirect never carries the token elsewhere | |
-| 21 | 31 | The result is capped at 1 MiB | The cap counts each HTTP response body from Frames, framing included | As `internal/mcp` measures its own cap | |
-| 21 | 31 | Spec grounds nebari-frames at `ed03e07` | The integration script pins `ae0718e` (GitHub main) | `ed03e07` is on the unmerged `frame-templates` branch; `ae0718e` has both read tools and the audience setting | |
-| 21 | 30 | Log events `frames.ready` and `frames.unreachable` with the status or error | Both also carry `url`; `frames.token_refused` carries `url`, `cause` and `error_description` | Operators need the address and Frames' reason; no token in any | |
+| 21 | 31 | Call stack: `context.WithTimeout(frames.timeout)` around the Frames leg | The leg runs on a context of its own with the agent's cancellation re-attached, carrying none of the request's values | The agent's negotiated MCP protocol version leaked through the request context into the call to Frames (go-sdk v1.8.0 `streamable.go:2462`), which refused it | yes (2026-12-03) |
+| 21 | 31 | Call stack: the client adds `Bearer <Frames token>` | The bearer is sent only to `frames.url`'s scheme and host and removed on any other request | Stricter: a redirect never carries the token elsewhere | yes (2026-12-03) |
+| 21 | 31 | The result is capped at 1 MiB | The cap counts each HTTP response body from Frames, framing included | As `internal/mcp` measures its own cap | yes (2026-12-03) |
+| 21 | 31 | Spec grounds nebari-frames at `ed03e07` | The integration script pins `ae0718e` (GitHub main) | `ed03e07` is on the unmerged `frame-templates` branch; `ae0718e` has both read tools and the audience setting | yes (2026-12-03) |
+| 21 | 30 | Log events `frames.ready` and `frames.unreachable` with the status or error | Both also carry `url`; `frames.token_refused` carries `url`, `cause` and `error_description` | Operators need the address and Frames' reason; no token in any | yes (2026-12-03) |
+| 22 | 32 | Files: `frames.go`, `frames_local.go`, `frames_test.go`, `server.go`, `apps_test.go`, `servercmd/gateway.go` | Also `internal/gateway/export_frames_test.go` (test-only export of `mountFrames`) and `internal/cli/servercmd/frames_test.go` | To test the propose scope, which the real gateway never issues for an app, and each broker error through a stub | |
+| 22 | 32 | Same Files list | The shared fixture gains `apitest.Options.Frames` and `Options.InternalHost` | Test fixture fields, zero by default | |
+| 22 | 32 | Spec: `run` starts `go frames.Probe(...)` inline | A function `probeFrames(ctx, platform)`, gated on `wiring.FramesOn` | Testable without a running gateway | |
+| 22 | 32 | Spec row "Tool to scope": every scope through the real mount | `read` and `read-write` through the real fixture; `propose` through `mountFrames` with a test `Authenticator` and a stub broker | The real gateway does not issue a propose app token | |
+| 22 | 32 | Docs updated: two contracts.md entries and one patterns.md heading | Also the consumer lines of the `AgentRequest`, `RequireAgentToken` and Frames tool-error entries, which still said "a later slice" | They now name the consumer that exists | |

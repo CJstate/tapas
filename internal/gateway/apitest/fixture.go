@@ -197,6 +197,10 @@ type Options struct {
 	// AgentTokenServices are the services the broker lists with
 	// AgentTokens; nil lists AgentTokensService alone.
 	AgentTokenServices []agenttoken.Service
+	// Frames is Config.Frames, the frames section (defaults not applied).
+	Frames config.FramesCfg
+	// InternalHost is Config.InternalHost, the host pods call the gateway at.
+	InternalHost string
 }
 
 // AgentTokensService is the one service a fixture's broker lists: Frames,
@@ -355,7 +359,7 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		NetworkPolicy: policy, Engines: o.Engines, ContainerImages: o.Images, Ready: o.Ready, PreviewsEnabled: o.Previews, Thumbnails: o.Thumbnails, PreviewsMaxPerApp: o.PreviewsMax, CodeHosts: o.CodeHosts, Backups: o.Backups,
 		Environments: o.Environments, PublicHost: o.PublicHost, PixiImage: o.PixiImage, LockAgents: o.LockAgents,
 		TrustedAgents: !o.NoTrustedAgents, DeviceLoginOff: o.NoDeviceLogin,
-		AgentTokens: broker,
+		AgentTokens: broker, Frames: o.Frames, InternalHost: o.InternalHost,
 	})
 	return &Fixture{AI: live, T: t, Client: c, Db: db, People: people, Store: sessions, Tokens: tokens, Srv: srv, Revalidator: rv, AgentTokens: broker, secure: o.Urls.SecureCookies(o.Secure)}
 }

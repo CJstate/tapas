@@ -35,6 +35,7 @@ import (
 	"github.com/nebari-dev/javo/internal/ext/exposure"
 	"github.com/nebari-dev/javo/internal/ext/placement"
 	"github.com/nebari-dev/javo/internal/files"
+	"github.com/nebari-dev/javo/internal/frames"
 	"github.com/nebari-dev/javo/internal/gateway/admin"
 	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apps"
@@ -110,6 +111,8 @@ type Config struct {
 	// AgentTokens is the agent token broker; nil while agentTokens.enabled
 	// is off, and then no sign-in collects an offline token.
 	AgentTokens *agenttoken.Broker
+	// Frames is the frames section, defaults applied.
+	Frames config.FramesCfg
 	// Revalidator asks providers whether a signed-in person is still valid.
 	// Share the one given to proxy.New; nil builds one from Providers.
 	Revalidator *authn.Revalidator
@@ -188,7 +191,7 @@ type Config struct {
 	// InternalHost is the gateway's Service host inside the cluster (such as
 	// javo-gateway.javo-system.svc): pods call the API there, since the
 	// public address may not be reachable from them. It serves /api/ as the
-	// UI host does; browsers cannot reach it.
+	// UI host does, and the Frames endpoint; browsers cannot reach it.
 	InternalHost string
 	// Agent is the admin's agent model ("" while off) and template.
 	Agent apps.AgentConfig
@@ -382,6 +385,11 @@ func NewServer(cfg Config) *Server {
 	if cfg.MCP.Enabled {
 		mountMCP(mux, api.OpenAPI(), ws.DescribeActions(), a.LiveToken, cfg.MCP.PublicURL)
 	}
+	if cfg.Frames.Enabled {
+		// cfg.AgentTokens is nil only in a config Validate refuses; a nil
+		// broker answers ErrOff, which the agent reads as Frames being off.
+		mountFrames(mux, a, cfg.AgentTokens, cfg.Frames)
+	}
 	if !cfg.DeviceLoginOff {
 		mux.Handle("GET "+llmsRoute, noSniff(a.WithOrigin(llmsHandler(cfg.MCP.PublicURL))))
 	}
@@ -498,15 +506,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // forApps is true for a request that arrived on the apps' host. The UI and
-// its API never answer there, so an app cannot be handed the UI's origin. The
-// one exception is the health check: a probe sends the pod's address as Host,
+// its API never answer there, so an app cannot be handed the UI's origin. On
+// the internal host, /api/ and the Frames endpoint (frames.Route, which the
+// agent helper calls) are the gateway's (Q38). The other exception is the
+// health check: a probe sends the pod's address as Host,
 // which is neither host, so /healthz and /readyz are the gateway's unless they name an app.
 func (s *Server) forApps(r *http.Request) bool {
 	if !s.exp.SeparateHost() {
 		return false
 	}
 	_, isApp := s.exp.Match(r)
-	if s.internalHost != "" && strings.HasPrefix(r.URL.Path, "/api/") {
+	if s.internalHost != "" && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == frames.Route) {
 		if h, _, err := net.SplitHostPort(r.Host); (err == nil && strings.EqualFold(h, s.internalHost)) || strings.EqualFold(r.Host, s.internalHost) {
 			return false
 		}

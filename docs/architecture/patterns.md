@@ -129,7 +129,7 @@ The agent token janitor, `agenttoken.Broker.RunJanitor(ctx, first, every)`, take
 
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
 
-### The gateway's internal host (`JAVO_API_URL`, where pods call it) serves `/api/` only; every other path there goes to the app proxy when apps have their own host
-`internal/gateway/server.go:184-188`, `:486-499`
+### The gateway's internal host (`JAVO_API_URL`, where pods call it) serves `/api/` and `frames.Route` only; every other path there goes to the app proxy when apps have their own host
+`internal/gateway/server.go:191-195`, `:507-529`
 
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)

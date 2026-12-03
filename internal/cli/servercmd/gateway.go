@@ -27,6 +27,7 @@ import (
 	"github.com/nebari-dev/javo/internal/core/registry"
 	"github.com/nebari-dev/javo/internal/ext/authprovider"
 	"github.com/nebari-dev/javo/internal/features/authlocal"
+	"github.com/nebari-dev/javo/internal/frames"
 	"github.com/nebari-dev/javo/internal/gateway"
 	"github.com/nebari-dev/javo/internal/gateway/admin"
 	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
@@ -227,6 +228,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 	if mem := wiring.Memory(platform.Memory, on.memoryKey); mem != nil {
 		go func() { _ = memory.Probe(ctx, mem, platform.Memory.URL) }()
 	}
+	probeFrames(ctx, platform)
 	proposals := &plans.Service{DB: db, TTL: platform.Plans.TTL.Duration}
 	go proposals.RunJanitor(ctx, time.Minute)
 	go apps.TrustJanitor{DB: db, Policy: apps.TrustPolicy{Config: platform.Agents.TrustedAllowed(), DB: db}, Now: time.Now}.Run(ctx, time.Minute)
@@ -295,6 +297,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		DeviceLoginOff:  !platform.Auth.DeviceLogin.IsEnabled(),
 		Environments:    wiring.EnvironmentSource(platform),
 		NebiTokens:      nebi,
+		Frames:          platform.Frames,
 	}, platform, sessionsKey, defaultAgentTokenRuns)
 	if err != nil {
 		return err
@@ -325,6 +328,17 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		handler = own.ready(handler)
 	}
 	return serve(ctx, o.listen, own.listener, telemetry.Handler(handler))
+}
+
+// probeFrames checks Frames beside start when Frames is on: frames.ready or
+// frames.unreachable. It never holds start: the check runs on its own, and
+// its client gives up at frames.timeout.
+func probeFrames(ctx context.Context, platform config.Platform) {
+	if !wiring.FramesOn(platform) {
+		return
+	}
+	f := platform.Frames
+	go func() { _ = frames.Probe(ctx, f.URL, &http.Client{Timeout: f.Timeout.Duration}) }()
 }
 
 // agentTokenRuns is when the broker's janitor sweeps and how Purge waits

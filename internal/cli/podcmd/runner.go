@@ -4,7 +4,9 @@ package podcmd
 
 import (
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"github.com/nebari-dev/javo/internal/cli/exitcode"
 	"github.com/nebari-dev/javo/internal/jobs/engine"
 	"github.com/nebari-dev/javo/internal/jobs/runner"
+	"github.com/nebari-dev/javo/internal/pixienv"
 	"github.com/nebari-dev/javo/internal/podspec"
 	"github.com/nebari-dev/javo/internal/reasons"
 	"github.com/nebari-dev/javo/internal/workload"
@@ -62,7 +65,7 @@ func NewRunner(engines *engine.Registry) *cobra.Command {
 	cmd.Flags().StringVar(&termLog, "termination-log", cmp.Or(os.Getenv(workload.EnvTerminationLog), "/dev/termination-log"),
 		"file the executor reads as the termination message (default: $"+workload.EnvTerminationLog+", else the one Kubernetes reads)")
 
-	var to string
+	var to, pixiConfig string
 	install := &cobra.Command{
 		Use:   "install",
 		Short: "Copy this binary to --to (the init container step; the image has no cp)",
@@ -72,10 +75,17 @@ func NewRunner(engines *engine.Registry) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return installBinary(self, to)
+			if err := installBinary(self, to); err != nil {
+				return err
+			}
+			if pixiConfig == "" {
+				return nil
+			}
+			return writePixiConfig(os.Getenv(pixienv.PixiConfigEnv), pixiConfig)
 		},
 	}
 	install.Flags().StringVar(&to, "to", "", "destination path")
+	install.Flags().StringVar(&pixiConfig, "pixi-config", "", "folder to write pixi's config.toml to, from $"+pixienv.PixiConfigEnv+" (base64); none when it is unset")
 	_ = install.MarkFlagRequired("to")
 	cmd.AddCommand(install)
 	return cmd
@@ -85,6 +95,25 @@ func NewRunner(engines *engine.Registry) *cobra.Command {
 // so the failure carries a catalog reason and a code podFailurePolicy maps.
 func specFailed(termLog, message string) error {
 	return exitcode.Error{Code: runner.Fail(termLog, reasons.TemplateInvalid, message)}
+}
+
+// writePixiConfig writes encoded, decoded, to dir/config.toml, readable by
+// every user of the pod; nothing when encoded is empty.
+func writePixiConfig(encoded, dir string) error {
+	if encoded == "" {
+		return nil
+	}
+	conf, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return fmt.Errorf("pixi config in %s: %w", pixienv.PixiConfigEnv, err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("pixi config: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), conf, 0o644); err != nil {
+		return fmt.Errorf("pixi config: %w", err)
+	}
+	return nil
 }
 
 func installBinary(src, dst string) error {

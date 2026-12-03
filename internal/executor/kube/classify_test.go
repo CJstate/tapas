@@ -34,6 +34,15 @@ func TestClassifyPod(t *testing.T) {
 		p.Status.Reason, p.Status.Message = reason, msg
 		return p
 	}
+	// As seen on EKS 1.37: the app exits 0 on the eviction's SIGTERM, the pod
+	// ends Succeeded with no status reason or message, and only the
+	// kubelet's Evicted event says why.
+	succeededAfterEviction := func() *corev1.Pod {
+		return pod(corev1.PodSucceeded, true, false, terminated("app", "Completed", 0, ""))
+	}
+	evictedEvent := func(msg string) []corev1.Event {
+		return []corev1.Event{evAt("Evicted", msg, now)}
+	}
 	rows := []struct {
 		name         string
 		pod          *corev1.Pod
@@ -57,9 +66,25 @@ func TestClassifyPod(t *testing.T) {
 			model.ConditionStarted, reasons.ScratchFull, true, []string{"ephemeral-storage"}},
 		{"evicted for emptyDir size limit", evicted("Evicted", `Usage of EmptyDir volume "scratch" exceeds the limit "20Gi".`), nil,
 			model.ConditionStarted, reasons.ScratchFull, true, []string{`EmptyDir volume "scratch" exceeds the limit "20Gi"`}},
+		{"evicted for the environments volume", evicted("Evicted", `Usage of EmptyDir volume "envs" exceeds the limit "8Gi". `), nil,
+			model.ConditionStarted, reasons.EnvsFull, true, []string{`EmptyDir volume "envs" exceeds the limit "8Gi"`}},
+		{"evicted for a volume only named like envs stays scratch", evicted("Evicted", `Usage of EmptyDir volume "envs-other" exceeds the limit "8Gi". `), nil,
+			model.ConditionStarted, reasons.ScratchFull, true, []string{`EmptyDir volume "envs-other" exceeds the limit "8Gi"`}},
 		{"evicted for container ephemeral limit", evicted("Evicted", "Container app exceeded its local ephemeral storage limit \"20Gi\"."), nil,
 			model.ConditionStarted, reasons.ScratchFull, true, []string{"local ephemeral storage limit"}},
 		{"evicted for memory is not scratch", evicted("Evicted", "The node was low on resource: memory."), nil, "", "", false, nil},
+		{"evicted for the environments volume, told only by the event", succeededAfterEviction(), evictedEvent(`Usage of EmptyDir volume "envs" exceeds the limit "1Gi". `),
+			model.ConditionStarted, reasons.EnvsFull, true, []string{`EmptyDir volume "envs" exceeds the limit "1Gi"`}},
+		{"evicted for scratch, told only by the event", succeededAfterEviction(), evictedEvent(`Usage of EmptyDir volume "scratch" exceeds the limit "20Gi".`),
+			model.ConditionStarted, reasons.ScratchFull, true, []string{`EmptyDir volume "scratch" exceeds the limit "20Gi"`}},
+		{"evicted for memory, told only by the event, is not scratch", pod(corev1.PodSucceeded, true, false), evictedEvent("The node was low on resource: memory."),
+			"", "", false, nil},
+		{"the pod's own eviction reason wins over an event", evicted("Evicted", `Usage of EmptyDir volume "scratch" exceeds the limit "20Gi".`), evictedEvent(`Usage of EmptyDir volume "envs" exceeds the limit "8Gi". `),
+			model.ConditionStarted, reasons.ScratchFull, true, []string{`EmptyDir volume "scratch"`}},
+		{"the newest eviction event is the one read", succeededAfterEviction(), []corev1.Event{
+			evAt("Evicted", `Usage of EmptyDir volume "scratch" exceeds the limit "20Gi".`, now.Add(-time.Hour)),
+			evAt("Evicted", `Usage of EmptyDir volume "envs" exceeds the limit "8Gi". `, now),
+		}, model.ConditionStarted, reasons.EnvsFull, true, []string{`EmptyDir volume "envs"`}},
 		{"group list not enforceable on the node", evicted("SupplementalGroupsPolicyNotSupported", "SupplementalGroupsPolicy=Strict is not supported in this node"), nil,
 			model.ConditionScheduled, reasons.SupplementalGroupsPolicyNotSupported, true, []string{"not supported in this node"}},
 		{"healthy", pod(corev1.PodRunning, true, true), nil, "", "", false, nil},

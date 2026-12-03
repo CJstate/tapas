@@ -8,6 +8,7 @@ import (
 	"github.com/nebari-dev/javo/internal/imageref"
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/naming"
+	"github.com/nebari-dev/javo/internal/pixienv"
 	"github.com/nebari-dev/javo/internal/podfiles"
 	"github.com/nebari-dev/javo/internal/podspec"
 	"github.com/nebari-dev/javo/internal/sizes"
@@ -29,6 +30,8 @@ type Inputs struct {
 	// resources.
 	Size   sizes.Size
 	Images Images
+	// Envs is where the app's environment is installed (pixienv.Options).
+	Envs pixienv.Options
 	// Fingerprint is recorded on the workload.
 	Fingerprint workload.Fingerprint
 

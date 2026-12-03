@@ -275,3 +275,22 @@ func TestTheSandboxHoldsTheNetworkAndTheSecretFiles(t *testing.T) {
 		t.Error("a unit called sandbox was accepted")
 	}
 }
+
+func TestDockerRefusesAConfigMapVolume(t *testing.T) {
+	s := spec()
+	s.Volumes = append(s.Volumes, workload.Volume{Name: "trust", ConfigMap: &workload.ConfigMapFiles{Name: "nebari-trust-bundle", Keys: []string{"ca-certificates.crt"}}})
+	for _, tc := range []struct {
+		name string
+		run  func() error
+	}{
+		{"a container", func() error { _, err := ContainerBody(s, s.Main, inputs()); return err }},
+		{"the sandbox", func() error { _, err := SandboxBody(s, Tool{}, ""); return err }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.run()
+			if err == nil || !strings.Contains(err.Error(), `"trust"`) {
+				t.Fatalf("err = %v, want a refusal naming the volume trust", err)
+			}
+		})
+	}
+}

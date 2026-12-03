@@ -26,6 +26,7 @@ import (
 	"github.com/nebari-dev/javo/internal/imageref"
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/netprobe"
+	"github.com/nebari-dev/javo/internal/pixienv"
 	"github.com/nebari-dev/javo/internal/podspec"
 	"github.com/nebari-dev/javo/internal/reasons"
 	"github.com/nebari-dev/javo/internal/secrets"
@@ -97,6 +98,9 @@ type Reconciler struct {
 	// PixiImage installs the environment of an app that runs in one
 	// (internal/pixienv). Required when any app names an environment.
 	PixiImage string
+	// Envs is where and how those environments are installed (Options of
+	// internal/pixienv); the zero value installs them in the home.
+	Envs pixienv.Options
 	// AgentModel is the admin's model for coding-agent apps in force
 	// (config.AICfg.AgentModel of the AI settings in force, read at each
 	// pod build); "" while it is off, and nil is always off. Then an agent
@@ -465,6 +469,7 @@ func (r *Reconciler) run(ctx context.Context, p *pass) (verdict, error) {
 	in := Inputs{
 		App: app, Template: tpl, Layout: p.layout, Size: size, Fingerprint: built,
 		Images:    Images{Clone: r.CloneImage, Runner: r.RunnerImage, Pixi: r.PixiImage, GitConfig: r.CloneGitConfig, AllowedRegistries: r.AllowedRegistries, LockAgents: r.LockAgents},
+		Envs:      r.Envs,
 		APIAccess: access, HasToken: hasToken, APIURL: r.APIURL, APIInternalURL: r.APIInternalURL,
 		GitHolder: p.gitHolder, GitGen: p.gitGen, Secrets: appSecrets, Agent: agent, Maker: p.maker,
 		Port: port,

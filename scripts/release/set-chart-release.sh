@@ -4,7 +4,7 @@
 # <version> and <digest> (the chart then pulls repository@digest). Fails if a
 # line it must change is not where it expects, so a reshaped values.yaml cannot
 # ship a chart without its image digest. Used by
-# .github/workflows/release.yaml.
+# .github/workflows/release.yaml and branch-image.yml.
 #
 # Usage: scripts/release/set-chart-release.sh <chart-dir> <version> <repository> <digest>
 set -eu
@@ -14,9 +14,17 @@ version=${2:?version (X.Y.Z)}
 repository=${3:?image repository}
 digest=${4:?image digest (sha256:...)}
 
-case "$version" in
-  *[!0-9.]* | .* | *. | *..*) echo "version must be X.Y.Z, got $version" >&2; exit 1 ;;
+# X.Y.Z, or X.Y.Z-<pre-release> for a branch build (letters, digits, dots
+# and hyphens: an OCI tag cannot hold semver's +).
+core=${version%%-*}
+case "$core" in
+  *[!0-9.]* | .* | *. | *..* | "") echo "version must be X.Y.Z or X.Y.Z-<pre-release>, got $version" >&2; exit 1 ;;
 esac
+if [ "$core" != "$version" ]; then
+  case "${version#*-}" in
+    "" | *[!0-9A-Za-z.-]* | .* | *. | *..*) echo "version must be X.Y.Z or X.Y.Z-<pre-release>, got $version" >&2; exit 1 ;;
+  esac
+fi
 case "$digest" in
   sha256:*) ;;
   *) echo "digest must start with sha256:, got $digest" >&2; exit 1 ;;

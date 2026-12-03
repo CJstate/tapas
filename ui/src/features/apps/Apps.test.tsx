@@ -131,13 +131,13 @@ describe('Apps', () => {
     expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
   })
 
-  it('has a single New app control, the one in the top bar', async () => {
+  it('has a single New app control, at the head of the page', async () => {
     mockApi({ 'GET /api/me': { body: me }, 'GET /api/workspaces': { body: { items: [] } } })
     renderApp('/apps')
     await screen.findByRole('heading', { name: 'No apps yet' })
     const controls = screen.queryAllByRole('button', { name: 'New app' })
     expect(controls).toHaveLength(1)
-    expect(controls[0].closest('header')).toBeTruthy()
+    expect(controls[0].closest('.page-head')).toBeTruthy()
   })
 
   it('shows an empty state that leads to creating the first app', async () => {

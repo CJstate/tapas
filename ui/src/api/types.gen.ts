@@ -2430,6 +2430,7 @@ export type Workspace = {
     idleStopMinutes: number;
     image: string;
     kind: string;
+    lastActiveAt?: string;
     name: string;
     phase: string;
     port: number;
@@ -2655,6 +2656,7 @@ export type WorkspaceWritable = {
     idleStopMinutes: number;
     image: string;
     kind: string;
+    lastActiveAt?: string;
     name: string;
     phase: string;
     port: number;

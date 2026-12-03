@@ -1,34 +1,34 @@
-import { Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { House, LayoutGrid, Menu, PanelLeft, Plus, Settings } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { CommandPalette } from '../features/palette/CommandPalette'
 import { Banner } from '../components/Banner'
-import { Button } from '../components/Button'
-import { PART_ICONS } from '../components/Section'
 import { useIdpOutage } from '../lib/idp'
-import { ThemeSwitch } from '../components/ThemeSwitch'
 import { UserMenu } from './UserMenu'
 import { features, type NavEntry } from '../features'
-import { useLogout, useMe, useServerInfo, useWarmHome } from '../lib/queries'
-import { buildLink } from '../lib/github'
+import { useLogout, useMe, useWarmHome } from '../lib/queries'
 import { SlidingNav } from './NavHover'
 import { readStored, writeStored } from '../lib/storage'
 import { useAttention } from '../features/apps/Attention'
-import { isChatPath, useChatTitle } from '../features/chat/shell'
-
-// Past conversations load with the chat, not the shell.
-const ChatHistory = lazy(() => import('../features/chat/ChatHistory'))
+import { useChatStatus } from '../features/chat/queries'
+import { isChatPath } from '../features/chat/shell'
 
 const SIDEBAR_KEY = 'javo.sidebar'
 
 const noCount = () => 0
+
+/** The features' sidebar items: Workflows above Apps, the rest below it. */
+const navs = features.flatMap((f) => (f.nav ? [f.nav] : []))
+
+/** The stroke of the sidebar's icons: the design's 1.33px line at 20px, in lucide's 24px grid. */
+const STROKE = 1.6
 
 /** A sidebar item, with the count of what waits there when it has one. */
 function CountedNavLink({ to, label, icon: Icon, count, end }: Omit<NavEntry, 'useCount'> & { count: number; end?: boolean }) {
   const name = count > 0 ? `${label}, ${count} waiting` : label
   return (
     <NavLink to={to} end={end} aria-label={name} title={name}>
-      <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+      <Icon size={20} strokeWidth={STROKE} aria-hidden="true" />
       <span className="lbl">{label}</span>
       {count > 0 && (
         <span className="nav-count" aria-hidden="true">
@@ -46,7 +46,7 @@ function FeatureNavLink({ entry: { useCount = noCount, ...entry } }: { entry: Na
 
 /** Apps in the sidebar, with how many apps and other items need the person: failures are seen on sign-in. */
 function AppsNavLink() {
-  return <CountedNavLink to="/apps" end label="Apps" icon={PART_ICONS.apps} count={useAttention().length} />
+  return <CountedNavLink to="/apps" end label="Apps" icon={LayoutGrid} count={useAttention().length} />
 }
 
 export function AppShell() {
@@ -56,8 +56,6 @@ export function AppShell() {
   // Signed in: the file picker may be opened any moment.
   useWarmHome(!!me)
   const idpOutage = useIdpOutage()
-  const info = useServerInfo().data
-  const build = info?.version ? buildLink(info) : null
   // A local account has no display name: it goes by its username, with no second line.
   const name = me ? me.displayName || me.username : ''
   const detail = me?.displayName && me.displayName !== me.username ? me.username : undefined
@@ -66,14 +64,14 @@ export function AppShell() {
     setCollapsed(!collapsed)
     writeStored(SIDEBAR_KEY, collapsed ? 'open' : 'collapsed')
   }
-  const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose
   // On small screens the sidebar is a drawer behind the menu button; a
   // choice, Escape or the backdrop closes it.
   const [navOpen, setNavOpen] = useState(false)
   const { pathname } = useLocation()
-  // Home is the chat: a slim header with New chat, the conversation's title and the profile menu.
+  // The chat's page fills the height, with its composer at the foot.
   const chat = isChatPath(pathname)
-  const chatTitle = useChatTitle()
+  // New starts a chat, for whoever has one.
+  const hasChat = useChatStatus().data?.enabled === true
   useEffect(() => {
     setNavOpen(false)
   }, [pathname])
@@ -103,72 +101,49 @@ export function AppShell() {
             aria-expanded={!collapsed}
             onClick={toggle}
           >
-            <ToggleIcon size={20} strokeWidth={1.75} aria-hidden="true" />
+            <PanelLeft size={20} strokeWidth={STROKE} aria-hidden="true" />
           </button>
         </div>
         <SlidingNav className="nav nav-primary" label="Main">
           <NavLink to="/" end aria-label="Home" title="Home">
-            <PART_ICONS.home size={20} strokeWidth={1.75} aria-hidden="true" />
+            <House size={20} strokeWidth={STROKE} aria-hidden="true" />
             <span className="lbl">Home</span>
           </NavLink>
+          {hasChat && (
+            <NavLink to="/chat" end aria-label="New chat" title="New chat">
+              <Plus size={20} strokeWidth={STROKE} aria-hidden="true" />
+              <span className="lbl">New</span>
+            </NavLink>
+          )}
           <CommandPalette />
           <hr className="side-divider" />
+          {navs.filter((e) => e.first).map((entry) => (
+            <FeatureNavLink key={entry.to} entry={entry} />
+          ))}
           <AppsNavLink />
-          <NavLink to="/templates" aria-label="Templates" title="Templates">
-            <PART_ICONS.templates size={20} strokeWidth={1.75} aria-hidden="true" />
-            <span className="lbl">Templates</span>
-          </NavLink>
-          {features.flatMap((f) => (f.nav ? [f.nav] : [])).map((entry) => (
+          {navs.filter((e) => !e.first).map((entry) => (
             <FeatureNavLink key={entry.to} entry={entry} />
           ))}
         </SlidingNav>
-        {build && (
-          <a className="side-version" href={build.href} target="_blank" rel="noopener noreferrer" title="This build on GitHub">
-            {build.label}
-          </a>
-        )}
         <SlidingNav className="nav nav-foot" label="Settings and help">
-          <NavLink to="/settings" aria-label="Settings" title="Settings">
-            <PART_ICONS.settings size={16} strokeWidth={1.75} aria-hidden="true" />
-          </NavLink>
+            <NavLink to="/settings" aria-label="Settings" title="Settings">
+              <Settings size={20} strokeWidth={STROKE} aria-hidden="true" />
+            </NavLink>
         </SlidingNav>
       </aside>
       {navOpen && <div className="nav-backdrop" data-testid="nav-backdrop" aria-hidden="true" onClick={() => setNavOpen(false)} />}
       <div className="app-col">
-        <header className={chat ? 'top top-chat' : 'top'}>
-          <button
-            type="button"
-            className="icon-btn menu-btn"
-            aria-label="Open menu"
-            aria-controls="side-nav"
-            aria-expanded={navOpen}
-            onClick={() => setNavOpen(!navOpen)}
-          >
-            <Menu size={20} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-          {chat && (
-            <>
-              <Link to="/" className="btn sm chat-new">
-                <SquarePen size={16} aria-hidden="true" />
-                New chat
-              </Link>
-              <Suspense fallback={null}>
-                <ChatHistory />
-              </Suspense>
-              {chatTitle && <span className="chat-title one-line">{chatTitle}</span>}
-            </>
-          )}
-          <div className="top-actions">
-            {!chat && (
-              <>
-                <ThemeSwitch />
-                <Button variant="primary" icon={Plus} className="new-app" aria-label="New app" onClick={() => navigate('/apps/new')}>
-                  <span className="new-app-label">New app</span>
-                </Button>
-              </>
-            )}
-          </div>
-        </header>
+        {/* No top bar: on phones the sidebar opens from this button in the corner. */}
+        <button
+          type="button"
+          className="icon-btn menu-btn"
+          aria-label="Open menu"
+          aria-controls="side-nav"
+          aria-expanded={navOpen}
+          onClick={() => setNavOpen(!navOpen)}
+        >
+          <Menu size={20} strokeWidth={1.75} aria-hidden="true" />
+        </button>
         {idpOutage && (
           <div className="idp-banner">
             <Banner tone="warn" title={idpOutage} />

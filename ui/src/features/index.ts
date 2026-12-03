@@ -4,6 +4,7 @@ import { approvalsFeature } from './approvals'
 import { chatFeature } from './chat'
 import { deviceFeature } from './device'
 import { filesFeature } from './files'
+import { homeFeature } from './home'
 import { jobsFeature } from './jobs'
 import { terminalFeature } from './terminal'
 
@@ -13,6 +14,8 @@ export interface NavEntry {
   icon: LucideIcon
   /** A hook: how many things wait there, shown as a count beside the label. */
   useCount?: () => number
+  /** Listed above Apps; the rest come after it. */
+  first?: boolean
 }
 
 /** One line of the Apps page's "Needs your attention", whichever feature it comes from. */
@@ -35,7 +38,7 @@ export interface FeatureModule {
 }
 
 /** Static: a feature exists in the UI when it is listed here. */
-export const features: FeatureModule[] = [chatFeature, jobsFeature, filesFeature, terminalFeature, approvalsFeature, deviceFeature]
+export const features: FeatureModule[] = [homeFeature, chatFeature, jobsFeature, filesFeature, terminalFeature, approvalsFeature, deviceFeature]
 
 export function useFeatureAttention(): AttentionEntry[] {
   return features.flatMap((f) => f.useAttention?.() ?? [])

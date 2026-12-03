@@ -237,7 +237,7 @@ export function JobDetail() {
   return (
     <>
       <nav className="crumbs" aria-label="Breadcrumbs">
-        <Link to="/jobs">Jobs</Link> / {job.displayName}
+        <Link to="/jobs">Workflows</Link> / {job.displayName}
       </nav>
       <div className="dhead">
         <KindLogo kind={engineKind(job.engine)} big />

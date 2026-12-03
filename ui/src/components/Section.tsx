@@ -70,6 +70,7 @@ export const PART_ICONS = {
   sharing: Users,
   private: Lock,
   // Settings and admin.
+  general: SlidersHorizontal,
   tokens: KeyRound,
   secrets: LockKeyhole,
   usage: ChartColumn,

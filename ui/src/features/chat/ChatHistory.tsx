@@ -1,4 +1,4 @@
-// Past conversations: a sheet from the chat's header, newest first, each
+// Past conversations: a sheet from a button in the chat's corner, newest first, each
 // one a link that reopens it. Pi keeps them in the person's chat app, so
 // the app must run to list them; a stopped app says so and starts on ask.
 import { History } from 'lucide-react'

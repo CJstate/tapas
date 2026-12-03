@@ -20,6 +20,12 @@
   --greet-from:#8498f8; --greet-to:#081860;
   /* The soft blue glow behind the Hub page. */
   --bg-wash:radial-gradient(ellipse 70% 55% at 50% 30%,#eef2fd,transparent 70%);
+  /* Home: the greeting over the painting, and the drawings on the starter ideas. */
+  --hero-greet:#abc4fe; --hero-text:#ffffff;
+  --hero-shade:linear-gradient(to top right,rgba(0,0,0,.55),rgba(0,0,0,.18) 45%,transparent 70%);
+  --tile-border:#e3e7f1;
+  --starter-violet:#e9e7ff; --starter-violet-soft:#f7f6ff; --starter-violet-ink:#5c4fc5; --starter-violet-line:#b7b1dc;
+  --starter-green:#e0f1ea; --starter-green-ink:#28725f; --starter-green-line:#a0ccba;
   /* Ink fills primary controls (bg/brand). It follows the accent, so a runtime accent from /api/branding recolors them too. */
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#dfe2ea; --key-hi:rgba(255,255,255,.9);
   --accent:#022791; --accent-soft:#e7ecfc; --accent-text:#022791;
@@ -53,6 +59,11 @@
   --text:#edf1ff; --text-body:#c5cce0; --text-2:#9aa3bf; --text-3:#8c96b3; --display-text:#d3dbfc;
   --greet-from:#9db3ff; --greet-to:#edf1ff;
   --bg-wash:radial-gradient(ellipse 70% 55% at 50% 30%,#101a36,transparent 70%);
+  --hero-greet:#abc4fe; --hero-text:#ffffff;
+  --hero-shade:linear-gradient(to top right,rgba(0,0,0,.55),rgba(0,0,0,.18) 45%,transparent 70%);
+  --tile-border:var(--border);
+  --starter-violet:#211c47; --starter-violet-soft:#2b255c; --starter-violet-ink:#b3abff; --starter-violet-line:#5c4fc5;
+  --starter-green:#0f2a22; --starter-green-ink:#7fd8b8; --starter-green-line:#2e6b58;
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#04060c; --key-hi:rgba(255,255,255,.05);
   --accent:#4569e5; --accent-soft:#1b2959; --accent-text:#9db3ff;
   --hover-ink:rgba(255,255,255,.08);
@@ -70,6 +81,11 @@
   --text:#edf1ff; --text-body:#c5cce0; --text-2:#9aa3bf; --text-3:#8c96b3; --display-text:#d3dbfc;
   --greet-from:#9db3ff; --greet-to:#edf1ff;
   --bg-wash:radial-gradient(ellipse 70% 55% at 50% 30%,#101a36,transparent 70%);
+  --hero-greet:#abc4fe; --hero-text:#ffffff;
+  --hero-shade:linear-gradient(to top right,rgba(0,0,0,.55),rgba(0,0,0,.18) 45%,transparent 70%);
+  --tile-border:var(--border);
+  --starter-violet:#211c47; --starter-violet-soft:#2b255c; --starter-violet-ink:#b3abff; --starter-violet-line:#5c4fc5;
+  --starter-green:#0f2a22; --starter-green-ink:#7fd8b8; --starter-green-line:#2e6b58;
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#04060c; --key-hi:rgba(255,255,255,.05);
   --accent:#4569e5; --accent-soft:#1b2959; --accent-text:#9db3ff;
   --hover-ink:rgba(255,255,255,.08);

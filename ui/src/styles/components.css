@@ -44,8 +44,7 @@
 .nav a.active{background:var(--accent-soft);color:var(--text)}
 .nav a.active svg{color:var(--text)}
 .nav-foot{margin-top:auto;align-self:flex-start}
-.nav.nav-foot a{width:auto;padding:6px 8px;border-radius:var(--radius-md)}
-.nav.nav-foot a svg{width:16px;height:16px}
+.nav.nav-foot a{width:36px;height:36px;padding:8px;border-radius:var(--radius-lg)}
 .nav-sec{font-size:var(--fs-2xs);font-family:var(--font-meta);font-weight:400;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);padding:16px 12px 6px}
 /* The icon rail: 36px items in a 64px column, the avatar above the toggle. Wide screens only: on phones the sidebar is a drawer, always labeled. */
 @media (min-width:761px){

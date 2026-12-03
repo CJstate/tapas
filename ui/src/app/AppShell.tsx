@@ -1,4 +1,4 @@
-import { FileText, House, Menu, PanelLeft, Plus, Settings } from 'lucide-react'
+import { House, LayoutGrid, Menu, PanelLeft, Plus, Settings } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { CommandPalette } from '../features/palette/CommandPalette'
@@ -46,7 +46,7 @@ function FeatureNavLink({ entry: { useCount = noCount, ...entry } }: { entry: Na
 
 /** Apps in the sidebar, with how many apps and other items need the person: failures are seen on sign-in. */
 function AppsNavLink() {
-  return <CountedNavLink to="/apps" end label="Apps" icon={FileText} count={useAttention().length} />
+  return <CountedNavLink to="/apps" end label="Apps" icon={LayoutGrid} count={useAttention().length} />
 }
 
 export function AppShell() {
@@ -127,7 +127,7 @@ export function AppShell() {
         </SlidingNav>
         <SlidingNav className="nav nav-foot" label="Settings and help">
             <NavLink to="/settings" aria-label="Settings" title="Settings">
-              <Settings size={16} strokeWidth={STROKE} aria-hidden="true" />
+              <Settings size={20} strokeWidth={STROKE} aria-hidden="true" />
             </NavLink>
         </SlidingNav>
       </aside>

@@ -882,6 +882,19 @@ st.line_chart(df, x="month", y="revenue")
 | pixi.toml | 2 |
 `
 
+// Reasoning as pi writes it: several paragraphs, a list, a long path and a code block.
+const CHAT_REASONING = `The user wants a chart of sales.csv by month. Look at the columns first, then pick a chart that fits.
+
+- The file sits at /home/jovyan/projects/quarterly-reporting/data/exports/2026/sales-by-region-and-month.csv
+- A line chart works if there is one value per month; a bar chart if months repeat across regions.
+
+\`\`\`python
+df = pd.read_csv("/home/jovyan/projects/quarterly-reporting/data/exports/2026/sales-by-region-and-month.csv", parse_dates=["month"])
+df.groupby("month")["revenue"].sum().plot()
+\`\`\`
+
+Then write app.py and a pixi.toml so it runs as a Streamlit app.`
+
 const chatHistory = [
   { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Chart sales.csv by month' }] },
   {
@@ -889,8 +902,8 @@ const chatHistory = [
     role: 'assistant',
     parts: [
       { type: 'step-start' },
-      { type: 'reasoning', text: 'Look at the columns first.', state: 'done' },
-      { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: 'month,revenue\n2026-01,120\n2026-02,135' }] } },
+      { type: 'reasoning', text: CHAT_REASONING, state: 'done' },
+      { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: 'month,region,revenue,units,average_order_value,returning_customer_share,notes\n2026-01,north-america-east,120,48,2.50,0.41,first month after the price change on the annual plan\n2026-02,north-america-east,135,52,2.60,0.44,' }] } },
       { type: 'text', text: CHAT_MARKDOWN, state: 'done' },
     ],
   },
@@ -903,7 +916,7 @@ function chatReply(): Response {
     { type: 'start', messageId: id },
     { type: 'start-step' },
     { type: 'reasoning-start', id: 'r1' },
-    { type: 'reasoning-delta', id: 'r1', delta: 'Look at the columns first.' },
+    ...CHAT_REASONING.split(/(?<=\s)/).map((w) => ({ type: 'reasoning-delta', id: 'r1', delta: w })),
     { type: 'reasoning-end', id: 'r1' },
     { type: 'tool-input-available', toolCallId: `${id}-c1`, toolName: 'read', input: { path: 'sales.csv' }, dynamic: true },
     { type: 'tool-output-available', toolCallId: `${id}-c1`, output: { content: [{ type: 'text', text: 'month,revenue\n2026-01,120' }] }, dynamic: true },

@@ -7,6 +7,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/nebari-dev/javo/internal/model"
+	"github.com/nebari-dev/javo/internal/pixienv"
 	"github.com/nebari-dev/javo/internal/podspec"
 	"github.com/nebari-dev/javo/internal/storage/podstorage"
 	"github.com/nebari-dev/javo/internal/workload"
@@ -44,6 +45,28 @@ func TestScratchIsNodeLocalAndSafeToEvict(t *testing.T) {
 		if v.EmptyDir == nil || v.EmptyDir.SizeLimit == nil || v.EmptyDir.SizeLimit.Cmp(resource.MustParse("20Gi")) != 0 {
 			t.Errorf("%s volume = %+v", v.Name, v)
 		}
+	}
+}
+
+func TestEvictableListsTheLocalVolumesItHas(t *testing.T) {
+	limit := resource.MustParse("8Gi")
+	tests := []struct {
+		name    string
+		volumes []workload.Volume
+		want    string
+	}{
+		{"scratch and tmp only", nil, "scratch,tmp"},
+		{"with the node's environments", []workload.Volume{{Name: pixienv.EnvsVolume, Limit: &limit}}, "scratch,tmp,envs"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := workload.Spec{Ref: workload.Ref{Owner: "alice"}, Main: workload.Unit{Name: workload.MainUnit}}
+			podstorage.Build("alice", podstorage.Input{}).AddTo(&s)
+			s.Volumes = append(s.Volumes, tc.volumes...)
+			if got := Render(s, podspec.Isolation{}).Annotations[SafeToEvictAnnotation]; got != tc.want {
+				t.Errorf("safe-to-evict = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

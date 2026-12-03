@@ -267,6 +267,25 @@ func TestAnAdminRefreshesToolsWithTheirOwnConnection(t *testing.T) {
 	}
 }
 
+// A refresh the connector refuses answers 502 and logs why, so an admin
+// can find the cause.
+func TestARefreshTheConnectorRefusesIsLogged(t *testing.T) {
+	f := newOAuthFixture(t)
+	logs := apitest.CaptureLogs(t)
+	id := f.create(t)
+	admin := f.Session(apitest.AdminID, "javo-admins", "sales")
+	if w := f.Do("POST", "/api/connectors/oauth/complete", f.start(t, "/api/connectors/"+id+"/connect", admin), admin); w.Code != http.StatusOK {
+		t.Fatalf("complete: %d %s", w.Code, w.Body)
+	}
+	f.mcp.Unauthorized(true)
+	if w := f.Do("POST", "/api/admin/connectors/"+id+"/tools/refresh", "", admin); w.Code != http.StatusBadGateway {
+		t.Fatalf("refresh: %d %s", w.Code, w.Body)
+	}
+	if out := logs.String(); !strings.Contains(out, "list a connector's tools") || !strings.Contains(out, "connector=fake") {
+		t.Fatalf("logs:\n%s", out)
+	}
+}
+
 // Deleting a connector revokes and deletes what people connected.
 func TestDeletingAConnectorRevokesItsConnections(t *testing.T) {
 	t.Parallel()

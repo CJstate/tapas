@@ -506,6 +506,21 @@ func TestTheInternalHostServesTheFramesEndpoint(t *testing.T) {
 	}
 }
 
+// The internal host serves /mcp as the gateway's, like /api/: a coding
+// agent's helper reaches its owner's connectors there. Other paths stay
+// the apps'.
+func TestTheInternalHostServesMCP(t *testing.T) {
+	t.Parallel()
+	f := newApps(t, pathURLs, model.AccessRestricted, salesApp(nil))
+	w := f.serve(f.srv, "POST", "http://javo-gateway.javo-system.svc/mcp")
+	if strings.Contains(w.Body.String(), "No app with that name") {
+		t.Fatalf("internal host /mcp went to the apps: %d %s %s", w.Code, w.Header().Get("Content-Type"), w.Body)
+	}
+	if w := f.serve(f.srv, "GET", "http://javo-gateway.javo-system.svc/mcpx"); !strings.Contains(w.Body.String(), "No app with that name") {
+		t.Fatalf("internal host /mcpx: %d %s", w.Code, w.Body)
+	}
+}
+
 // A kubelet probe sends the pod's address as Host, not either configured host.
 func TestHealthzAnswersWhateverHostTheProbeSends(t *testing.T) {
 	t.Parallel()

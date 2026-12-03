@@ -141,9 +141,10 @@ type Mount struct {
 	ReadOnly              bool
 }
 
-// Volume is files units can mount. Of its three kinds, storage has a
-// Source, values of a bundle have Secret, and the rest is an empty folder
-// that lasts as long as the workload.
+// Volume is files units can mount. Of its four kinds, storage has a
+// Source, values of a bundle have Secret, keys of a ConfigMap have
+// ConfigMap, and the rest is an empty folder that lasts as long as the
+// workload.
 type Volume struct {
 	Name string
 	// Source is what the storage provider calls a person's home or a group
@@ -154,6 +155,19 @@ type Volume struct {
 	Limit *resource.Quantity
 	// Secret makes the volume files holding values of a bundle.
 	Secret *SecretFiles
+	// ConfigMap makes the volume files holding keys of a ConfigMap. Only
+	// Kubernetes has ConfigMaps: the other executors refuse it.
+	ConfigMap *ConfigMapFiles
+}
+
+// ConfigMapFiles are keys of one ConfigMap as files, each named after its
+// key.
+type ConfigMapFiles struct {
+	Name string
+	Keys []string
+	// Optional starts the workload without the files while the ConfigMap
+	// does not exist yet.
+	Optional bool
 }
 
 // SecretFiles are values of one bundle as files, each named after its key.

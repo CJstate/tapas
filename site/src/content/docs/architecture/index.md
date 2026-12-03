@@ -32,6 +32,7 @@ Solid arrows are always there; dotted ones only when that feature is on.
 - **Nebi** (optional): where people keep shared pixi environments.
 - **S3 bucket** (optional): where backups go, as restic repositories.
 - **mem0** (optional): the mem0 pack, which keeps memory for people's agents. The gateway reads its key and talks to it over the cluster network.
+- **Connectors** (optional): vendors' MCP servers (Slack, GitHub and others) and their OAuth authorization servers, or MCP servers inside the cluster. The gateway signs each person in to them, keeps their tokens and forwards their agents' tool calls. Each call is first checked against Rego rules read from a mounted directory (a ConfigMap in the chart) and reloaded when it changes; see [Connector policy](/admin/connector-policy/).
 - **AI model** (optional): an OpenAI-compatible server or Anthropic, for Ask AI.
 - **Git hosts**: apps can run from a repository; GitHub pull requests can get preview apps.
 
@@ -45,6 +46,19 @@ Solid arrows are always there; dotted ones only when that feature is on.
 Apps have no login of their own. The NetworkPolicy the controller keeps in every apps namespace lets in only the gateway's pods, so the proxy is the only way in. Every 6 hours (and at start) the controller starts two small probe pods to check that the cluster really enforces it.
 
 A second policy, `limit-egress`, lets app and job pods reach the public internet but, inside the cluster, only DNS, the gateway's HTTP port and their own namespace: not other namespaces' pods, private or reserved addresses, the nodes' own addresses or the cloud metadata addresses (and, if `networkPolicy.egress.allowCIDRs` is set, nothing not listed). ValidatingAdmissionPolicies (Kubernetes 1.30+, required) let the controller's account create, bind roles in and change labels of only the namespaces it manages (see [Configuration](/admin/configuration/#security-defaults-to-keep)).
+
+## How chat reaches pi
+
+Chat with pi runs in the person's own chat app, an app of the `chat` template (kind `chat`, private, never shared, hidden from New app). Home in the web UI creates the app, or starts it, on the person's first message; the gateway never does. `GET /api/chat/status` tells the UI whether the person may chat (`chat.enabled` and the template's allowed users and groups) and the state of their chat app.
+
+1. The browser, or anything with the person's own API token, calls `/api/chat`. The gateway refuses an app's or a job's token.
+2. The gateway finds the caller's running chat app among their own apps. The request names a conversation, never an app or an owner, so it cannot reach another person's chat.
+3. It calls the app's server, `javo chat-bridge`, at the app's address. The app proxy sets a header on what it forwards to the app's own address (`/u/<owner>/<app>/`), and the bridge refuses those, so the gateway's API is the only way in.
+4. The bridge starts pi in RPC mode (`pi --mode rpc`) for each conversation in use, at most four at once, and stops one unused for 10 minutes. A conversation is a pi session, so the browser sends only the new message and history is read back from pi.
+5. The bridge turns pi's events into the AI SDK's UI message stream: text, reasoning, tool calls and their results, steps, and a finish with the token counts. Pi's system prompt and the usage block it repeats on every event are left out.
+6. The gateway passes the stream on one event at a time, each a JSON object of a known type, with its own content type. The app runs code as its owner, so nothing else it sends reaches the browser.
+
+The model setup is the pi template's: the key stays in the helper sidecar, and pi's container has none. The bridge logs a request's route and conversation, never a prompt or a reply. Pi's dialogs (an extension asking a question) are answered as canceled, and a message sent while a reply streams is refused.
 
 ## How an app is created
 
@@ -60,7 +74,7 @@ A second policy, `limit-egress`, lets app and job pods reach the public internet
    - `javo-files` copies the platform's files (start-up script, samples, bundled environments) out of the `javo` image, and `pod-user` writes a passwd entry for the person's uid;
    - `sample-dir` and `sample-copy` copy the template's sample into the home without overwriting edits;
    - `nebi-cli` copies the nebi command in (with Nebi on);
-   - `env-tools` and `env-install` run `pixi install --frozen` into `~/.javo/envs/<hash>` in the home. The first start installs; every later start of any app or job with the same files reuses it.
+   - `env-tools` and `env-install` run `pixi install --frozen` into `~/.javo/envs/<hash>` in the home. With the default `environments.location: home`, the first start installs and every later start of any app or job with the same files reuses it. With `node` the install goes to a volume on the node (`/opt/envs`) and happens again at every start.
 7. **The app starts** in its image (the upstream pixi image for most templates, the Rocker image for RStudio, nginx for static sites), and its readiness probe checks it answers (an HTTP GET, or a TCP connect for an app that brings its own image).
 8. **Status.** The controller watches the pod and writes each step into the app row. The UI shows them as **Find a machine, Attach your home folder, Download the image, Set up the environment, Start the app, Check it answers** (and Build the site when there is one). For the home, environment, build and start steps it streams the containers' own output live from `GET /api/workspaces/<name>/steps/<step>/log`, which the gateway reads from the Kubernetes pod logs.
 9. **Open.** Once the app is ready, Open takes the person to the app's address and the gateway proxy serves it, as described above.

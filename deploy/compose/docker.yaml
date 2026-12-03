@@ -67,6 +67,7 @@ services:
       - ../helm/javo/files/templates/backend-go.yaml:/etc/javo-templates/backend-go.yaml:ro
       - ../helm/javo/files/templates/backend-node.yaml:/etc/javo-templates/backend-node.yaml:ro
       - ../helm/javo/files/templates/bokeh.yaml:/etc/javo-templates/bokeh.yaml:ro
+      - ../helm/javo/files/templates/chat.yaml:/etc/javo-templates/chat.yaml:ro
       - ../helm/javo/files/templates/claude-code.yaml:/etc/javo-templates/claude-code.yaml:ro
       - ../helm/javo/files/templates/container.yaml:/etc/javo-templates/container.yaml:ro
       - ../helm/javo/files/templates/custom.yaml:/etc/javo-templates/custom.yaml:ro

@@ -44,7 +44,7 @@ func newRepo(t *testing.T) string {
 	}
 	run(t, repo, "git", "init", "-q", "-b", "main")
 	run(t, repo, "git", "add", "scripts/dev/env.sh")
-	run(t, repo, "git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init")
+	run(t, repo, "git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init")
 	return repo
 }
 

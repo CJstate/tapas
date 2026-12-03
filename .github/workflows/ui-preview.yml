@@ -1,0 +1,118 @@
+name: UI preview
+
+# Builds the UI against the mock API (ui/mock, `pnpm mock`) for each pull
+# request, puts it on Cloudflare Pages at
+# https://pr-<number>.tapas-ui-preview.pages.dev, which the pull request shows
+# as the ui-preview deployment. The build job holds no secret; the deploy job
+# reads the Cloudflare secrets of the ui-preview environment. Pull requests
+# from forks get no preview: GitHub gives their runs no secrets.
+#
+# Set up once: a Pages project named tapas-ui-preview, and an environment
+# ui-preview holding the secrets CLOUDFLARE_ACCOUNT_ID and
+# CLOUDFLARE_API_TOKEN (a token with Cloudflare Pages: Edit on that account
+# and nothing else).
+on:
+  pull_request:
+    paths:
+      - 'ui/**'
+      # The mock reads the connector catalogue.
+      - 'internal/connectors/catalog/**'
+      - '.github/workflows/ui-preview.yml'
+
+permissions:
+  contents: read
+
+env:
+  # corepack fetches pnpm without asking.
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+  PROJECT: tapas-ui-preview
+
+concurrency:
+  group: ui-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Mock UI build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      # The commit's files from GitHub's tarball endpoint, as ui.yml.
+      - &source
+        name: Fetch the commit
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar -xz --strip-components=1
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # The Node of the Dockerfile's ui stage, which builds the shipped UI.
+          node-version: 22.23.4
+      # pnpm through Node's corepack, at the version and sha512 that
+      # ui/package.json's packageManager names.
+      - run: corepack enable pnpm
+      # pnpm's store, saved by ui.yml from main.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-ui-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-ui-
+      # Lifecycle scripts stay off: no dependency runs code at install.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --store-dir ~/.pnpm-store
+      # root is ui/mock, so ../preview is ui/preview. Pages serves index.html
+      # for any path that is no file (there is no 404.html), so the router's
+      # deep links load.
+      - run: pnpm exec vite build --config vite.mock.config.ts --outDir ../preview --emptyOutDir
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-preview
+          path: ui/preview
+          retention-days: 7
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to Cloudflare Pages
+    needs: build
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    environment:
+      name: ui-preview
+      url: ${{ steps.deploy.outputs.url }}
+    permissions:
+      contents: read
+    steps:
+      - *source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ui-preview
+          path: ${{ runner.temp }}/preview
+      - *node
+      # wrangler at the version ui/tools/pages-deploy's lockfile pins.
+      # Lifecycle scripts stay off: no dependency runs code at install.
+      - name: Install wrangler
+        working-directory: ui/tools/pages-deploy
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Deploy
+        id: deploy
+        working-directory: ui/tools/pages-deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pnpm exec wrangler pages deploy "$RUNNER_TEMP/preview" --project-name "$PROJECT" \
+            --branch "pr-$NUMBER" --commit-hash "$HEAD_SHA" --commit-dirty=true
+          url="https://pr-$NUMBER.$PROJECT.pages.dev"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "UI preview: $url" | tee -a "$GITHUB_STEP_SUMMARY"

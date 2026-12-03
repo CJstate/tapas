@@ -2,6 +2,10 @@ import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/re
 import { useEffect, useMemo, useRef } from 'react'
 import {
   authOptions,
+  completeConnectorSignIn,
+  connectConnector,
+  disconnectConnector,
+  listConnectors,
   createSecret,
   createToken,
   deleteSecret,
@@ -58,6 +62,7 @@ import {
   type FolderGrant,
   type FoldersView,
   type StepLogRecord,
+  type CompleteInput,
   type CreateInputBody,
   type SecretCreateInputBody,
   type SecretUpdateInputBody,
@@ -89,7 +94,7 @@ export function makeQueryClient(): QueryClient {
   })
 }
 
-const keys = {
+export const keys = {
   me: ['me'] as const,
   workspaces: ['workspaces'] as const,
   workspace: (name: string) => ['workspaces', name] as const,
@@ -113,6 +118,7 @@ const keys = {
   previewApps: (name: string) => ['workspaces', name, 'previews', 'apps'] as const,
   tokens: ['tokens'] as const,
   secrets: ['secrets'] as const,
+  myConnectors: ['connectors'] as const,
   info: ['info'] as const,
   environments: ['environments'] as const,
 }
@@ -138,9 +144,10 @@ export function useWorkspaces() {
   })
 }
 
-export function useWorkspace(name: string) {
+export function useWorkspace(name: string, enabled = true) {
   return useQuery({
     queryKey: keys.workspace(name),
+    enabled,
     queryFn: async () => (await getWorkspace({ path: { name }, throwOnError: true })).data,
     refetchInterval: (q) => (q.state.data && isSettling(q.state.data) ? POLL_MS : false),
   })
@@ -197,7 +204,7 @@ function stepRecords(text: string): StepLogRecord[] {
   return out
 }
 
-const templatesQuery = {
+export const templatesQuery = {
   queryKey: keys.templates,
   queryFn: async () => (await listTemplates({ throwOnError: true })).data,
 }
@@ -759,5 +766,40 @@ export function useRevokeAgentAccess() {
       await revokeAgentAccess({ throwOnError: true })
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.agentAccess }),
+  })
+}
+
+/** The connectors the signed-in person may use, and whether each is connected. */
+export function useMyConnectors() {
+  return useQuery({
+    queryKey: keys.myConnectors,
+    queryFn: async () => (await listConnectors({ throwOnError: true })).data.items ?? [],
+  })
+}
+
+/** Start connecting an account: answers the vendor's sign-in address to send the browser to. */
+export function useConnectAccount() {
+  return useMutation({
+    mutationFn: async (id: string) => (await connectConnector({ path: { id }, throwOnError: true })).data.authorizeUrl,
+  })
+}
+
+/** Disconnect the person's own account from a connector. */
+export function useDisconnectAccount() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await disconnectConnector({ path: { id }, throwOnError: true })
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.myConnectors }),
+  })
+}
+
+/** Finish a sign-in with what the vendor sent the browser back with. */
+export function useCompleteSignIn() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: CompleteInput) => (await completeConnectorSignIn({ body, throwOnError: true })).data.connector,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.myConnectors }),
   })
 }

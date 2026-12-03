@@ -78,6 +78,7 @@ func TestCodingAgentsHoldNoCredentials(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ template, mode string }{
 		{"pi", model.AgentModePlatform}, {"pi", model.AgentModeOwn}, {"pi", model.AgentModeLogin}, {"claude-code", ""}, {"herdr", ""},
+		{"chat", model.AgentModePlatform}, {"chat", model.AgentModeOwn},
 	} {
 		t.Run(c.template+"-"+c.mode, func(t *testing.T) {
 			pod := credentialPod(t, c.template, c.mode)

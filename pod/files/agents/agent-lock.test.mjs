@@ -224,6 +224,32 @@ test('grants the pod its scratch, and the clone and Nebi to read, but no group f
   assert.ok(!covers([...got.rw, ...got.ro], group), `${group} is reachable: --rw ${got.rw} --ro ${got.ro}`)
 })
 
+// The node's environments (/opt/envs, the envs volume the app mounts read-only
+// when the platform keeps environments on the node) are read, never written:
+// the install step alone writes them. Like its neighbours it is granted only
+// where it exists, and /scratch stays the one folder the pod lets it write.
+test('grants the node environments to read when they are there, and only then', (t) => {
+  const dirs = ['/opt/envs', '/scratch']
+  if (dirs.some((d) => existsSync(d))) return t.skip('/opt/envs or /scratch is already here')
+  const home = temp()
+  const absent = lock(home, join(home, 'p'), 'claude')
+  assert.ok(!covers([...absent.rw, ...absent.ro], '/opt/envs'), `--rw ${absent.rw} --ro ${absent.ro}`)
+  const made = []
+  t.after(() => made.reverse().forEach((d) => rmSync(d, { recursive: true, force: true })))
+  try {
+    for (const d of dirs) {
+      const first = mkdirSync(d, { recursive: true })
+      if (first) made.push(first)
+    }
+  } catch {
+    return t.skip('cannot make folders in / here')
+  }
+  const got = lock(home, join(home, 'p'), 'claude')
+  assert.ok(got.ro.includes('/opt/envs'), `--ro ${got.ro}`)
+  assert.ok(!covers(got.rw, '/opt/envs'), `/opt/envs is writable: --rw ${got.rw}`)
+  assert.ok(got.rw.includes('/scratch'), `--rw ${got.rw}`)
+})
+
 test('in a container grants nothing a host is told of', () => {
   const home = temp()
   const { JAVO_FILES_DIR, JAVO_ENV_DIR, JAVO_SCRATCH_DIR, TMUX_TMPDIR, ...rest } = process.env

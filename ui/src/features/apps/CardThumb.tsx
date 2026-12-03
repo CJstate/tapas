@@ -3,7 +3,7 @@ import type { Thumbnail } from '../../api'
 import { KindLogo } from '../../components/KindLogo'
 
 /** The picture's URL until it fails to load, then undefined. */
-function usePicture(thumbnail?: Thumbnail): [string | undefined, () => void] {
+export function usePicture(thumbnail?: Thumbnail): [string | undefined, () => void] {
   const [broken, setBroken] = useState<string>()
   const url = thumbnail?.url && thumbnail.url !== broken ? thumbnail.url : undefined
   return [url, () => setBroken(url)]

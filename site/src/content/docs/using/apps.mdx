@@ -28,6 +28,8 @@ Your admin may turn some off, and template admins can add their own. Templates t
 
 **Harf** is [Harf](https://github.com/aktech/harf), a chat page for pi: pi reads files, runs commands and draws charts in the folder you choose, or in `~/workspace` when you choose none. Your chats are kept in `~/.harf`. It gets no model from Tapas: add a provider key such as `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` as an environment variable from a [secret](/using/secrets/), or sign in to pi once in the pi coding agent app (`/login`), and Harf uses the same login from your home. Its sample is a small sales table to chart. It stops after an hour unused unless you pick another time. Harf's image has no SSH client, so pi there reaches Git repositories over HTTPS only.
 
+The **pi chat** template is not offered here: Home creates your chat app from it on your first message. See [Chat with pi](/using/chat/).
+
 In Terminal, Claude Code, herdr and pi, text you select with the mouse (drag, double or triple click) goes to your clipboard at once. Any other copy request (tmux's keyboard copy mode, or in Terminal an editor's yank or a command's output) shows a box with the text, which goes to the clipboard only when you press **Copy**. In Claude Code and pi, tmux drops copy requests from the programs in it. A file or command you did not write cannot quietly change what you paste later.
 
 Claude Code, herdr and pi can sign with your SSH keys but cannot read them. Their `~/.ssh` holds only `known_hosts`, `config` and your public keys; the private keys stay in an `ssh-agent` beside the app, which reads `~/.ssh` from your home and loads every `id_*` key that has no passphrase (a key with one is skipped, with a line in the log of the pod's `ssh-agent` container). `git clone git@github.com:...` and `ssh` work as usual, and `ssh-add -L` lists the loaded keys. A key added to `~/.ssh` later is loaded when the app restarts.
@@ -79,6 +81,22 @@ Your admin picks one of two shapes:
 
 - **Path**: `https://<javo address>/u/<owner>/<app>/`, or the same path on a separate apps host.
 - **Subdomain**: `https://<owner>-<app>.<apps domain>/`. Long names are shortened and end in a short hash.
+
+## Who is viewing
+
+When the person opening an app is signed in, every request Tapas sends to the app says who they are, so the app never has to ask. This is the viewer, who is not always the owner: someone you shared the app with, or someone opening a [preview](/using/previews/).
+
+| Header | Value |
+|---|---|
+| `X-Tapas-Id` | The person's Tapas name (`alice-1a2b3c4d`), the same as the owner part of app addresses. Unique and never changes: use it to key what the app stores per person. |
+| `X-Tapas-User` | Their username at the identity provider. |
+| `X-Tapas-Email` | Their email at the identity provider, which it may not have verified. |
+| `X-Tapas-Name` | Their display name. |
+| `X-Tapas-Groups` | Their groups, separated by commas. |
+
+Each value (and each group) is percent-encoded UTF-8: a comma, `%`, control characters and anything outside ASCII arrive as `%XX`, so decode with `decodeURIComponent` (JavaScript) or `urllib.parse.unquote` (Python). A value the provider did not give is empty. Username, email and display name come from the provider and two people can share one: show them, but use `X-Tapas-Id` to tell people apart.
+
+An app can trust these headers. Tapas removes every header whose name starts with `X-Tapas-` (in any case, or with `_` for `-`) from what the browser sent, and a template cannot set one. When nobody is signed in, for example on an app shared with anyone who has the link, the app gets none of them. Trust them only on requests that came through Tapas: on Kubernetes a network policy lets only Tapas reach an app, and on Docker each app has a network of its own, but a program running inside the app, or on the same machine when apps run as plain processes, can call the app directly with headers of its own.
 
 ## Stop when idle
 

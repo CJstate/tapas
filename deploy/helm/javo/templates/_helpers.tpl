@@ -497,3 +497,43 @@ imagePullSecrets:
   configMap: {name: javo-branding}
 {{- end -}}
 {{- end -}}
+
+{{/* Where the gateway reads the connector policy's rules, and so where
+they are mounted: config.connectors.policy.rulesDir, by default
+/etc/javo-policy. */}}
+{{- define "javo.connectorPolicyDir" -}}
+{{- (default (dict) (default (dict) .Values.config.connectors).policy).rulesDir | default "/etc/javo-policy" -}}
+{{- end -}}
+
+{{/* The ConfigMap of connector policy rules the gateway mounts; empty with
+connectors off. With connectors on, fails unless exactly one of
+connectorPolicy.configMap and connectorPolicy.rules is set. */}}
+{{- define "javo.connectorPolicyConfigMap" -}}
+{{- $p := .Values.connectorPolicy -}}
+{{- if (default (dict) .Values.config.connectors).enabled -}}
+{{- if and $p.configMap $p.rules -}}
+{{- fail "connectorPolicy: set configMap or rules, not both" -}}
+{{- else if $p.configMap -}}
+{{ $p.configMap }}
+{{- else if $p.rules -}}
+javo-connector-policy
+{{- else -}}
+{{- fail "config.connectors.enabled needs connector policy rules: set connectorPolicy.configMap or connectorPolicy.rules (without rules every connector call would be denied)" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* A whole-directory mount, never subPath: a subPath mount does not update,
+and the gateway reads the rules again when the mount changes. */}}
+{{- define "javo.connectorPolicyMount" -}}
+{{- if include "javo.connectorPolicyConfigMap" . -}}
+- {name: connector-policy, mountPath: {{ include "javo.connectorPolicyDir" . }}, readOnly: true}
+{{- end -}}
+{{- end -}}
+
+{{- define "javo.connectorPolicyVolume" -}}
+{{- with include "javo.connectorPolicyConfigMap" . -}}
+- name: connector-policy
+  configMap: {name: {{ . }}, optional: true}
+{{- end -}}
+{{- end -}}

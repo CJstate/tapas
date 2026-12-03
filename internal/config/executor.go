@@ -104,6 +104,11 @@ func (p Platform) misplaced() error {
 	only("workloads", cluster, WorkloadsCfg{}, ExecutorKubernetes)
 	only("storage", p.Storage, StorageCfg{}, ExecutorKubernetes)
 	only("limits.namespace", p.Limits.Namespace, NamespaceLimitsCfg{}, ExecutorKubernetes)
+	// The pixi image is every executor's; where environments live is the
+	// cluster's.
+	only("environments.location", p.Environments.Location, "", ExecutorKubernetes)
+	only("environments.node", p.Environments.Node, NodeEnvironments{}, ExecutorKubernetes)
+	only("environments.mirror", p.Environments.Mirror, EnvironmentMirror{}, ExecutorKubernetes)
 	only("keysDir", p.KeysDir, "", ExecutorDocker, ExecutorProcess)
 	only("memory", p.Memory, MemoryCfg{}, ExecutorKubernetes)
 	only("frames", p.Frames, FramesCfg{}, ExecutorKubernetes)

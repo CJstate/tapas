@@ -60,6 +60,15 @@ export function appLink(url: string): string | undefined {
 }
 
 /**
+ * Where "Open" takes a running app, or undefined when it has no Open: it is
+ * not running, or it is a chat app, which is reached only through Home (its
+ * own address answers 403 by design).
+ */
+export function openLink(ws: { phase?: string; url: string; kind: string }): string | undefined {
+  return ws.phase === 'Running' && ws.kind !== 'chat' ? appLink(ws.url) : undefined
+}
+
+/**
  * The step that says an admin's storage move holds the app: the app is
  * Stopped, nothing failed, and the user only has to wait.
  */

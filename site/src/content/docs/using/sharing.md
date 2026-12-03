@@ -20,7 +20,7 @@ The picker searches people by the first three or more letters of their username 
 
 ## Apps shared with you
 
-Every app someone else shares with you shows on **Home** and **Apps**, whatever the level: shared with you by name, with one of your groups, with everyone signed in, or with anyone who has the link. Each card says how: "Shared with you", "Shared with your group ml", "Shared with everyone signed in" or "Anyone with the link". Once anything is shared with you, the **Shared with me** filter appears to list only those apps. Your own apps and apps you could not open are never listed.
+Every app someone else shares with you shows on **Apps**, whatever the level: shared with you by name, with one of your groups, with everyone signed in, or with anyone who has the link. Each card says how: "Shared with you", "Shared with your group ml", "Shared with everyone signed in" or "Anyone with the link". Once anything is shared with you, the **Shared with me** filter appears to list only those apps. Your own apps and apps you could not open are never listed.
 
 ## What sharing hands people
 
@@ -33,6 +33,8 @@ A shared app runs as you, so the people you share it with can do whatever the ap
 | Every other app (Streamlit, Panel, Bokeh, Dash, Gradio, Voila, FastAPI, Node, Go, custom command, container image) | They use the app as it runs. It runs as you, with your home folder and shared folders, so they see whatever it shows and can make it do whatever its code allows, such as reading or changing your files. |
 
 An app with [API access](/using/api/) also lets them call the Tapas API as you; the Sharing tab says so too.
+
+**A shared app learns who opens it.** Tapas tells the app the signed-in viewer's Tapas name, username, email, display name and groups (see [who is viewing](/using/apps/#who-is-viewing)), so whoever wrote the app's code can see them. Visitors who are not signed in stay anonymous.
 
 **A shared app sees your files read-only.** While an app is shared at any level above Private, it can read your home folder and group folders but not change them, so nobody you share it with can change the files your other apps and jobs run. Its caches (`~/.cache`) and `/tmp` stay writable. Changing an app's sharing between Private and any other level restarts it. Give an app that must write files to others a private copy, or keep it private.
 

@@ -70,7 +70,7 @@ export function JobsList() {
   return (
     <>
       <div className="section-head page-head">
-        <h1 className="flush">Jobs</h1>
+        <h1 className="flush">Workflows</h1>
         <div className="right">
           <Button variant="primary" icon={Plus} onClick={() => navigate('/jobs/new')}>
             New job

@@ -64,7 +64,7 @@ describe('Settings', () => {
   it('keeps the page when switching tabs in a browser whose scrollIntoView returns a promise', async () => {
     setup({ 'GET /api/secrets': { body: [] } })
     Element.prototype.scrollIntoView = vi.fn(() => Promise.resolve()) as never
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await screen.findByRole('heading', { level: 1, name: 'Settings' })
     await userEvent.click(screen.getByRole('link', { name: 'Secrets' }))
     await userEvent.click(screen.getByRole('link', { name: 'API tokens' }))
@@ -73,7 +73,7 @@ describe('Settings', () => {
 
   it('lists tokens with their scope, prefix and dates', async () => {
     setup()
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
     expect(screen.getByText(/Authorization: Bearer <token>/)).toBeTruthy()
     const l = await row('laptop')
@@ -88,20 +88,20 @@ describe('Settings', () => {
 
   it('marks a token made for an app', async () => {
     setup()
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     expect(within(await row('agent app')).getByText('Used by app agent')).toBeTruthy()
     expect(within(await row('laptop')).queryByText(/Used by app/)).toBeNull()
   })
 
   it('shows an empty state when there are no tokens', async () => {
     setup({ 'GET /api/tokens': { body: [] } })
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     expect(await screen.findByText('No API tokens yet')).toBeTruthy()
   })
 
   it("shows the server's title when the list is refused", async () => {
     setup({ 'GET /api/tokens': { status: 403, body: { title: 'Sign in again to manage API tokens' } } })
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     expect((await screen.findByRole('alert')).textContent).toContain('Sign in again to manage API tokens')
   })
 
@@ -110,7 +110,7 @@ describe('Settings', () => {
       'GET /api/tokens': [{ body: [laptop] }, { body: [laptop, createdView] }],
       'POST /api/tokens': { status: 201, body: created },
     })
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await row('laptop')
     await userEvent.click(screen.getByRole('button', { name: 'New token' }))
     await userEvent.type(screen.getByLabelText('Name'), 'notebook')
@@ -130,7 +130,7 @@ describe('Settings', () => {
   it('copies the new token', async () => {
     setup({ 'POST /api/tokens': { status: 201, body: created } })
     const user = userEvent.setup()
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await user.click(await screen.findByRole('button', { name: 'New token' }))
     await user.type(screen.getByLabelText('Name'), 'notebook')
     await user.click(screen.getByRole('button', { name: 'Create token' }))
@@ -142,7 +142,7 @@ describe('Settings', () => {
 
   it('sends read and write with a chosen expiry, or none for Never', async () => {
     const api = setup({ 'POST /api/tokens': { status: 201, body: created } })
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await userEvent.click(await screen.findByRole('button', { name: 'New token' }))
     await userEvent.type(screen.getByLabelText('Name'), 'deploy')
     await userEvent.click(screen.getByRole('radio', { name: 'Read and write' }))
@@ -156,7 +156,7 @@ describe('Settings', () => {
 
   it('offers Propose, and Admin only to an admin', async () => {
     setup()
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await userEvent.click(await screen.findByRole('button', { name: 'New token' }))
     expect(screen.getByRole('radio', { name: 'Propose' })).toBeTruthy()
     expect(screen.queryByRole('radio', { name: 'Admin' })).toBeNull()
@@ -164,7 +164,7 @@ describe('Settings', () => {
 
   it('makes an admin token expire within 30 days', async () => {
     const api = setup({ 'GET /api/me': { body: adminMe }, 'POST /api/tokens': { status: 201, body: { ...created, scope: 'admin' } } })
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await userEvent.click(await screen.findByRole('button', { name: 'New token' }))
     await userEvent.type(screen.getByLabelText('Name'), 'ops')
     await userEvent.click(screen.getByRole('radio', { name: 'Admin' }))
@@ -178,7 +178,7 @@ describe('Settings', () => {
 
   it('offers no expiry past the server limit', async () => {
     setup({ 'GET /api/info': { body: { apiDocs: false, tokenMaxDays: 90 } } })
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await userEvent.click(await screen.findByRole('button', { name: 'New token' }))
     expect(screen.getByRole('radio', { name: '90 days' })).toBeTruthy()
     expect(screen.queryByRole('radio', { name: '1 year' })).toBeNull()
@@ -198,7 +198,7 @@ describe('Settings', () => {
         },
       },
     })
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await userEvent.click(await screen.findByRole('button', { name: 'New token' }))
     await userEvent.type(screen.getByLabelText('Name'), 'laptop')
     await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
@@ -213,7 +213,7 @@ describe('Settings', () => {
       'GET /api/tokens': [{ body: [laptop, ci] }, { body: [ci] }],
       'DELETE /api/tokens/t-1': { status: 204 },
     })
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await userEvent.click(within(await row('laptop')).getByRole('button', { name: 'Revoke laptop' }))
     const dialog = screen.getByRole('alertdialog', { name: 'Revoke laptop?' })
     expect(dialog.textContent).toContain('stops working at once')
@@ -227,21 +227,21 @@ describe('Settings', () => {
 
   it('tells that an app gets a new token when it next starts', async () => {
     setup()
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await userEvent.click(within(await row('agent app')).getByRole('button', { name: 'Revoke agent app' }))
     expect(screen.getByRole('alertdialog').textContent).toContain('agent gets a new token when it next starts')
   })
 
   it('links the API docs only when the server serves them', async () => {
     setup()
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     await row('laptop')
     expect(screen.queryByRole('link', { name: /API docs/ })).toBeNull()
   })
 
   it('links the API docs when they are on', async () => {
     setup({ 'GET /api/info': { body: { apiDocs: true } } })
-    renderApp('/settings')
+    renderApp('/settings/tokens')
     const link = await screen.findByRole('link', { name: /API docs/ })
     expect(link.getAttribute('href')).toBe('/api/docs/')
   })

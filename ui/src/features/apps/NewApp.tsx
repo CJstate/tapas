@@ -370,7 +370,7 @@ export function NewApp() {
   const ids = { name: useId(), nameErr: useId(), fileErr: useId(), tplErr: useId(), srcErr: useId(), tplHead: useId(), prevErr: useId() }
 
   // Job-only templates run jobs, never apps; the Jobs screens use them.
-  const list = (templates.data ?? []).filter((t) => !t.jobOnly)
+  const list = (templates.data ?? []).filter((t) => !t.jobOnly && !t.hidden)
   const tpl = list.find((t) => t.name === templateName)
   const name =
     typedName ?? (tpl ? defaultName(tpl.displayName, (workspaces.data ?? []).map((w) => w.displayName)) : '')

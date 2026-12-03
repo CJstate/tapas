@@ -147,6 +147,8 @@ fi
 # platform says so (JAVO_SSH_OWN), and only what they added is granted,
 # above.
 #
+# The environments kept on the node (/opt/envs) are read, never written.
+#
 # An app that runs from a repository reads its clone (/srv/src; it writes
 # the folder it is locked to, which is in the clone when the app names one
 # there), and one with Nebi access the Nebi CLI and its token. The folders
@@ -160,7 +162,7 @@ ssh=$HOME/.ssh
 [ -z "${JAVO_FILES_DIR:-}${JAVO_SSH_OWN:-}" ] || ssh=
 for p in /usr /bin /sbin /lib /lib32 /lib64 /libx32 /etc "${JAVO_FILES_DIR:-/opt/javo}" "${JAVO_ENV_DIR:-/opt/javo-env}" /proc /sys /home/AGENTS.md \
   "${JAVO_RUNNER_DIR:-}" /srv/src /opt/javo-nebi /var/run/javo/nebi \
-  "$HOME/.javo/envs" "$ssh" "$HOME/.gitconfig" "$HOME/.config/git"; do
+  "$HOME/.javo/envs" /opt/envs "$ssh" "$HOME/.gitconfig" "$HOME/.config/git"; do
   [ ! -e "$p" ] || set -- --ro "$p" "$@"
 done
 

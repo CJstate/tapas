@@ -1,0 +1,74 @@
+---
+title: Package mirror
+description: Optional. Install pixi environments through a mirror inside the cluster, and tell whether installs really use it.
+sidebar:
+  order: 10.7
+---
+
+By default, a pod that installs a pixi environment downloads its packages from conda.anaconda.org (see [Environments](/using/environments/)). With a package mirror in the cluster, the install goes there instead, and falls back to conda-forge when the mirror cannot answer. [nebari-dev/oci-mirror-pack](https://github.com/nebari-dev/oci-mirror-pack) is the chart that runs such a mirror; this page covers the Tapas side.
+
+Off (the default), nothing changes.
+
+## Settings
+
+```yaml
+config:
+  environments:
+    mirror:
+      url: oci://mirror-nebari-oci-mirror.oci-mirror.svc/channel-mirrors/conda-forge
+      trustBundle:
+        configMap: nebari-trust-bundle   # the default
+        key: ca-certificates.crt         # the default
+
+networkPolicy:
+  egress:
+    allowNamespaces: [oci-mirror]        # the mirror's namespace
+```
+
+- `url` is the mirror's conda-forge address and starts with `oci://` or `https://`. Empty means no mirror. The controller refuses to start on any other scheme or on an address with no host.
+- `trustBundle` names the ConfigMap and key that hold the CA certificates that vouch for the mirror. Both default as shown, and only when `url` is set; setting `trustBundle` without `url` is refused. The bundle replaces the pod's default CA list (pixi and OpenSSL programs take `SSL_CERT_FILE` as the whole set of trusted roots), so it must also hold the public CAs. Nebari's `nebari-trust-bundle` does, and if you use Nebari's trust-manager it already puts that bundle in every namespace.
+- The mirror's namespace must be in `networkPolicy.egress.allowNamespaces`, or pods cannot reach it.
+- The mirror's own network policy admits only the namespaces listed by name in the mirror chart's `callers` value. List every namespace Tapas runs apps and jobs in. With `config.namespaces.mode` set to `per-user` or `per-team`, that means each namespace Tapas creates. Until a namespace is listed, its pods fall back to conda-forge after connection timeouts.
+- The mirror is for Kubernetes only. With `executor: docker` or `executor: process`, setting `mirror` is refused and the message names the key.
+
+Pods that install a pixi environment (apps and jobs) use the mirror, in the install step and in the app, so a terminal, a coding agent or `pixi add` inside the app uses it too. An app that brings its own image has nothing to install and gets no mirror settings.
+
+Tapas gives pixi a config that lists the mirror first and `https://conda.anaconda.org/conda-forge` second. It sits in pixi's system config layer (`/etc/pixi`), the lowest priority, so a person's own `~/.pixi/config.toml` still wins. The trust bundle is mounted read-only at `/etc/nebari/trust`, and `SSL_CERT_FILE` points at it unless the person has already set `SSL_CERT_FILE`.
+
+Changing the mirror does not restart running apps. They use the new one at their next start.
+
+## What happens when
+
+- **The mirror is down or answers with a server error.** pixi retries, then uses conda-forge. The install succeeds, more slowly, and the install step's log has a warning for each retry.
+- **A package is missing upstream.** When the package does not exist in the mirror's source at all, the mirror answers 500 and pixi falls back to conda-forge, so the install succeeds.
+- **A build is late in the mirror.** The package exists but a new version has not been copied yet: the mirror answers 404, which pixi treats as final, and the install fails. pixi does not fall back on a 404. This mostly affects a lockfile solved against conda.anaconda.org directly. The mirror's README, "What happens when", has the details.
+- **The trust bundle ConfigMap is missing in the namespace.** Pods still start and `SSL_CERT_FILE` stays unset. pixi then cannot verify the mirror's certificate and should fall back to conda-forge, so the install works but does not use the mirror. Treat this as the likely behaviour, not a promise, and check it as described below.
+
+## Are installs using the mirror?
+
+A fallback to conda-forge is not an error, so it is easy to miss. Two checks tell you.
+
+1. **The install step's log.** Find the pod of an app that just started (`-l javo.nebari.dev/app` lists app pods; use `-l javo.nebari.dev/job` for job pods, and `-o wide` shows the pod IP, which check 2 needs), then read the log of its install step, `env-install`:
+
+   ```sh
+   kubectl -n <namespace> get pods -l javo.nebari.dev/app -o wide
+   kubectl -n <namespace> logs <pod> -c env-install
+   ```
+
+   pixi's retry warning names the mirror's URL. A warning for each retry means pixi could not use the mirror and went to conda-forge. No such warning means the mirror answered. Where your cluster ships logs (for example Loki), the same lines are there after the pod is gone: look for the install step's container, `env-install`.
+
+2. **The mirror's own request log.** Start an app whose environment is not installed yet (a new app, or any start with `location: node`). Take the app pod's IP from `get pods -o wide`, then search the mirror's log for it. The mirror logs each request as a JSON line with the client's address and the path:
+
+   ```sh
+   kubectl -n <mirror namespace> logs <mirror pod> | grep '"http.request.remoteaddr":"<pod IP>'
+   ```
+
+   Requests for blobs under `/v2/channel-mirrors/conda-forge/` mean the mirror was used. The address can be the node's when your cluster's network rewrites source addresses, so finding no match is not proof on its own. The warning in check 1 is the main signal.
+
+To see what a pod was told, read `TAPAS_PIXI_MIRROR` in its environment. It holds the configured mirror URL, and is not set when no mirror is configured, so it separates "no mirror" from "a mirror that is configured but not used":
+
+```sh
+kubectl -n <namespace> get pod <pod> -o yaml | grep -A1 TAPAS_PIXI_MIRROR
+```
+
+Showing fallbacks without reading logs is tracked in [nebari-dev/tapas#49](https://github.com/nebari-dev/tapas/issues/49).

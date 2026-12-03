@@ -592,3 +592,16 @@ func TestKeepOfflineTokenKeepsItForTheSubjectsPerson(t *testing.T) {
 		})
 	}
 }
+
+func TestIsMemoryDeleteCleansThePath(t *testing.T) {
+	for _, p := range []string{"/api/memories/a-1", "/api/memories//a-1", "/api/memories/x/../a-1", "api/memories/a-1/", "/api/memories/{id}"} {
+		if !authn.IsMemoryDelete(p) {
+			t.Errorf("%q is not a memory delete", p)
+		}
+	}
+	for _, p := range []string{"/api/memories", "/api/memories/", "/api/memories/a-1/x", "/api/memory/a-1", "/api/workspaces/memories/a-1"} {
+		if authn.IsMemoryDelete(p) {
+			t.Errorf("%q is a memory delete", p)
+		}
+	}
+}

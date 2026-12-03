@@ -344,6 +344,10 @@ export function Settings() {
           <PartIcon part="connectors" size={16} />
           Connected accounts
         </NavLink>
+        <NavLink to="/settings/memories">
+          <PartIcon part="memories" size={16} />
+          Memories
+        </NavLink>
         {admin &&
           ADMIN.map((a) => (
             <NavLink key={a.to} to={`/settings/${a.to}`}>

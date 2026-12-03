@@ -353,7 +353,10 @@ export function Settings() {
             </NavLink>
           ))}
       </nav>
-      <Outlet />
+      {/* Keyed by the path, so each section fades in (motion.css). */}
+      <div key={pathname} className="page-panel">
+        <Outlet />
+      </div>
     </>
   )
 }

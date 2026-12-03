@@ -52,7 +52,7 @@ export function Tabs({ label, tabs }: { label: string; tabs: TabItem[] }) {
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`${base}-${current.id}-panel`} aria-labelledby={`${base}-${current.id}-tab`} tabIndex={0}>
+      <div key={current.id} role="tabpanel" id={`${base}-${current.id}-panel`} aria-labelledby={`${base}-${current.id}-tab`} tabIndex={0}>
         {current.panel}
       </div>
     </div>

@@ -50,6 +50,9 @@ type Template struct {
 	Jobs *TemplateJobs `json:"jobs,omitempty"`
 	// JobOnly marks a template for jobs only: not offered as an app.
 	JobOnly bool `json:"jobOnly,omitempty"`
+	// Hidden marks a template Tapas makes apps from itself: not offered in
+	// the template list or New App.
+	Hidden bool `json:"hidden,omitempty"`
 	// Sample is the template's ready-made example; absent when it has none.
 	Sample *TemplateSample `json:"sample,omitempty"`
 	// FromRepo says whether apps may, must or cannot run from a Git repository.
@@ -125,7 +128,7 @@ func templateView(t *model.Template, idle config.IdleStopCfg) Template {
 		Name: t.Name, DisplayName: t.Spec.DisplayName, Description: t.Spec.Description,
 		Category: cmp.Or(t.Spec.Category, model.CategoryOther),
 		Kind:     t.Spec.Kind, FileExtensions: nonNil(t.Spec.FileExtensions), MaxSharing: max,
-		BasePath: t.Spec.BasePath, AppLogin: t.Spec.AppLogin, JobOnly: t.Spec.JobOnly,
+		BasePath: t.Spec.BasePath, AppLogin: t.Spec.AppLogin, JobOnly: t.Spec.JobOnly, Hidden: t.Spec.Hidden,
 		UserCommand: t.Spec.UserCommand, UserImage: t.Spec.UserImage, Port: t.Spec.Port,
 		APIAccessDefault: model.DefaultAPIAccess(t), MaxAPIAccess: model.MaxAPIAccess(t),
 		DefaultIdleStopMinutes: idle.DefaultFor(t.Spec.DefaultIdleStopMinutes),

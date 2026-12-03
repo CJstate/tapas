@@ -1,12 +1,16 @@
 package pixienv
 
 import (
+	"encoding/base64"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/podfiles"
@@ -57,10 +61,13 @@ case "$1" in
 install) [ "$2" = --frozen ] || exit 9
   echo "$PWD" >> "$MACHINE/calls"
   echo "${RUST_LOG:-}" >> "$MACHINE/calls.log"
+  echo "${SSL_CERT_FILE:-}" >> "$MACHINE/calls.ssl"
   [ ! -e fail ] || exit 3
   mkdir -p .pixi/envs/default/bin
   for b in $(sed -n 's/^# bin //p' pixi.toml); do printf '#!/bin/sh\n' > ".pixi/envs/default/bin/$b"; chmod +x ".pixi/envs/default/bin/$b"; done ;;
-shell-hook) echo "export PATH=\"$PWD/.pixi/envs/default/bin:/usr/bin\""; echo "export CONDA_PREFIX=$PWD/.pixi/envs/default" ;;
+shell-hook) echo "export PATH=\"$PWD/.pixi/envs/default/bin:/usr/bin\""; echo "export CONDA_PREFIX=$PWD/.pixi/envs/default"
+  # conda-forge's openssl activation points SSL_CERT_FILE at its own bundle.
+  ! grep -q '^# openssl' pixi.toml || echo "export SSL_CERT_FILE=$PWD/.pixi/envs/default/ssl/cacert.pem" ;;
 *) exit 8 ;;
 esac
 `,
@@ -89,14 +96,20 @@ esac
 type machine struct {
 	t                         *testing.T
 	root, home, envDir, files string
+	node                      string
 	repo                      string
 	calls                     string
+	// trust is where the trust bundle's folder is, and sslPreset the
+	// SSL_CERT_FILE the install step starts with ("" for none).
+	trust, sslPreset string
 }
 
 func newMachine(t *testing.T) *machine {
 	m := &machine{t: t, root: t.TempDir()}
 	m.home, m.envDir, m.files, m.repo = filepath.Join(m.root, "home"), filepath.Join(m.root, "env"), filepath.Join(m.root, "files"), filepath.Join(m.root, "repo")
 	m.calls = filepath.Join(m.root, "calls")
+	m.node = filepath.Join(m.root, "node")
+	m.trust = filepath.Join(m.root, "trust")
 	for _, d := range []string{m.home, m.envDir, m.repo} {
 		m.must(os.MkdirAll(d, 0o755))
 	}
@@ -154,13 +167,22 @@ func (m *machine) run(src Source) string {
 // step applies src to a pod and runs its install step here; the step's
 // termination message goes to m.root/termination-log.
 func (m *machine) step(src Source) ([]byte, error) {
+	return m.stepWith(src, Options{})
+}
+
+// stepWith is step with the options o; the node's environments folder is
+// m.node.
+func (m *machine) stepWith(src Source, o Options) ([]byte, error) {
 	m.t.Helper()
 	spec := appPod()
-	m.must(Add(spec, "example.com/pixi:1", podspec.Image{Ref: "example.com/javo:1"}, src))
+	m.must(AddWith(spec, "example.com/pixi:1", podspec.Image{Ref: "example.com/javo:1"}, src, o))
 	step := installStep(m.t, spec)
-	paths := strings.NewReplacer(podspec.HomeDir, m.home, Dir, m.envDir, podfiles.Dir, m.files, "/srv/src/current", m.repo)
+	paths := strings.NewReplacer(podspec.HomeDir, m.home, Dir, m.envDir, NodeEnvsRoot, m.node, podfiles.Dir, m.files, "/srv/src/current", m.repo, TrustDir, m.trust)
 	cmd := exec.Command(step.Command[0], step.Command[1:]...)
 	cmd.Env = append(m.env(), "JAVO_TERMINATION_LOG="+filepath.Join(m.root, "termination-log"))
+	if m.sslPreset != "" {
+		cmd.Env = append(cmd.Env, "SSL_CERT_FILE="+m.sslPreset)
+	}
 	for _, e := range step.Env {
 		cmd.Env = append(cmd.Env, e.Name+"="+paths.Replace(e.Value))
 	}
@@ -455,6 +477,436 @@ func TestToolsStepHasAReadOnlyRoot(t *testing.T) {
 	for _, c := range spec.Steps {
 		if c.ReadOnlyRoot != (c.Name == ToolsContainer) {
 			t.Errorf("%s: read-only root %v", c.Name, c.ReadOnlyRoot)
+		}
+	}
+}
+
+func envOf(u *workload.Unit, name string) (string, bool) {
+	for _, e := range u.Env {
+		if e.Name == name {
+			return e.Value, true
+		}
+	}
+	return "", false
+}
+
+// With no options the pod is what it was before options existed: the
+// environments and pixi's cache live in the home, and the node is not used.
+func TestZeroOptionsChangeNothing(t *testing.T) {
+	// The app's mounts before the install: its home and the source.
+	appMounts := []workload.Mount{
+		{Volume: podspec.HomeVolume, Path: podspec.HomeDir, SubPath: "alice"},
+		{Volume: "src", Path: "/srv/src"},
+		{Volume: Volume, Path: Dir, ReadOnly: true},
+	}
+	for _, tc := range []struct {
+		name string
+		src  Source
+	}{
+		{"the template's default", Source{Default: "streamlit"}},
+		{"a picked environment", Source{Files: &files}},
+		{"a picked environment beside the template's", Source{Files: &files, Default: "jupyterlab", Name: "x", Beside: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := appPod()
+			if err := AddWith(spec, "example.com/pixi:1", podspec.Image{Ref: "example.com/javo:1"}, tc.src, Options{}); err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range spec.Volumes {
+				if v.Name == EnvsVolume {
+					t.Fatalf("volume %q added with no options: %+v", EnvsVolume, spec.Volumes)
+				}
+			}
+			step := installStep(t, spec)
+			for name, want := range map[string]string{
+				"JAVO_ENV_ROOT":  podspec.HomeDir + "/" + HomeFolder + "/envs",
+				"PIXI_CACHE_DIR": podspec.HomeDir + "/" + HomeFolder + "/pixi-cache",
+			} {
+				if got, _ := envOf(step, name); got != want {
+					t.Errorf("%s = %q, want %q", name, got, want)
+				}
+			}
+			for _, u := range append([]workload.Unit{spec.Main}, spec.Steps...) {
+				for _, mt := range u.Mounts {
+					if mt.Path == NodeEnvsRoot || mt.Path == "/etc/pixi" || strings.HasPrefix(mt.Path, NodeEnvsRoot+"/") {
+						t.Errorf("%s mounts %+v", u.Name, mt)
+					}
+				}
+			}
+			if !reflect.DeepEqual(spec.Main.Mounts, appMounts) {
+				t.Errorf("app mounts %+v, want %+v", spec.Main.Mounts, appMounts)
+			}
+		})
+	}
+}
+
+// With a limit the environments and pixi's cache are on a folder of the
+// node: the step installs into the whole of it, the app sees only the
+// environments, at the path the activation files name.
+func TestNodeEnvironmentsAreOnTheirOwnVolume(t *testing.T) {
+	limit := resource.MustParse("8Gi")
+	spec := appPod()
+	if err := AddWith(spec, "example.com/pixi:1", podspec.Image{Ref: "example.com/javo:1"}, Source{Default: "streamlit"}, Options{EnvsLimit: &limit}); err != nil {
+		t.Fatal(err)
+	}
+	var vol *workload.Volume
+	for i := range spec.Volumes {
+		if spec.Volumes[i].Name == EnvsVolume {
+			vol = &spec.Volumes[i]
+		}
+	}
+	if vol == nil || vol.Limit == nil || vol.Limit.Cmp(limit) != 0 || vol.Source != "" || vol.Secret != nil {
+		t.Fatalf("volumes %+v, want an empty folder %s of 8Gi", spec.Volumes, EnvsVolume)
+	}
+	step := installStep(t, spec)
+	if !containsMount(step.Mounts, workload.Mount{Volume: EnvsVolume, Path: NodeEnvsRoot}) {
+		t.Errorf("step mounts %+v, want %s at %s", step.Mounts, EnvsVolume, NodeEnvsRoot)
+	}
+	for name, want := range map[string]string{
+		"JAVO_ENV_ROOT":  NodeEnvsRoot + "/envs",
+		"PIXI_CACHE_DIR": NodeEnvsRoot + "/pixi-cache",
+	} {
+		if got, _ := envOf(step, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	home := false
+	for _, mt := range step.Mounts {
+		home = home || (mt.Path == podspec.HomeDir && !mt.ReadOnly)
+	}
+	if !home {
+		t.Errorf("step mounts %+v, want the home still writable", step.Mounts)
+	}
+	if want := (workload.Mount{Volume: EnvsVolume, Path: NodeEnvsRoot + "/envs", SubPath: "envs", ReadOnly: true}); !containsMount(spec.Main.Mounts, want) {
+		t.Errorf("app mounts %+v, want %+v", spec.Main.Mounts, want)
+	}
+	for _, mt := range spec.Main.Mounts {
+		if mt.Volume == EnvsVolume && mt.SubPath != "envs" || strings.Contains(mt.Path, "pixi-cache") || mt.SubPath == "pixi-cache" {
+			t.Errorf("app sees the cache: %+v", mt)
+		}
+	}
+}
+
+func containsMount(ms []workload.Mount, want workload.Mount) bool {
+	for _, m := range ms {
+		if m == want {
+			return true
+		}
+	}
+	return false
+}
+
+// The script installs under the node's folder, and the home gets no .javo.
+func TestNodeEnvironmentsInstallOnceIntoTheVolume(t *testing.T) {
+	limit := resource.MustParse("8Gi")
+	m := newMachine(t)
+	m.must(os.MkdirAll(m.node, 0o755))
+	if out, err := m.stepWith(Source{Default: "streamlit"}, Options{EnvsLimit: &limit}); err != nil {
+		t.Fatalf("install step: %v\n%s", err, out)
+	}
+	dirs, _ := filepath.Glob(filepath.Join(m.node, "envs", "*", ".ready"))
+	if len(dirs) != 1 || len(filepath.Base(filepath.Dir(dirs[0]))) != 64 {
+		t.Fatalf("ready markers %v, want one environment under <node>/envs/<sha256>", dirs)
+	}
+	if got := m.installs(); len(got) != 1 || got[0] != filepath.Dir(dirs[0]) {
+		t.Fatalf("pixi install ran in %v, want once in %s", got, filepath.Dir(dirs[0]))
+	}
+	if _, err := os.Stat(filepath.Join(m.home, HomeFolder)); !os.IsNotExist(err) {
+		t.Fatalf("%s was made in the home: %v", HomeFolder, err)
+	}
+}
+
+// Both environments of a beside install land on the node, and the named
+// activation is written next to the template's as always.
+func TestBesideEnvironmentsAreBothOnTheNode(t *testing.T) {
+	limit := resource.MustParse("8Gi")
+	m := newMachine(t)
+	m.bundle("jupyterlab", "lab-lock")
+	m.must(os.MkdirAll(m.node, 0o755))
+	src := Source{Files: withBins("python"), Default: "jupyterlab", Name: "smoke-pushed", From: "Nebi", Beside: true}
+	if out, err := m.stepWith(src, Options{EnvsLimit: &limit}); err != nil {
+		t.Fatalf("install step: %v\n%s", err, out)
+	}
+	got := m.installs()
+	if len(got) != 2 {
+		t.Fatalf("installs %v, want the template's and the picked one", got)
+	}
+	for _, d := range got {
+		if filepath.Dir(d) != filepath.Join(m.node, "envs") {
+			t.Errorf("installed at %s, want under %s", d, filepath.Join(m.node, "envs"))
+		}
+	}
+	if line := strings.TrimSpace(m.read(filepath.Join(m.envDir, EnvsDir, "smoke-pushed"))); line != ". "+got[1]+"/activate.sh" {
+		t.Fatalf("named environment: %q", line)
+	}
+	if _, err := os.Stat(filepath.Join(m.home, HomeFolder)); !os.IsNotExist(err) {
+		t.Fatalf("%s was made in the home: %v", HomeFolder, err)
+	}
+}
+
+// pixi's config lists the mirror first and conda-forge second, as a TOML
+// mirrors table, whatever the trailing slash; no mirror is no config.
+func TestPixiConfig(t *testing.T) {
+	want := `[mirrors]
+"https://conda.anaconda.org/conda-forge" = [
+  "oci://m.ns.svc/channel-mirrors/conda-forge",
+  "https://conda.anaconda.org/conda-forge",
+]
+`
+	for _, tc := range []struct {
+		name string
+		m    Mirror
+		want string
+	}{
+		{"an oci mirror", Mirror{URL: "oci://m.ns.svc/channel-mirrors/conda-forge"}, want},
+		{"a trailing slash is dropped", Mirror{URL: "oci://m.ns.svc/channel-mirrors/conda-forge/"}, want},
+		{"an https mirror", Mirror{URL: "https://mirror.example.com/conda-forge"}, strings.Replace(want, "oci://m.ns.svc/channel-mirrors/conda-forge", "https://mirror.example.com/conda-forge", 1)},
+		{"no mirror", Mirror{}, ""},
+		{"no mirror with a trust bundle", Mirror{ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := PixiConfig(tc.m); got != tc.want {
+				t.Fatalf("PixiConfig(%+v) =\n%s\nwant\n%s", tc.m, got, tc.want)
+			}
+		})
+	}
+}
+
+const testMirror = "oci://m.ns.svc/channel-mirrors/conda-forge"
+
+func mirrorPod(t *testing.T, src Source, o Options) *workload.Spec {
+	t.Helper()
+	spec := appPod()
+	if err := AddWith(spec, "example.com/pixi:1", podspec.Image{Ref: "example.com/javo:1"}, src, o); err != nil {
+		t.Fatal(err)
+	}
+	return spec
+}
+
+func stepNamed(t *testing.T, spec *workload.Spec, name string) *workload.Unit {
+	t.Helper()
+	for i := range spec.Steps {
+		if spec.Steps[i].Name == name {
+			return &spec.Steps[i]
+		}
+	}
+	t.Fatalf("no step %s: %+v", name, spec.Steps)
+	return nil
+}
+
+func volumeNamed(spec *workload.Spec, name string) *workload.Volume {
+	for i := range spec.Volumes {
+		if spec.Volumes[i].Name == name {
+			return &spec.Volumes[i]
+		}
+	}
+	return nil
+}
+
+// With a mirror, the tools step writes pixi's config into the pod's
+// activation volume, the install step and the app see it as pixi's system
+// config, the trust bundle is mounted read-only in both, and both say which
+// mirror is configured; in the home and on the node alike.
+func TestAMirrorReachesTheInstallAndTheApp(t *testing.T) {
+	limit := resource.MustParse("8Gi")
+	mirror := Mirror{URL: testMirror, ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}
+	slashed := mirror
+	slashed.URL += "/"
+	for _, tc := range []struct {
+		name string
+		o    Options
+	}{
+		{"in the home", Options{Mirror: mirror}},
+		{"on the node", Options{EnvsLimit: &limit, Mirror: mirror}},
+		{"a trailing slash is dropped everywhere", Options{Mirror: slashed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := mirrorPod(t, Source{Default: "streamlit"}, tc.o)
+			tools := stepNamed(t, spec, ToolsContainer)
+			if args := strings.Join(tools.Args, " "); !strings.Contains(args, "--pixi-config "+Dir+"/pixi") {
+				t.Errorf("tools step args %q, want --pixi-config %s/pixi", args, Dir)
+			}
+			if got, _ := envOf(tools, "TAPAS_PIXI_CONFIG"); got != base64.StdEncoding.EncodeToString([]byte(PixiConfig(mirror))) {
+				t.Errorf("tools step TAPAS_PIXI_CONFIG = %q, want pixi's config in base64", got)
+			}
+			step := installStep(t, spec)
+			if !containsMount(step.Mounts, workload.Mount{Volume: Volume, Path: PixiConfDir, SubPath: "pixi", ReadOnly: true}) {
+				t.Errorf("install step mounts %+v, want %s subPath pixi at %s read-only", step.Mounts, Volume, PixiConfDir)
+			}
+			if !containsMount(spec.Main.Mounts, workload.Mount{Volume: Volume, Path: PixiConfDir, SubPath: "pixi", ReadOnly: true}) {
+				t.Errorf("app mounts %+v, want %s subPath pixi at %s read-only", spec.Main.Mounts, Volume, PixiConfDir)
+			}
+			v := volumeNamed(spec, TrustVolume)
+			if v == nil || v.ConfigMap == nil || v.ConfigMap.Name != "nebari-trust-bundle" || !v.ConfigMap.Optional ||
+				!reflect.DeepEqual(v.ConfigMap.Keys, []string{"ca-certificates.crt"}) {
+				t.Fatalf("volume %s: %+v, want the optional ConfigMap nebari-trust-bundle with key ca-certificates.crt", TrustVolume, v)
+			}
+			trust := workload.Mount{Volume: TrustVolume, Path: TrustDir, ReadOnly: true}
+			for _, u := range []*workload.Unit{step, &spec.Main} {
+				if !containsMount(u.Mounts, trust) {
+					t.Errorf("%s mounts %+v, want %+v", u.Name, u.Mounts, trust)
+				}
+				if got, _ := envOf(u, "TAPAS_PIXI_MIRROR"); got != testMirror {
+					t.Errorf("%s TAPAS_PIXI_MIRROR = %q, want %q", u.Name, got, testMirror)
+				}
+			}
+			if got, _ := envOf(step, "TAPAS_TRUST_FILE"); got != TrustDir+"/ca-certificates.crt" {
+				t.Errorf("TAPAS_TRUST_FILE = %q, want %s/ca-certificates.crt", got, TrustDir)
+			}
+		})
+	}
+}
+
+// A trust bundle under another ConfigMap and key is mounted by that key,
+// and the install step is pointed at that file; with no ConfigMap there is
+// no trust bundle at all, while the mirror still applies.
+func TestATrustBundleUnderAnotherNameIsMountedByItsKey(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		mirror    Mirror
+		wantItems []string
+		wantFile  string
+	}{
+		{"another name", Mirror{URL: testMirror, ConfigMap: "corp-ca", Key: "bundle.pem"}, []string{"bundle.pem"}, TrustDir + "/bundle.pem"},
+		{"no ConfigMap", Mirror{URL: testMirror}, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := mirrorPod(t, Source{Default: "streamlit"}, Options{Mirror: tc.mirror})
+			step := installStep(t, spec)
+			v := volumeNamed(spec, TrustVolume)
+			got, set := envOf(step, "TAPAS_TRUST_FILE")
+			if tc.wantItems == nil {
+				if v != nil || set {
+					t.Fatalf("volume %+v, TAPAS_TRUST_FILE %q: want no trust bundle", v, got)
+				}
+				for _, u := range []*workload.Unit{step, &spec.Main} {
+					for _, mt := range u.Mounts {
+						if mt.Volume == TrustVolume || mt.Path == TrustDir {
+							t.Errorf("%s mounts %+v", u.Name, mt)
+						}
+					}
+				}
+				if mirror, _ := envOf(step, "TAPAS_PIXI_MIRROR"); mirror != testMirror {
+					t.Errorf("TAPAS_PIXI_MIRROR = %q, want %q", mirror, testMirror)
+				}
+				return
+			}
+			if v == nil || v.ConfigMap == nil || v.ConfigMap.Name != tc.mirror.ConfigMap || !reflect.DeepEqual(v.ConfigMap.Keys, tc.wantItems) {
+				t.Fatalf("volume %s: %+v, want ConfigMap %s with keys %v", TrustVolume, v, tc.mirror.ConfigMap, tc.wantItems)
+			}
+			if got != tc.wantFile {
+				t.Errorf("TAPAS_TRUST_FILE = %q, want %q", got, tc.wantFile)
+			}
+		})
+	}
+}
+
+// A pod with nothing to install has no pixi, so it gets no mirror either.
+func TestNothingToInstallGetsNoMirror(t *testing.T) {
+	spec := appPod()
+	o := Options{Mirror: Mirror{URL: testMirror, ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}}
+	if err := AddWith(spec, "", podspec.Image{Ref: "example.com/javo:1"}, Source{RepoDir: "/srv/src/current"}, o); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Steps) != 0 || len(spec.Volumes) != 0 {
+		t.Fatalf("steps %+v, volumes %+v, want none", spec.Steps, spec.Volumes)
+	}
+	for _, mt := range spec.Main.Mounts {
+		if mt.Path == PixiConfDir || mt.Path == TrustDir {
+			t.Errorf("app mounts %+v", mt)
+		}
+	}
+	for _, e := range spec.Main.Env {
+		if strings.HasPrefix(e.Name, "TAPAS_") {
+			t.Errorf("app env %s=%s", e.Name, e.Value)
+		}
+	}
+}
+
+// SSL_CERT_FILE points at the trust bundle, in the install step (for pixi
+// install) and in the app (for every program, after the environment's own
+// activation), only when the bundle exists and the person had not set
+// SSL_CERT_FILE themselves. A missing bundle would break TLS for every
+// program, so it is left alone then.
+func TestTheTrustBundleIsUsedOnlyWhenItExistsAndNothingElseIsSet(t *testing.T) {
+	const preset = "/etc/ssl/mine.pem"
+	for _, tc := range []struct {
+		name    string
+		bundle  bool   // the ConfigMap's file is there
+		preset  string // SSL_CERT_FILE before the install and the activation
+		openssl bool   // the environment's activation sets SSL_CERT_FILE, as conda-forge's openssl does
+		want    string // "trust" for the bundle, "openssl" for the environment's own
+	}{
+		{"the bundle and nothing set", true, "", false, "trust"},
+		{"the bundle and the person's own", true, preset, false, preset},
+		{"no bundle and nothing set", false, "", false, ""},
+		{"no bundle and the person's own", false, preset, false, preset},
+		{"the bundle over openssl's activation", true, "", true, "trust"},
+		{"no bundle leaves openssl's activation", false, "", true, "openssl"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMachine(t)
+			m.sslPreset = tc.preset
+			trustFile := filepath.Join(m.trust, "ca-certificates.crt")
+			if tc.bundle {
+				m.write(trustFile, "CERT\n", 0o644)
+			}
+			manifest := "[workspace]\n"
+			if tc.openssl {
+				manifest += "# openssl\n"
+			}
+			m.write(filepath.Join(m.files, "envs", "tls", "pixi.toml"), manifest, 0o644)
+			m.write(filepath.Join(m.files, "envs", "tls", "pixi.lock"), "tls-lock", 0o644)
+			o := Options{Mirror: Mirror{URL: testMirror, ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}}
+			if out, err := m.stepWith(Source{Default: "tls"}, o); err != nil {
+				t.Fatalf("install step: %v\n%s", err, out)
+			}
+			installed := strings.TrimSpace(m.read(m.calls + ".ssl"))
+			// The install step sees the bundle or the preset; openssl's
+			// activation is not run before pixi install.
+			wantInstall := map[string]string{"trust": trustFile, "openssl": ""}[tc.want]
+			if tc.want == preset {
+				wantInstall = preset
+			}
+			if installed != wantInstall {
+				t.Errorf("pixi install ran with SSL_CERT_FILE %q, want %q", installed, wantInstall)
+			}
+			cmd := exec.Command("sh", "-c", `set -eu; . "$1"; printf '%s' "${SSL_CERT_FILE:-}"`, "sh", filepath.Join(m.envDir, ActivateFile))
+			cmd.Env = []string{"PATH=/usr/bin:/bin"}
+			if tc.preset != "" {
+				cmd.Env = append(cmd.Env, "SSL_CERT_FILE="+tc.preset)
+			}
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("activation: %v", err)
+			}
+			want := tc.want
+			switch want {
+			case "trust":
+				want = trustFile
+			case "openssl":
+				want = m.installs()[0] + "/.pixi/envs/default/ssl/cacert.pem"
+			}
+			if string(out) != want {
+				t.Errorf("after the activation SSL_CERT_FILE = %q, want %q\nactivate.sh:\n%s", out, want, m.read(filepath.Join(m.envDir, ActivateFile)))
+			}
+		})
+	}
+}
+
+// pixi falls back from the mirror to conda-forge by retrying, and logs each
+// retry at WARN from its HTTP client's target: the install's log keeps WARN
+// for every target, so that fallback shows in the app's start-up log.
+func TestTheInstallKeepsPixisRetryWarnings(t *testing.T) {
+	level, _, _ := strings.Cut(installLog, ",")
+	switch level {
+	case "trace", "debug", "info":
+	default:
+		t.Fatalf("installLog %q starts with %q, want a default level of info or lower, which keeps WARN for every target", installLog, level)
+	}
+	for _, d := range strings.Split(installLog, ",")[1:] {
+		if _, lvl, _ := strings.Cut(d, "="); lvl == "error" || lvl == "off" {
+			t.Errorf("installLog %q hides WARN for %s", installLog, d)
 		}
 	}
 }

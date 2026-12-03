@@ -1,0 +1,844 @@
+// Package chatbridge serves chat with pi over HTTP inside a person's chat
+// pod. It starts and owns pi in RPC mode, one process per active
+// conversation, and translates pi's events into the AI SDK's UI message
+// stream, which the browser's useChat reads.
+//
+// Pi owns each conversation: it saves it as a session file, and history is
+// read back from pi. The browser sends only the new message.
+//
+// The gateway reaches the bridge for the signed-in person's /api/chat
+// routes (internal/gateway/chat); nothing else should. The app proxy sets
+// ViaAppProxyHeader on every request it forwards to the chat app, and the
+// bridge refuses those, so the app's own URL does not open it. The bridge
+// logs a request's method, route and conversation id, never a prompt or a
+// reply.
+package chatbridge
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// ViaAppProxyHeader is set by the app proxy on what it forwards to a chat
+// app (the chat template's proxyHeaders). The bridge refuses such requests.
+const ViaAppProxyHeader = "X-Javo-App-Proxy"
+
+// The bridge's routes. The gateway calls them; see internal/gateway/chat.
+const (
+	RouteList     = "GET /v1/conversations"
+	RouteGet      = "GET /v1/conversations/{id}"
+	RouteSend     = "POST /v1/conversations/{id}/messages"
+	RouteStream   = "GET /v1/conversations/{id}/stream"
+	RouteStop     = "POST /v1/conversations/{id}/stop"
+	RouteDelete   = "DELETE /v1/conversations/{id}"
+	RouteReplying = "GET /v1/replying"
+	RouteHealth   = "GET /healthz"
+	StreamHeader  = "X-Vercel-Ai-Ui-Message-Stream"
+	StreamVersion = "v1"
+)
+
+// MaxMessage is the longest message, in characters, the bridge sends pi.
+const MaxMessage = 100_000
+
+// Error codes of the bridge's error answers ({"code": ..., "error": ...}).
+const (
+	CodeNotFound   = "not-found"
+	CodeBusy       = "busy"
+	CodeTooMany    = "too-many"
+	CodeBadRequest = "bad-request"
+	CodePiFailed   = "pi-failed"
+	CodeRefused    = "refused"
+)
+
+// Error is the body of an error answer.
+type Error struct {
+	Code  string `json:"code"`
+	Error string `json:"error"`
+}
+
+// SendBody is the body of a message: its text.
+type SendBody struct {
+	Text string `json:"text"`
+}
+
+// ConversationList is the answer of RouteList.
+type ConversationList struct {
+	Items []Conversation `json:"items"`
+}
+
+// History is the answer of RouteGet.
+type History struct {
+	ID       string    `json:"id"`
+	Messages []Message `json:"messages"`
+	// Replying is a reply streaming now. Messages then end with the
+	// message it answers, and RouteStream replays the reply from its start.
+	Replying bool `json:"replying,omitempty"`
+}
+
+// Replying is the answer of RouteReplying: how many replies are running
+// now. The gateway asks it to count a reply nobody follows as use of the
+// app, for "Stop when idle".
+type Replying struct {
+	Replying int `json:"replying"`
+}
+
+// Config configures New.
+type Config struct {
+	// Start starts pi for a conversation (Command.Start).
+	Start Starter
+	// Sessions is the folder pi keeps the bridge's conversations in.
+	Sessions string
+	// Idle is how long pi runs for a conversation nobody uses. Zero means
+	// 10 minutes.
+	Idle time.Duration
+	// Max is how many pi processes run at once. Zero means 4.
+	Max int
+	// Wait bounds a command pi has to answer (get_messages, abort). Zero
+	// means 30 seconds.
+	Wait time.Duration
+	Log  *slog.Logger
+	Now  func() time.Time
+}
+
+// Bridge is the chat server of a chat pod.
+type Bridge struct {
+	cfg Config
+
+	mu    sync.Mutex
+	convs map[string]*conv
+	// closing holds each conversation whose pi is being stopped, until it
+	// has exited, so no second pi is started on the same session file.
+	closing map[string]chan struct{}
+}
+
+type conv struct {
+	pi *pi
+	// refs counts the requests using pi, from acquire to release. A pi in
+	// use is never stopped for being idle or to make room.
+	refs int
+	// run is the reply streaming now, nil when there is none: one at a
+	// time.
+	run  *run
+	used time.Time
+}
+
+// run is one reply: the stream's chunks, kept until it ends so that a
+// request that comes later (a reload) can follow it from its start. It
+// belongs to the conversation, not to the request that sent the message,
+// and goes on when that request ends.
+type run struct {
+	// prompt is the message it answers.
+	prompt string
+	// base is how many messages the conversation had before prompt, as
+	// Messages reads them; -1 when pi did not say.
+	base int
+
+	mu     sync.Mutex
+	events [][]byte
+	done   bool
+	// more is closed, and replaced, when events grow or the run ends.
+	more chan struct{}
+}
+
+func newRun(prompt string) *run { return &run{prompt: prompt, base: -1, more: make(chan struct{})} }
+
+// add appends the server-sent events of chunks.
+func (r *run) add(chunks ...Chunk) {
+	var b []byte
+	for _, c := range chunks {
+		j, err := json.Marshal(c)
+		if err != nil {
+			continue
+		}
+		b = append(append(append(b, "data: "...), j...), "\n\n"...)
+	}
+	if len(b) == 0 {
+		return
+	}
+	r.mu.Lock()
+	r.events = append(r.events, b)
+	close(r.more)
+	r.more = make(chan struct{})
+	r.mu.Unlock()
+}
+
+// end marks the run finished.
+func (r *run) end() {
+	r.mu.Lock()
+	r.done = true
+	close(r.more)
+	r.more = make(chan struct{})
+	r.mu.Unlock()
+}
+
+// follow writes the run to w from its start, as it grows, until it ends or
+// ctx does. A write that fails (the browser left) ends following, never
+// the run.
+func (r *run) follow(ctx context.Context, w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	for next := 0; ; {
+		r.mu.Lock()
+		events, done, more := r.events[next:], r.done, r.more
+		r.mu.Unlock()
+		for _, e := range events {
+			if _, err := w.Write(e); err != nil {
+				return
+			}
+		}
+		next += len(events)
+		if len(events) > 0 {
+			_ = rc.Flush()
+		}
+		if done {
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			_ = rc.Flush()
+			return
+		}
+		select {
+		case <-more:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// New returns a Bridge. Run it with Run, or use Handler and Reap directly.
+func New(cfg Config) *Bridge {
+	if cfg.Idle == 0 {
+		cfg.Idle = 10 * time.Minute
+	}
+	if cfg.Max == 0 {
+		cfg.Max = 4
+	}
+	if cfg.Wait == 0 {
+		cfg.Wait = 30 * time.Second
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Bridge{cfg: cfg, convs: map[string]*conv{}, closing: map[string]chan struct{}{}}
+}
+
+var (
+	errNotFound = errors.New("no such conversation")
+	errTooMany  = errors.New("too many conversations at once")
+)
+
+// acquire returns the running pi of conversation id, starting it when it
+// is not running, and holds it for the caller until release. create false
+// refuses a conversation pi has not saved. A pi of id that is still being
+// stopped is waited for first.
+func (b *Bridge) acquire(ctx context.Context, id string, create bool) (*conv, error) {
+	b.mu.Lock()
+	for {
+		gone, ok := b.closing[id]
+		if !ok {
+			break
+		}
+		b.mu.Unlock()
+		select {
+		case <-gone:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		b.mu.Lock()
+	}
+	defer b.mu.Unlock()
+	if c, ok := b.convs[id]; ok {
+		if c.pi.running() {
+			c.refs++
+			c.used = b.cfg.Now()
+			return c, nil
+		}
+		delete(b.convs, id)
+	}
+	if _, saved := sessionFile(b.cfg.Sessions, id); !saved && !create {
+		return nil, errNotFound
+	}
+	if len(b.convs) >= b.cfg.Max && !b.evictLocked() {
+		return nil, errTooMany
+	}
+	p, err := startPi(ctx, b.cfg.Start, id)
+	if err != nil {
+		return nil, err
+	}
+	c := &conv{pi: p, refs: 1, used: b.cfg.Now()}
+	b.convs[id] = c
+	return c, nil
+}
+
+// release ends a hold acquire gave.
+func (b *Bridge) release(c *conv) {
+	b.mu.Lock()
+	c.refs--
+	c.used = b.cfg.Now()
+	b.mu.Unlock()
+}
+
+// evictLocked stops the least recently used pi that no request holds.
+func (b *Bridge) evictLocked() bool {
+	var oldest string
+	for id, c := range b.convs {
+		if c.refs == 0 && (oldest == "" || c.used.Before(b.convs[oldest].used)) {
+			oldest = id
+		}
+	}
+	if oldest == "" {
+		return false
+	}
+	b.stopLocked(oldest)
+	return true
+}
+
+// stopLocked stops the pi of conversation id in the background. Until it
+// has exited, acquire waits before starting another for id.
+func (b *Bridge) stopLocked(id string) {
+	p := b.convs[id].pi
+	delete(b.convs, id)
+	gone := make(chan struct{})
+	b.closing[id] = gone
+	go func() {
+		p.close(5 * time.Second)
+		b.mu.Lock()
+		delete(b.closing, id)
+		b.mu.Unlock()
+		close(gone)
+	}()
+}
+
+// Reap stops pi for every conversation no request holds and unused for
+// longer than Idle.
+func (b *Bridge) Reap() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, c := range b.convs {
+		if c.refs == 0 && b.cfg.Now().Sub(c.used) > b.cfg.Idle {
+			b.stopLocked(id)
+		}
+	}
+}
+
+// Close stops every pi, and waits for those already being stopped.
+func (b *Bridge) Close() {
+	b.mu.Lock()
+	all := b.convs
+	b.convs = map[string]*conv{}
+	var stopping []chan struct{}
+	for _, gone := range b.closing {
+		stopping = append(stopping, gone)
+	}
+	b.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, c := range all {
+		wg.Go(func() { c.pi.close(5 * time.Second) })
+	}
+	wg.Wait()
+	for _, gone := range stopping {
+		<-gone
+	}
+}
+
+// Handler serves the bridge's routes.
+func (b *Bridge) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc(RouteHealth, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc(RouteList, b.list)
+	mux.HandleFunc(RouteGet, b.get)
+	mux.HandleFunc(RouteSend, b.send)
+	mux.HandleFunc(RouteStream, b.stream)
+	mux.HandleFunc(RouteStop, b.stop)
+	mux.HandleFunc(RouteDelete, b.remove)
+	mux.HandleFunc(RouteReplying, b.replying)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := b.cfg.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		switch {
+		case r.Header.Get(ViaAppProxyHeader) != "":
+			writeError(sw, http.StatusForbidden, CodeRefused, "Chat is reached through the Tapas API, not the app's own address.")
+		case fromBrowser(r), foreignHost(r):
+			writeError(sw, http.StatusForbidden, CodeRefused, "Chat is reached through the Tapas API, not from a web page.")
+		default:
+			mux.ServeHTTP(sw, r)
+		}
+		if r.URL.Path != "/healthz" {
+			b.cfg.Log.Info("request", "method", r.Method, "route", r.Pattern, "conversation", r.PathValue("id"),
+				"status", sw.status, "duration", b.cfg.Now().Sub(start).Round(time.Millisecond))
+		}
+	})
+}
+
+// fromBrowser reports whether a web page sent r: the gateway sends neither
+// an Origin nor a Sec-Fetch-Site header. Where apps run as the person's own
+// processes (javo local), the bridge listens on loopback, which any page the
+// person visits can reach.
+func fromBrowser(r *http.Request) bool {
+	return r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != ""
+}
+
+// foreignHost reports whether r came in on loopback under a name that is
+// not loopback's. The gateway calls a bridge on loopback by its address
+// (127.0.0.1:<port>). A page whose own name was rebound to 127.0.0.1 (DNS
+// rebinding) sends its requests as same-origin, so with no Origin header,
+// but under its own name.
+func foreignHost(r *http.Request) bool {
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	if !ok || !local.IP.IsLoopback() {
+		return false
+	}
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if strings.EqualFold(host, "localhost") {
+		return false
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip == nil || !ip.IsLoopback()
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, Error{Code: code, Error: msg})
+}
+
+func (b *Bridge) list(w http.ResponseWriter, _ *http.Request) {
+	items, err := List(b.cfg.Sessions)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, CodePiFailed, "The saved conversations could not be read.")
+		return
+	}
+	writeJSON(w, http.StatusOK, ConversationList{Items: items})
+}
+
+// acquireOrFail holds the conversation of the request, or answers why it
+// cannot. The caller releases what it returns.
+func (b *Bridge) acquireOrFail(w http.ResponseWriter, r *http.Request, create bool) (string, *conv, bool) {
+	id := r.PathValue("id")
+	if !ValidID(id) {
+		writeError(w, http.StatusNotFound, CodeNotFound, "There is no such conversation.")
+		return "", nil, false
+	}
+	c, err := b.acquire(r.Context(), id, create)
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, CodeNotFound, "There is no such conversation.")
+	case errors.Is(err, errTooMany):
+		writeError(w, http.StatusTooManyRequests, CodeTooMany, "Too many conversations are replying at once. Wait for one to finish, then try again.")
+	case err != nil:
+		b.cfg.Log.Warn("pi did not start", "conversation", id, "error", err)
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not start.")
+	default:
+		return id, c, true
+	}
+	return "", nil, false
+}
+
+func (b *Bridge) get(w http.ResponseWriter, r *http.Request) {
+	id, c, ok := b.acquireOrFail(w, r, false)
+	if !ok {
+		return
+	}
+	defer b.release(c)
+	ctx, cancel := context.WithTimeout(r.Context(), b.cfg.Wait)
+	defer cancel()
+	resp, err := c.pi.request(ctx, map[string]any{"type": "get_messages"})
+	if err != nil || !resp.Success {
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not return the conversation.")
+		return
+	}
+	var data struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if json.Unmarshal(resp.Data, &data) != nil {
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not return the conversation.")
+		return
+	}
+	h := History{ID: id, Messages: Messages(data.Messages)}
+	b.mu.Lock()
+	replying := c.run
+	b.mu.Unlock()
+	if replying != nil {
+		h.Messages, h.Replying = upTo(h.Messages, replying.prompt, replying.base), true
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
+// upTo is a conversation's messages up to the one a running reply answers,
+// which RouteStream replays: the reply's own messages so far are left out.
+// When pi has not saved that message yet, it is added. base is how many
+// messages came before it, so an earlier message with the same text is
+// never taken for it; -1 (unknown) looks for the last one.
+func upTo(msgs []Message, prompt string, base int) []Message {
+	asked := func(i int) bool { return msgs[i].Role == "user" && textOf(msgs[i]) == prompt }
+	if base >= 0 {
+		if base < len(msgs) && asked(base) {
+			return msgs[:base+1]
+		}
+		return append(slices.Clip(msgs[:min(base, len(msgs))]), promptMessage(prompt))
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if asked(i) {
+			return msgs[:i+1]
+		}
+	}
+	return append(slices.Clip(msgs), promptMessage(prompt))
+}
+
+func promptMessage(text string) Message {
+	return Message{ID: "prompt", Role: "user", Parts: []Part{{"type": "text", "text": text}}}
+}
+
+// count is how many messages conversation c has now, as Messages reads
+// them; -1 when pi does not say.
+func (b *Bridge) count(ctx context.Context, c *conv) int {
+	ctx, cancel := context.WithTimeout(ctx, b.cfg.Wait)
+	defer cancel()
+	resp, err := c.pi.request(ctx, map[string]any{"type": "get_messages"})
+	if err != nil || !resp.Success {
+		return -1
+	}
+	var data struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if json.Unmarshal(resp.Data, &data) != nil {
+		return -1
+	}
+	return len(Messages(data.Messages))
+}
+
+// replying answers how many replies are running now.
+func (b *Bridge) replying(w http.ResponseWriter, _ *http.Request) {
+	n := 0
+	b.mu.Lock()
+	for _, c := range b.convs {
+		if c.run != nil {
+			n++
+		}
+	}
+	b.mu.Unlock()
+	writeJSON(w, http.StatusOK, Replying{Replying: n})
+}
+
+func textOf(m Message) string {
+	var b strings.Builder
+	for _, p := range m.Parts {
+		if p["type"] == "text" {
+			t, _ := p["text"].(string)
+			b.WriteString(t)
+		}
+	}
+	return b.String()
+}
+
+// stream follows the reply streaming now from its start: after a reload,
+// or a dropped connection. With none, it answers 204.
+func (b *Bridge) stream(w http.ResponseWriter, r *http.Request) {
+	b.mu.Lock()
+	var replying *run
+	if c, ok := b.convs[r.PathValue("id")]; ok {
+		replying = c.run
+	}
+	b.mu.Unlock()
+	if replying == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	streamHeaders(w)
+	replying.follow(r.Context(), w)
+}
+
+func streamHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+	h.Set(StreamHeader, StreamVersion)
+	w.WriteHeader(http.StatusOK)
+}
+
+// remove deletes a conversation: pi stops for it, then its session file
+// goes. A conversation with a reply streaming, or a request using it, is
+// refused (busy): stop the reply first. While the file goes the id is held
+// as closing, so no pi starts on it meanwhile.
+func (b *Bridge) remove(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !ValidID(id) {
+		writeError(w, http.StatusNotFound, CodeNotFound, "There is no such conversation.")
+		return
+	}
+	b.mu.Lock()
+	for {
+		if gone, ok := b.closing[id]; ok {
+			b.mu.Unlock()
+			select {
+			case <-gone:
+			case <-r.Context().Done():
+				return
+			}
+			b.mu.Lock()
+			continue
+		}
+		c, ok := b.convs[id]
+		if !ok {
+			break
+		}
+		if c.refs > 0 || c.run != nil {
+			b.mu.Unlock()
+			writeError(w, http.StatusConflict, CodeBusy, "Pi is replying in this conversation. Stop the reply, then delete it.")
+			return
+		}
+		// The loop then waits for pi to exit.
+		b.stopLocked(id)
+	}
+	held := make(chan struct{})
+	b.closing[id] = held
+	b.mu.Unlock()
+	path, saved := sessionFile(b.cfg.Sessions, id)
+	var err error
+	if saved {
+		err = os.Remove(path)
+	}
+	b.mu.Lock()
+	delete(b.closing, id)
+	b.mu.Unlock()
+	close(held)
+	switch {
+	case !saved:
+		writeError(w, http.StatusNotFound, CodeNotFound, "There is no such conversation.")
+	case err != nil:
+		b.cfg.Log.Warn("deleting a conversation failed", "conversation", id, "error", err)
+		writeError(w, http.StatusInternalServerError, CodePiFailed, "The conversation could not be deleted.")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (b *Bridge) stop(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	b.mu.Lock()
+	c, ok := b.convs[id]
+	busy := ok && c.run != nil
+	b.mu.Unlock()
+	if !busy {
+		// Nothing is replying: there is nothing to stop.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), b.cfg.Wait)
+	defer cancel()
+	// Pi answers abort once the run has settled; the reply's stream ends
+	// with its finish.
+	if resp, err := c.pi.request(ctx, map[string]any{"type": "abort"}); err != nil || !resp.Success {
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not stop the reply.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// maxBody bounds a message's request body: MaxMessage characters of up to
+// four bytes each, JSON escaping aside.
+const maxBody = 6 * MaxMessage
+
+func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
+	// A page can post text/plain without asking first; only JSON is taken.
+	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(ct) != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, CodeBadRequest, "The body must be JSON with the message's text.")
+		return
+	}
+	var body SendBody
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, CodeBadRequest, "The body must be JSON with the message's text.")
+		return
+	}
+	if strings.TrimSpace(body.Text) == "" || utf8.RuneCountInString(body.Text) > MaxMessage {
+		writeError(w, http.StatusBadRequest, CodeBadRequest, "The message must have text, and at most 100,000 characters.")
+		return
+	}
+	id, c, ok := b.acquireOrFail(w, r, true)
+	if !ok {
+		return
+	}
+	// Where the prompt will sit, so history read during the reply finds it
+	// and not an earlier message with the same text.
+	base := b.count(r.Context(), c)
+	b.mu.Lock()
+	if c.run != nil {
+		b.mu.Unlock()
+		b.release(c)
+		writeError(w, http.StatusConflict, CodeBusy, "A reply is still streaming. Wait for it to finish, or stop it.")
+		return
+	}
+	run := newRun(body.Text)
+	run.base = base
+	c.run = run
+	b.mu.Unlock()
+	// The run, once it starts, ends the hold and clears itself; until then
+	// a refusal does.
+	started := false
+	defer func() {
+		if !started {
+			b.finish(c, run)
+		}
+	}()
+
+	sub := c.pi.subscribe()
+	if sub == nil {
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi is not running.")
+		return
+	}
+
+	// Events can come before pi's answer to the prompt: keep them until it
+	// says whether the prompt started a run, so the status can still be set.
+	type answer struct {
+		r   response
+		err error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), b.cfg.Wait)
+		defer cancel()
+		resp, err := c.pi.request(ctx, map[string]any{"type": "prompt", "message": body.Text})
+		answered <- answer{resp, err}
+	}()
+	var early [][]byte
+	var a answer
+wait:
+	for {
+		select {
+		case a = <-answered:
+			break wait
+		case ev, ok := <-sub.events:
+			if !ok {
+				a = answer{err: errPiGone}
+				break wait
+			}
+			early = append(early, ev)
+		}
+	}
+	refuse := func(status int, code, msg string) {
+		c.pi.unsubscribe(sub)
+		writeError(w, status, code, msg)
+	}
+	switch {
+	case a.err != nil:
+		refuse(http.StatusBadGateway, CodePiFailed, "Pi did not take the message.")
+		return
+	case !a.r.Success && strings.Contains(a.r.Error, "already processing"):
+		refuse(http.StatusConflict, CodeBusy, "A reply is still streaming. Wait for it to finish, or stop it.")
+		return
+	case !a.r.Success:
+		refuse(http.StatusBadGateway, CodePiFailed, "Pi did not take the message: "+a.r.Error)
+		return
+	}
+	var disp struct {
+		Disposition string `json:"disposition"`
+	}
+	_ = json.Unmarshal(a.r.Data, &disp)
+
+	started = true
+	go b.drive(id, c, run, sub, early, disp.Disposition == "handled")
+	streamHeaders(w)
+	run.follow(r.Context(), w)
+}
+
+// drive reads pi's events of one reply into run until the reply settles or
+// pi exits, then ends the run and the hold on c. It goes on whoever is
+// following, so a browser that leaves does not end pi's run.
+func (b *Bridge) drive(id string, c *conv, run *run, sub *subscription, early [][]byte, handled bool) {
+	defer b.finish(c, run)
+	defer c.pi.unsubscribe(sub)
+	tr := NewTranslator(newID())
+	if handled {
+		// An extension command took the message: no run starts.
+		run.add(Chunk{"type": "start", "messageId": tr.msgID}, Chunk{"type": "finish", "finishReason": "stop"})
+		return
+	}
+	for _, ev := range early {
+		run.add(tr.Event(ev)...)
+	}
+	for !tr.Done() {
+		ev, ok := <-sub.events
+		if !ok {
+			b.cfg.Log.Warn("pi exited during a reply", "conversation", id)
+			run.add(tr.Fail("Pi stopped before the reply was finished.")...)
+			return
+		}
+		run.add(tr.Event(ev)...)
+	}
+}
+
+// finish clears run from c, ends the hold on c, then ends run: whoever sees
+// the run end finds the conversation free.
+func (b *Bridge) finish(c *conv, run *run) {
+	b.mu.Lock()
+	if c.run == run {
+		c.run = nil
+	}
+	b.mu.Unlock()
+	b.release(c)
+	run.end()
+}
+
+func newID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Run serves the bridge on addr until ctx ends, stopping pi for idle
+// conversations every minute, and every pi at the end.
+func (b *Bridge) Run(ctx context.Context, addr string) error {
+	srv := &http.Server{Addr: addr, Handler: b.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	errs := make(chan error, 1)
+	go func() { errs <- srv.ListenAndServe() }()
+	b.cfg.Log.Info("serving", "address", addr, "sessions", b.cfg.Sessions)
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	defer b.Close()
+	for {
+		select {
+		case err := <-errs:
+			return err
+		case <-tick.C:
+			b.Reap()
+		case <-ctx.Done():
+			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return srv.Shutdown(sctx)
+		}
+	}
+}

@@ -80,11 +80,12 @@ func TestDaemonPrepareMakesVolumesAndFolders(t *testing.T) {
 	if out != want {
 		t.Errorf("got %q\nwant %q", out, want)
 	}
-	// A second Prepare keeps what is there, files and modes.
+	// A second Prepare (the sandbox made again) starts the scratch volume
+	// empty, as a new Pod's emptyDir is, and keeps the home's files.
 	if err := Prepare(ctx, c, s, testImage); err != nil {
 		t.Fatal(err)
 	}
-	if _, out := run(t, c, s, sh("again", `ls /scratch /work`, s.Main.Mounts...)); out != "/scratch:\na\n\n/work:\nb\n" {
+	if _, out := run(t, c, s, sh("again", `stat -c '%u:%g %a' /scratch; ls /scratch /work`, s.Main.Mounts...)); out != "1000:100 700\n/scratch:\n\n/work:\nb\n" {
 		t.Errorf("after a second Prepare: %q", out)
 	}
 

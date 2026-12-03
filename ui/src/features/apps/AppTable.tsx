@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 import type { SharedApp, Workspace } from '../../api'
 import { useTemplateName } from '../../lib/queries'
-import { appLink, heldStep, pillStatus, problemNote, stopNote } from './status'
+import { heldStep, openLink, pillStatus, problemNote, stopNote } from './status'
 import { RunActions } from './AppCard'
 import { DeleteAppButton } from './DeleteApp'
 import { listedKey, type ListedApp } from './listed'
@@ -51,7 +51,7 @@ function AppRow({ ws }: { ws: Workspace }) {
 /** An app another person shared: it opens the app itself, the only thing a viewer may do; a platform admin may also start, stop and delete it. */
 function SharedRow({ app }: { app: SharedApp }) {
   const template = useTemplateName(app.template)
-  const open = app.phase === 'Running' ? appLink(app.url) : undefined
+  const open = openLink(app)
   return (
     <tr>
       <th scope="row">

@@ -163,7 +163,7 @@ function FullBackup({ b }: { b: BucketState }) {
           </div>
         )}
         <p className="small muted section-sm tight">
-          Backups go to {b.target.bucket} on {b.target.endpoint}: the database, every home folder and every shared folder, each night, as an ordinary job you can follow on the Jobs page.
+          Backups go to {b.target.bucket} on {b.target.endpoint}: the database, every home folder and every shared folder, each night, as an ordinary job you can follow on the Workflows page.
         </p>
         <div className="row section-sm">
           <Button variant="primary" icon={Archive} disabled={setUp.isPending} onClick={() => setUp.mutate()}>
@@ -190,11 +190,11 @@ function FullBackup({ b }: { b: BucketState }) {
       <p className="small muted section-sm tight">
         {job.schedule ? (
           <>
-            Runs <span className="mono">{job.schedule}</span> ({job.timeZone}){job.paused ? ', paused' : ''}, the job <Link to={jobPath(job.name)}>{job.name}</Link>: change it on the Jobs page.
+            Runs <span className="mono">{job.schedule}</span> ({job.timeZone}){job.paused ? ', paused' : ''}, the job <Link to={jobPath(job.name)}>{job.name}</Link>: change it on the Workflows page.
           </>
         ) : (
           <>
-            The job <Link to={jobPath(job.name)}>{job.name}</Link> has no schedule: give it one on the Jobs page.
+            The job <Link to={jobPath(job.name)}>{job.name}</Link> has no schedule: give it one on the Workflows page.
           </>
         )}{' '}
         Each home folder and shared folder keeps {b.keepDaily} daily, {b.keepWeekly} weekly and {b.keepMonthly} monthly backups in {b.target.bucket}.

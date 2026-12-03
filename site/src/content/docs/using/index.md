@@ -8,6 +8,7 @@ sidebar:
 
 Everything you do in Tapas happens in the web UI, and everything the web UI does is also in the [API](/using/api/).
 
+- [Chat with pi](/using/chat/): Home is a chat with the coding agent, which builds and explains things for you.
 - [Apps](/using/apps/): notebooks, editors, dashboards and web services, from your home folder or a Git repository.
 - [Pull request previews](/using/previews/): one preview app per open pull request.
 - [Sharing](/using/sharing/): who else can open an app.
@@ -20,7 +21,7 @@ Everything you do in Tapas happens in the web UI, and everything the web UI does
 
 ## Your files
 
-Every app and job you own sees the same **home folder** at `/home/user`. Your code, data, job outputs and installed environments live there and survive restarts. Apps also get:
+Every app and job you own sees the same **home folder** at `/home/user`. Your code, data, job outputs and installed environments live there too (unless your administrator keeps them on the node, where each start installs them again), and survive restarts. Apps also get:
 
 - `/scratch`: fast space on the machine the app runs on, for caches. It is emptied when the app stops.
 - `/shared/<folder>`: folders shared with a group you belong to, when an admin [has made one](/admin/storage/#group-folders).

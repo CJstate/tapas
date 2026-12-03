@@ -205,7 +205,9 @@ javo-api DELETE /api/workspaces/NAME           # the home folder is kept
 ```
 
 Poll the app every few seconds until `phase` is `Running`, then give the
-person its `url`. A first start can take a few minutes (installing an
+person its `url` as a Markdown link, `[Display name](url)`, copied exactly as
+the API gave it. Never build the address yourself or write a placeholder such
+as `$JAVO_URL` into it. A first start can take a few minutes (installing an
 environment, pulling an image). When `phase` is `Failed` or a step stays
 `False`, read that step's `title`, `what` and `todo`, and its log at
 `/api/workspaces/NAME/steps/STEP/log` (STEP is the step's `type`):

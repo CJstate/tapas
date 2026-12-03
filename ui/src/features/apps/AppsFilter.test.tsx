@@ -88,18 +88,18 @@ describe('All, Mine and Shared with me where apps are listed', () => {
     expect(location()).toBe('/apps?show=shared')
   })
 
-  it('Home shows both by default with the same filter, and no separate shared section', async () => {
+  it('the Apps page shows both by default with the same filter, and no separate shared section', async () => {
     render([shared(1)], [mineApp])
-    renderApp('/')
+    renderApp('/apps')
     expect(await screen.findByText('Shared app 1')).toBeTruthy()
     expect(screen.getByText('Sales app')).toBeTruthy()
     expect(screen.getByRole('radiogroup', { name: 'Show' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Shared with you' })).toBeNull()
   })
 
-  it.each(['/apps', '/'])('%s offers All, Mine and Shared with me even when nothing is shared', async (path) => {
+  it('offers All, Mine and Shared with me even when nothing is shared', async () => {
     render([])
-    renderApp(path)
+    renderApp('/apps')
     const filter = await screen.findByRole('radiogroup', { name: 'Show' })
     expect(within(filter).getAllByRole('radio').map((r) => r.textContent)).toEqual(['All', 'Mine', 'Shared with me'])
     await userEvent.click(within(filter).getByRole('radio', { name: 'Shared with me' }))

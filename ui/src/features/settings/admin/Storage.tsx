@@ -1,6 +1,8 @@
+import { useId } from 'react'
 import type { Row } from '../../../api'
 import { Banner } from '../../../components/Banner'
 import { More } from '../../../components/More'
+import { PartTitle } from '../../../components/Section'
 import { problemText } from '../../../lib/http'
 import { useAdminStorage } from '../../../lib/queries'
 import { Backups } from './Backups'
@@ -28,11 +30,15 @@ function Attention({ row }: { row: Row }) {
  */
 function Report() {
   const report = useAdminStorage()
+  const heading = useId()
   if (report.isError) return <Banner tone="err" title={problemText(report.error)} />
   if (report.isPending) return <div className="muted">Loading</div>
   const rows = (report.data.rows ?? []).filter((r) => r.attention)
   return (
-    <section aria-label="Where files are">
+    <section className="section" aria-labelledby={heading}>
+      <PartTitle part="storage" id={heading}>
+        Where files are
+      </PartTitle>
       {report.data.summary && <p className="sub tight">{report.data.summary}</p>}
       {rows.length > 0 && (
         <div className="section-sm stack">

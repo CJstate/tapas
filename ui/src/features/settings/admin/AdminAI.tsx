@@ -3,6 +3,7 @@ import type { AiSettings } from '../../../api'
 import { Banner } from '../../../components/Banner'
 import { Button } from '../../../components/Button'
 import { Card } from '../../../components/Card'
+import { PartTitle } from '../../../components/Section'
 import { Select } from '../../../components/Select'
 import { fieldErrors, problemText } from '../../../lib/http'
 import { keyNeededAgain, onAnotherServer } from '../../ai/ai'
@@ -183,20 +184,25 @@ export function AdminAI() {
   )
 }
 
+/** The OpenAI-compatible address, model and key. */
 function AIProvider() {
   const admin = useIsAdmin()
   const q = useAISettings(admin)
+  const heading = useId()
   if (!admin) return null
   if (q.isError) return <Banner tone="err" title={problemText(q.error)} />
   if (!q.data) return <div className="muted">Loading</div>
   const s = q.data
   return (
-    <section className="section" aria-label="AI">
+    <section className="section" aria-labelledby={heading}>
+      <PartTitle part="ai" id={heading}>
+        AI provider
+      </PartTitle>
       {!s.enabled ? (
-        <p className="sub">AI is off in the platform config (ai.enabled), so there is nothing to set here.</p>
+        <p className="sub tight">AI is off in the platform config (ai.enabled), so there is nothing to set here.</p>
       ) : (
         <>
-          <p className="sub">
+          <p className="sub tight">
             {where(s)} Every AI feature and the coding agents use these at once. Each change is on the audit log, never the key.
           </p>
           <div className="section-sm">

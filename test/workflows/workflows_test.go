@@ -10,7 +10,9 @@
 //     image layer cache): what it signs is built from the tagged commit alone;
 //   - repository and organisation secrets (anything but GITHUB_TOKEN) and
 //     OIDC tokens reach only jobs bound to an environment, whose deployment
-//     rules say which refs may run them (release: tags v*);
+//     rules say which refs may run them (release: tags v*); the one exception
+//     is the branch-images environment, which may read the Quay login alone
+//     (branchImageSecrets) and, like release, restores no cache;
 //   - actions/checkout does not leave the token in .git/config.
 package workflows
 
@@ -152,7 +154,11 @@ func problems(file string, src []byte) []string {
 		if j.Uses != "" && !usesOK(j.Uses) {
 			add("job %s: %q is not pinned to a commit SHA", id, j.Uses)
 		}
-		if s := secretsUsed(raw); len(s) > 0 && env != "release" {
+		s := secretsUsed(raw)
+		if env == "branch-images" {
+			s = notIn(s, branchImageSecrets)
+		}
+		if len(s) > 0 && env != "release" {
 			add("job %s: reads %s outside the release environment", id, strings.Join(s, ", "))
 		}
 		if grants(j.Permissions, "id-token") && env == "" {
@@ -172,8 +178,8 @@ func problems(file string, src []byte) []string {
 			if to, _ := s.With["cache-to"].(string); to != "" && !mainOnly.MatchString(cond) && !mainOnly.MatchString(to) {
 				add("%s: saves a cache outside main (cache-to needs github.ref == 'refs/heads/main')", where)
 			}
-			if env == "release" && (layerCache || action == "actions/cache" || action == "actions/cache/restore") {
-				add("%s: restores a cache in the release environment; what is signed is built from the tagged commit alone", where)
+			if (env == "release" || env == "branch-images") && (layerCache || action == "actions/cache" || action == "actions/cache/restore") {
+				add("%s: restores a cache in the %s environment; what it publishes is built from the commit alone", where, env)
 			}
 			switch action {
 			case "actions/cache":
@@ -187,6 +193,25 @@ func problems(file string, src []byte) []string {
 					add("%s: actions/checkout without persist-credentials: false", where)
 				}
 			}
+		}
+	}
+	return out
+}
+
+// branchImageSecrets are the secrets the branch-images environment may read:
+// the Quay login its job copies each branch image to quay.io with.
+var branchImageSecrets = []string{"QUAY_USERNAME", "QUAY_TOKEN"}
+
+// notIn is s without the names in allowed.
+func notIn(s, allowed []string) []string {
+	var out []string
+	for _, v := range s {
+		ok := false
+		for _, a := range allowed {
+			ok = ok || v == a
+		}
+		if !ok {
+			out = append(out, v)
 		}
 	}
 	return out
@@ -272,6 +297,14 @@ func TestTheRulesCatchWhatTheyAreFor(t *testing.T) {
 			"permissions: {contents: read}\njobs:\n  a:\n    environment: staging\n    steps:\n      - uses: docker/login-action@" + sha + "\n        with:\n          password: ${{ secrets.QUAY_TOKEN }}\n",
 			"reads QUAY_TOKEN outside the release environment",
 		},
+		"another secret in the branch-images environment": {
+			"permissions: {contents: read}\njobs:\n  a:\n    environment: branch-images\n    steps:\n      - run: echo\n        env:\n          T: ${{ secrets.HOMEBREW_TAP_TOKEN }}\n",
+			"reads HOMEBREW_TAP_TOKEN outside the release environment",
+		},
+		"branch images built on a restored cache": {
+			"permissions: {contents: read}\njobs:\n  a:\n    environment: branch-images\n    steps:\n      - uses: actions/cache/restore@" + sha + "\n",
+			"restores a cache in the branch-images environment",
+		},
 		"every secret at once": {
 			"permissions: {contents: read}\njobs:\n  a:\n    steps:\n      - run: echo\n        env:\n          ALL: ${{ toJSON(secrets) }}\n",
 			"reads secrets outside the release environment",
@@ -303,7 +336,9 @@ func TestTheRulesCatchWhatTheyAreFor(t *testing.T) {
 		"      - run: echo\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n" +
 		"  release:\n    environment: {name: release}\n    permissions: {id-token: write, packages: write}\n    steps:\n" +
 		"      - uses: docker://alpine@sha256:" + strings.Repeat("a", 64) + "\n" +
-		"      - run: echo\n        env:\n          T: ${{ secrets.QUAY_TOKEN }}\n"
+		"      - run: echo\n        env:\n          T: ${{ secrets.QUAY_TOKEN }}\n" +
+		"  quay:\n    environment: branch-images\n    steps:\n" +
+		"      - uses: docker/login-action@" + sha + "\n        with:\n          username: ${{ secrets.QUAY_USERNAME }}\n          password: ${{ secrets.QUAY_TOKEN }}\n"
 	if p := problems("ok.yml", []byte(ok)); len(p) > 0 {
 		t.Fatalf("a workflow that follows every rule is refused:\n%s", strings.Join(p, "\n"))
 	}

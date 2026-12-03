@@ -128,6 +128,7 @@ func (a *plansAPI) register(api huma.API) {
 // propose checks p as the person in ctx (the same checks as the change's own
 // route) and stores it as a plan from source.
 func (a *plansAPI) propose(ctx context.Context, source string, p actions.Proposal) (plans.Plan, error) {
+	ctx = plans.Proposing(ctx)
 	pl, err := a.ws.actions.Plan(ctx, p)
 	if errors.Is(err, actions.ErrUnknownAction) {
 		return plans.Plan{}, problem.New(http.StatusUnprocessableEntity, reasons.Msg(reasons.MsgActionNotAllowed))
@@ -177,8 +178,21 @@ func (a *plansAPI) approveURL(id string) string {
 	return u.String()
 }
 
-// audit names the app a plan acts on, when it still exists.
+// PlanAuditor is an action that names, for the audit log, what a plan of
+// it acts on (a connector call names its connector and tool). The plans
+// route names the app for any other action.
+type PlanAuditor interface {
+	PlanAudit(p actions.Proposal) plans.Audit
+}
+
+// audit names what a plan acts on: the action's own naming when it has one
+// (PlanAuditor), else the app, when it still exists.
 func (a *plansAPI) audit(ctx context.Context, p actions.Proposal) plans.Audit {
+	if act, ok := a.ws.actions.Get(p.Action); ok {
+		if pa, ok := act.(PlanAuditor); ok {
+			return pa.PlanAudit(p)
+		}
+	}
 	out := plans.Audit{Kind: "app", Name: p.Target}
 	if app, err := a.ws.allowed(ctx, &nameInput{Name: p.Target, Owner: p.Owner}, authz.ActManageApp); err == nil {
 		out.ID, out.Namespace, out.Owner = app.ID, app.Namespace, app.Owner

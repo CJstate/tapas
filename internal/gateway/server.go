@@ -17,6 +17,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/nebari-dev/javo/internal/activity"
 	"github.com/nebari-dev/javo/internal/ai"
 	"github.com/nebari-dev/javo/internal/ai/agentproxy"
 	"github.com/nebari-dev/javo/internal/ai/aisettings"
@@ -24,6 +25,10 @@ import (
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/capacity"
 	"github.com/nebari-dev/javo/internal/config"
+	"github.com/nebari-dev/javo/internal/connectors"
+	"github.com/nebari-dev/javo/internal/connectors/policy"
+	connreg "github.com/nebari-dev/javo/internal/connectors/registry"
+	"github.com/nebari-dev/javo/internal/connectors/vault"
 	ctrljobs "github.com/nebari-dev/javo/internal/controller/jobs"
 	"github.com/nebari-dev/javo/internal/controller/workspace"
 	"github.com/nebari-dev/javo/internal/core/registry"
@@ -40,7 +45,9 @@ import (
 	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/branding"
+	"github.com/nebari-dev/javo/internal/gateway/chat"
 	"github.com/nebari-dev/javo/internal/gateway/clusterview"
+	gwconnectors "github.com/nebari-dev/javo/internal/gateway/connectors"
 	"github.com/nebari-dev/javo/internal/gateway/environments"
 	"github.com/nebari-dev/javo/internal/gateway/hooks"
 	"github.com/nebari-dev/javo/internal/gateway/jobs"
@@ -62,6 +69,7 @@ import (
 	"github.com/nebari-dev/javo/internal/sizes"
 	"github.com/nebari-dev/javo/internal/storage/podstorage"
 	"github.com/nebari-dev/javo/internal/store"
+	"github.com/nebari-dev/javo/internal/workload"
 )
 
 // Config wires the gateway's dependencies.
@@ -110,6 +118,10 @@ type Config struct {
 	// AgentTokens is the agent token broker; nil while agentTokens.enabled
 	// is off, and then no sign-in collects an offline token.
 	AgentTokens *agenttoken.Broker
+	// Activity records the use of apps for "Stop when idle": the chat
+	// routes record it on the person's chat app. Share the one given to
+	// proxy.New; nil records nothing.
+	Activity *activity.Tracker
 	// Revalidator asks providers whether a signed-in person is still valid.
 	// Share the one given to proxy.New; nil builds one from Providers.
 	Revalidator *authn.Revalidator
@@ -157,6 +169,12 @@ type Config struct {
 	// the log routes with a server error.
 	Executor executor.Executor
 	Runs     executor.Executor
+	// ChatOff is chat.enabled false: Home is the Apps page and the chat
+	// routes refuse.
+	ChatOff bool
+	// AppAddr is where an app's server listens, for the chat routes; nil
+	// means the Executor's Addr (tests set their own).
+	AppAddr func(ctx context.Context, ref workload.Ref, port int32) (string, error)
 	// Sizes are the admin-defined app sizes; empty offers none and keeps
 	// template resources.
 	Sizes sizes.Catalog
@@ -202,6 +220,25 @@ type Config struct {
 	AIIncludeOwners bool
 	// MCP serves agents at /mcp when enabled.
 	MCP config.MCPCfg
+	// Connectors is the connectors platform admins add; nil while
+	// connectors are off (connectors.enabled), when their routes answer 409.
+	Connectors *connreg.Registry
+	// ConnectorTokens gives connector calls their bearer; nil means nobody
+	// is connected, so no connector tool is offered.
+	ConnectorTokens connectors.TokenSource
+	// ConnectorPolicy is the rules every connector call is checked against;
+	// nil denies every connector call.
+	ConnectorPolicy policy.Checker
+	// ConnectorVault is the connected accounts (the same vault as
+	// ConnectorTokens in production); nil while connectors are off.
+	ConnectorVault *vault.Vault
+	// ConnectorSignIn signs people in at connectors' vendors; nil while
+	// connectors are off and in a binary built with the tag local.
+	ConnectorSignIn gwconnectors.SignIn
+	// ConnectorHTTP reaches connectors: the guarded client (httpx.Guard
+	// with connectors.internalHosts). nil is one that allows no internal
+	// host.
+	ConnectorHTTP *http.Client
 	// TrustedAgents is agents.allowTrusted: owners may let their coding
 	// agents act without asking, unless a platform admin switched it off.
 	TrustedAgents bool
@@ -315,6 +352,7 @@ func NewServer(cfg Config) *Server {
 	limits := cfg.API.Limits.WithDefaults()
 	logStreams := streams.New(limits.StreamsPerPerson)
 	run := workspace.Platform{Exposure: cfg.Exposure, PublicHost: cfg.PublicHost, PixiImage: cfg.PixiImage, LockAgents: cfg.LockAgents}
+	cb := newConnectorBroker(cfg)
 	ws := apps.New(apps.Config{
 		Run:   run,
 		Store: cfg.Store, Cluster: cfg.Cluster, Namespaces: nss, Homes: cfg.Homes, Sizing: sz, Exposure: cfg.Exposure,
@@ -326,11 +364,18 @@ func NewServer(cfg Config) *Server {
 		Plans: cfg.Plans, AI: cfg.AI, AIFeatures: cfg.AIFeatures, AIIncludeOwners: cfg.AIIncludeOwners,
 		People: cfg.People, Sharing: cfg.Sharing, StaleAfter: cfg.StaleAfter,
 		Streams: logStreams, ThumbnailDecodes: limits.ThumbnailDecodes, Agent: cfg.Agent,
+		ExtraActions: connectorActions(cb, cfg.Roles),
 	})
 	ws.Register(api)
 	(&secrets.API{DB: cfg.Store, Roles: cfg.Roles}).Register(api)
 	(&admin.API{Workspaces: ws, DB: cfg.Store, People: cfg.People, Roles: cfg.Roles, Now: now, Backups: cfg.Backups, Cluster: cfg.Cluster, Logs: cfg.Executor, AI: cfg.AISettings, Trust: trust}).Register(api)
 	(&templates.API{DB: cfg.Store, Roles: cfg.Roles, Run: run, Idle: cfg.IdleStop}).Register(api)
+	mountConnectors(api, cfg)
+	chatAddr := cfg.AppAddr
+	if chatAddr == nil && cfg.Executor != nil {
+		chatAddr = cfg.Executor.Addr
+	}
+	(&chat.API{DB: cfg.Store, Off: cfg.ChatOff, Roles: cfg.Roles, Addr: chatAddr, Activity: cfg.Activity, Streams: logStreams}).Register(api)
 	st := &storage.API{
 		DB: cfg.Store, Spec: cfg.Storage, Cluster: cfg.Cluster, Sizes: cfg.Sizes, Namespaces: nss, Roles: cfg.Roles,
 		Usage: cfg.Usage, Groups: cfg.Groups, Now: now, Upload: files.UploadLimits{Bytes: limits.UploadBytes, Entries: limits.UploadFiles}, UploadReadTimeout: limits.UploadReadTimeout.Duration,
@@ -380,7 +425,7 @@ func NewServer(cfg Config) *Server {
 		http.Redirect(w, r, apiDocsRoute, http.StatusMovedPermanently)
 	}))
 	if cfg.MCP.Enabled {
-		mountMCP(mux, api.OpenAPI(), ws.DescribeActions(), a.LiveToken, cfg.MCP.PublicURL)
+		mountMCP(mux, api.OpenAPI(), ws.DescribeActions(), a, cfg, cb)
 	}
 	if !cfg.DeviceLoginOff {
 		mux.Handle("GET "+llmsRoute, noSniff(a.WithOrigin(llmsHandler(cfg.MCP.PublicURL))))
@@ -466,13 +511,14 @@ const hsts = "max-age=31536000"
 
 // gatewayHeaders are set on every answer of the gateway itself (not an
 // app's): no sniffing, no referrer to other origins, a browsing context of
-// its own, framing by the same origin only, and no powerful features.
+// its own, framing by the same origin only, and no powerful features but
+// the microphone, for the chat's voice input, on the UI's own origin only.
 var gatewayHeaders = map[string]string{
 	"X-Content-Type-Options":     "nosniff",
 	"Referrer-Policy":            "same-origin",
 	"Cross-Origin-Opener-Policy": "same-origin",
 	"X-Frame-Options":            "SAMEORIGIN",
-	"Permissions-Policy":         "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+	"Permissions-Policy":         "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

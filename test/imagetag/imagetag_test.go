@@ -64,7 +64,7 @@ func newRepo(t *testing.T) string {
 	write(t, repo, "scripts/build/image-tag.sh", string(script))
 	run(t, repo, "git", "init", "-q", "-b", "main")
 	run(t, repo, "git", "add", ".")
-	run(t, repo, "git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init")
+	run(t, repo, "git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init")
 	return repo
 }
 

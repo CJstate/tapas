@@ -77,6 +77,8 @@ type Inputs struct {
 	// environment, if it has one.
 	Environment *model.EnvironmentFiles
 	PixiImage   string
+	// Envs is where that environment is installed (pixienv.Options).
+	Envs pixienv.Options
 	// MaxTimeout is the platform's longest run (limits.jobMaxTimeout); zero
 	// leaves the job's and the template's time limits as they are.
 	MaxTimeout time.Duration
@@ -287,7 +289,7 @@ func planRun(in Inputs, name, run, secretName string) (workload.Spec, error) {
 	if t.Spec.UsesPodFiles() {
 		podfiles.Add(&s, in.RunnerImage)
 	}
-	if err := pixienv.Add(&s, in.PixiImage, in.RunnerImage, src); err != nil {
+	if err := pixienv.AddWith(&s, in.PixiImage, in.RunnerImage, src, in.Envs); err != nil {
 		return workload.Spec{}, err
 	}
 	if err := madeRun(in, nil).Confine(&s); err != nil {

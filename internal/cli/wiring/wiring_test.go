@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,7 @@ import (
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/gatewaytest"
 	"github.com/nebari-dev/javo/internal/identity"
+	"github.com/nebari-dev/javo/internal/memory"
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/secrets"
 	"github.com/nebari-dev/javo/internal/storage/ids"
@@ -267,6 +269,27 @@ func TestStaleGroupsMountNoGroupFolder(t *testing.T) {
 	now = time.Now().Add(time.Minute)
 	if n := mounted(); n != 1 {
 		t.Fatalf("after signing in again: %d group folders", n)
+	}
+}
+
+// Connectors are off unless the config turns them on, and refused with a
+// sessions key made at start: every secret sealed with it would be lost on
+// the next restart.
+func TestConnectorsNeedASessionsKeyThatSurvivesRestarts(t *testing.T) {
+	db := storetest.New(t)
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := Connectors(context.Background(), config.ConnectorsCfg{}, db, key, false, ""); p.Registry != nil || p.Vault != nil || p.Policy != nil || err != nil {
+		t.Fatalf("off: %+v, %v", p, err)
+	}
+	on := config.ConnectorsCfg{Enabled: true}
+	if p, err := Connectors(context.Background(), on, db, key, false, ""); p.Registry != nil || err == nil || !strings.Contains(err.Error(), "--sessions-key-secret") {
+		t.Fatalf("with a key made at start: %+v, %v", p, err)
+	}
+	if p, err := Connectors(context.Background(), on, db, key, true, ""); p.Registry == nil || p.Vault == nil || err != nil {
+		t.Fatalf("with a lasting key: %+v, %v", p, err)
 	}
 }
 
@@ -554,6 +577,83 @@ func TestFramesOnFollowsTheSwitch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := FramesOn(tc.p); got != tc.want {
 				t.Fatalf("FramesOn = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The wired memory service sends Tapas's extraction instructions on every
+// add, and refuses a write holding an SSN before anything reaches mem0, on
+// both the add path and the explicit remember path.
+func TestMemoryRefusesWritesWithAnSSNAndSendsTheInstructions(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		bodies = append(bodies, b)
+		_, _ = w.Write([]byte(`{"results":[]}`))
+	}))
+	defer srv.Close()
+	svc := Memory(config.MemoryCfg{
+		Enabled:    true,
+		URL:        srv.URL,
+		Timeout:    metav1.Duration{Duration: 5 * time.Second},
+		AddTimeout: metav1.Duration{Duration: 5 * time.Second},
+	}, "k")
+	if svc == nil {
+		t.Fatal("Memory returned nil with memory enabled")
+	}
+	ctx := context.Background()
+	const ssn = "my SSN is 123-45-6789"
+
+	tests := []struct {
+		name        string
+		call        func() error
+		wantRefused bool
+		wantPrompt  bool
+	}{
+		{"add with an SSN is refused", func() error {
+			_, err := svc.Add(ctx, "alice", "", []memory.Message{{Role: "user", Text: ssn}})
+			return err
+		}, true, false},
+		{"remember with an SSN is refused", func() error {
+			_, err := svc.Remember(ctx, "alice", ssn)
+			return err
+		}, true, false},
+		{"a clean add carries the extraction instructions", func() error {
+			_, err := svc.Add(ctx, "alice", "", []memory.Message{{Role: "user", Text: "I prefer Go"}})
+			return err
+		}, false, true},
+		{"a clean remember carries no instructions", func() error {
+			_, err := svc.Remember(ctx, "alice", "I prefer Go")
+			return err
+		}, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bodies = nil
+			err := tt.call()
+			if tt.wantRefused {
+				if !errors.Is(err, memory.ErrWriteRefused) {
+					t.Fatalf("error = %v, want ErrWriteRefused", err)
+				}
+				if len(bodies) != 0 {
+					t.Fatalf("%d requests reached mem0, want none", len(bodies))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(bodies) != 1 {
+				t.Fatalf("%d requests, want 1", len(bodies))
+			}
+			prompt, has := bodies[0]["prompt"]
+			if has != tt.wantPrompt {
+				t.Fatalf("prompt present = %v, want %v", has, tt.wantPrompt)
+			}
+			if tt.wantPrompt && prompt != extractionInstructions {
+				t.Errorf("prompt = %q, want the extraction instructions", prompt)
 			}
 		})
 	}

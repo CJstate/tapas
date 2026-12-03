@@ -30,6 +30,7 @@ import {
   Lock,
   LockKeyhole,
   MoonStar,
+  Plug,
   Package,
   RotateCcw,
   Scale,
@@ -69,6 +70,7 @@ export const PART_ICONS = {
   sharing: Users,
   private: Lock,
   // Settings and admin.
+  general: SlidersHorizontal,
   tokens: KeyRound,
   secrets: LockKeyhole,
   usage: ChartColumn,
@@ -102,6 +104,7 @@ export const PART_ICONS = {
   timeLimit: Timer,
   notify: Bell,
   ai: Sparkles,
+  connectors: Plug,
   trust: ShieldAlert,
   review: ClipboardCheck,
   // What went wrong, on a failure card and in an AI diagnosis.

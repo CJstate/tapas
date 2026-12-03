@@ -1,19 +1,13 @@
-import BoringAvatar from 'boring-avatars'
-import { useState } from 'react'
-
-// Mid-tone colors that read on both the light and the dark page.
-const PALETTE = ['#264653', '#2a9d8f', '#e9c46a', '#f4a261', '#e76f51']
-
 interface AvatarProps {
   name: string
-  picture?: string
 }
 
-/** The user's picture, or a colorful avatar generated from the name (same name, same avatar). */
-export function Avatar({ name, picture }: AvatarProps) {
-  const [failed, setFailed] = useState<string>()
-  if (picture && failed !== picture) {
-    return <img className="avatar" src={picture} alt={name} referrerPolicy="no-referrer" onError={() => setFailed(picture)} />
-  }
-  return <BoringAvatar className="avatar" name={name} variant="beam" colors={PALETTE} size="100%" title aria-label={name} />
+/** The first letter of the name on the accent color, as the Intelligence Hub sidebar draws a person. Decorative: the control around it carries the name. */
+export function Avatar({ name }: AvatarProps) {
+  const initial = Array.from(name.trim())[0]?.toLocaleUpperCase() ?? ''
+  return (
+    <span className="avatar" aria-hidden="true">
+      {initial}
+    </span>
+  )
 }

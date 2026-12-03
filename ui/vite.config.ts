@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { loadEnv } from 'vite'
 import { defineConfig } from 'vitest/config'
@@ -12,16 +13,19 @@ export default defineConfig(({ mode }) => {
   const gateway = loadEnv(mode, '.', 'JAVO_DEV_').JAVO_DEV_PROXY
   const proxy = gateway ? Object.fromEntries(gatewayRoutes.map((r) => [r, { target: gateway, ws: true }])) : undefined
   return {
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
+    // `@/` is src, as shadcn's components import it (tsconfig.json has the same).
+    resolve: { alias: { '@': decodeURIComponent(new URL('./src', import.meta.url).pathname) } },
     // The CSP allows images from 'self' only, so assets ship as files, never data: URIs.
     build: { assetsInlineLimit: 0 },
-    // KindLogo.test.tsx reads the kind enum from the Go model.
-    server: { fs: { allow: ['.', '../internal/model'] }, proxy },
+    // KindLogo.test.tsx reads the kind enum from the Go model, and
+    // ConnectorLogo.test.tsx the connector catalogue the gateway ships.
+    server: { fs: { allow: ['.', '../internal/model', '../internal/connectors/catalog'] }, proxy },
     test: {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],
-      // Off, except theme.css, whose tokens theme.test.ts reads (?raw).
-      css: { include: [/theme\.css/] },
+      // Off, except theme.css and tailwind.css, which theme.test.ts and tailwind.test.ts read (?raw).
+      css: { include: [/theme\.css/, /tailwind\.css/] },
     },
   }
 })

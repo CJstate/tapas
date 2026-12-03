@@ -1,0 +1,16 @@
+{{- /*
+The connector policy's rules given inline (connectorPolicy.rules). The gateway
+mounts them, whole, at javo.connectorPolicyDir and reads them again when the
+mount changes, so editing them needs no restart.
+*/ -}}
+{{- if and (include "javo.connectorPolicyConfigMap" .) .Values.connectorPolicy.rules }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: javo-connector-policy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "javo.labels" . | nindent 4 }}
+data:
+  {{- toYaml .Values.connectorPolicy.rules | nindent 2 }}
+{{- end }}

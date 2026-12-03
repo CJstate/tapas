@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/nebari-dev/javo/internal/model"
+	"github.com/nebari-dev/javo/internal/pixienv"
 	"github.com/nebari-dev/javo/internal/podspec"
 	"github.com/nebari-dev/javo/internal/reasons"
 	"github.com/nebari-dev/javo/internal/secrets"
@@ -281,35 +282,55 @@ func TestDeletingAJobRemovesItsSecrets(t *testing.T) {
 }
 
 // Every variable the platform sets in a run's container is one a secret may
-// not become, so a secret never replaces one.
+// not become, so a secret never replaces one: with and without an
+// environment installed through a package mirror.
 func TestRunVariablesAreReserved(t *testing.T) {
 	t.Parallel()
-	j := &model.Job{Namespace: "ns", Name: "nightly", Owner: owner, Spec: model.JobSpec{
-		Template: "lab", Engine: "command", Command: []string{"python", "etl.py"},
-		Parameters: []model.JobParameter{{Name: "region", Type: "string", Default: "emea"}},
-	}}
-	tpl := &model.Template{Name: "lab", Spec: model.TemplateSpec{Image: "example.com/lab:1",
-		Jobs: &model.TemplateJobs{Engines: []string{"command"}}}}
-	layout := podstorage.Build(owner, podstorage.Input{UID: 1000, GID: podspec.FixedGID})
-	k, err := BuildManualJob(Inputs{Job: j, Template: tpl, RunnerImage: podspec.Image{Ref: "example.com/javo:9"}, Layout: layout}, "run-1", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, c := range append(k.Spec.Template.Spec.InitContainers, k.Spec.Template.Spec.Containers...) {
-		for _, e := range c.Env {
-			names = append(names, e.Name)
-		}
-	}
-	if len(names) < 2 {
-		t.Fatalf("only %v", names)
-	}
-	for _, n := range names {
-		if slices.ContainsFunc(podspec.ColorEnv(), func(e corev1.EnvVar) bool { return e.Name == n }) {
-			continue // a default the app's or job's own variable replaces
-		}
-		if model.EnvNameProblem(n) != model.EnvNameReserved {
-			t.Errorf("the platform sets %s, which a secret may become", n)
-		}
+	mirror := pixienv.Options{Mirror: pixienv.Mirror{URL: "oci://m.ns.svc/channel-mirrors/conda-forge", ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}}
+	for _, tc := range []struct {
+		name        string
+		environment string
+		envs        pixienv.Options
+		want        []string // names that must be among those set
+	}{
+		{"no environment", "", pixienv.Options{}, nil},
+		{"an environment from a mirror", "lab", mirror, []string{"TAPAS_PIXI_MIRROR", pixienv.PixiConfigEnv, "TAPAS_TRUST_FILE"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := &model.Job{Namespace: "ns", Name: "nightly", Owner: owner, Spec: model.JobSpec{
+				Template: "lab", Engine: "command", Command: []string{"python", "etl.py"},
+				Parameters: []model.JobParameter{{Name: "region", Type: "string", Default: "emea"}},
+			}}
+			tpl := &model.Template{Name: "lab", Spec: model.TemplateSpec{Image: "example.com/lab:1", Environment: tc.environment,
+				Jobs: &model.TemplateJobs{Engines: []string{"command"}}}}
+			layout := podstorage.Build(owner, podstorage.Input{UID: 1000, GID: podspec.FixedGID})
+			k, err := BuildManualJob(Inputs{Job: j, Template: tpl, RunnerImage: podspec.Image{Ref: "example.com/javo:9"}, Layout: layout,
+				PixiImage: "example.com/pixi:1", Envs: tc.envs}, "run-1", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, c := range append(k.Spec.Template.Spec.InitContainers, k.Spec.Template.Spec.Containers...) {
+				for _, e := range c.Env {
+					names = append(names, e.Name)
+				}
+			}
+			if len(names) < 2 {
+				t.Fatalf("only %v", names)
+			}
+			for _, n := range tc.want {
+				if !slices.Contains(names, n) {
+					t.Fatalf("the run sets %v, want %s among them", names, n)
+				}
+			}
+			for _, n := range names {
+				if slices.ContainsFunc(podspec.ColorEnv(), func(e corev1.EnvVar) bool { return e.Name == n }) {
+					continue // a default the app's or job's own variable replaces
+				}
+				if model.EnvNameProblem(n) != model.EnvNameReserved {
+					t.Errorf("the platform sets %s, which a secret may become", n)
+				}
+			}
+		})
 	}
 }

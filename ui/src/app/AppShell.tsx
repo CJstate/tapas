@@ -4,6 +4,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { CommandPalette } from '../features/palette/CommandPalette'
 import { Banner } from '../components/Banner'
 import { useIdpOutage } from '../lib/idp'
+import { ChatList } from './ChatList'
 import { UserMenu } from './UserMenu'
 import { features, type NavEntry } from '../features'
 import { useLogout, useMe, useWarmHome } from '../lib/queries'
@@ -125,6 +126,7 @@ export function AppShell() {
             <FeatureNavLink key={entry.to} entry={entry} />
           ))}
         </SlidingNav>
+        {hasChat && <ChatList />}
         <SlidingNav className="nav nav-foot" label="Settings and help">
             <NavLink to="/settings" aria-label="Settings" title="Settings">
               <Settings size={20} strokeWidth={STROKE} aria-hidden="true" />

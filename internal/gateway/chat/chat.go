@@ -253,6 +253,13 @@ func (a *API) Register(api huma.API) {
 		Description: "Pi stops, and the reply's stream ends with its finish. Nothing streaming is not an error.",
 		Errors:      []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
 	}, a.stop)
+	huma.Register(api, huma.Operation{
+		OperationID: "deleteChatConversation", Method: http.MethodDelete, Path: Route + "/conversations/{id}",
+		Summary: "Delete a conversation", Tags: tags, DefaultStatus: http.StatusNoContent,
+		Description: "Pi stops for it and its saved session is removed from your chat app; it cannot be brought back. " +
+			"A conversation pi is replying in is refused (409): stop the reply first. Your chat app must run.",
+		Errors: []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
+	}, a.remove)
 }
 
 // chatProblem is a chat problem whose reason is its message code
@@ -409,6 +416,12 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 		return resp, nil
 	}
 	defer resp.Body.Close()
+	// A chat app started before an update of Tapas runs the bridge it was
+	// started with, which has no route a newer gateway may call (deleting a
+	// conversation): a restart brings the new one.
+	if resp.StatusCode == http.StatusMethodNotAllowed {
+		return nil, chatProblem(http.StatusConflict, reasons.MsgChatAppOutdated)
+	}
 	var e chatbridge.Error
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
 	switch e.Code {
@@ -505,6 +518,21 @@ func (a *API) stop(ctx context.Context, in *idInput) (*struct{}, error) {
 		return nil, err
 	}
 	resp, err := a.call(ctx, t, http.MethodPost, "/v1/conversations/"+in.ID+"/stop", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body.Close()
+	return nil, nil
+}
+
+func (a *API) remove(ctx context.Context, in *idInput) (*struct{}, error) {
+	ctx, cancel := context.WithTimeout(ctx, callWait)
+	defer cancel()
+	t, err := a.chatApp(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.call(ctx, t, http.MethodDelete, "/v1/conversations/"+in.ID, nil)
 	if err != nil {
 		return nil, err
 	}

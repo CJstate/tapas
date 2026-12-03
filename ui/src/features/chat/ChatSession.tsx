@@ -148,6 +148,7 @@ function Parts({ message, streaming, links }: { message: UIMessage; streaming: b
             )
           case 'reasoning':
             return (
+              // Collapsed: the header says pi is thinking, or how long it thought; a click shows the reasoning.
               <Reasoning key={key} isStreaming={streaming && p.state === 'streaming'} defaultOpen={false}>
                 <ReasoningTrigger />
                 <ReasoningContent linkSafety={links}>{p.text}</ReasoningContent>

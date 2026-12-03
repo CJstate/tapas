@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +43,7 @@ const (
 	RouteSend     = "POST /v1/conversations/{id}/messages"
 	RouteStream   = "GET /v1/conversations/{id}/stream"
 	RouteStop     = "POST /v1/conversations/{id}/stop"
+	RouteDelete   = "DELETE /v1/conversations/{id}"
 	RouteReplying = "GET /v1/replying"
 	RouteHealth   = "GET /healthz"
 	StreamHeader  = "X-Vercel-Ai-Ui-Message-Stream"
@@ -361,6 +363,7 @@ func (b *Bridge) Handler() http.Handler {
 	mux.HandleFunc(RouteSend, b.send)
 	mux.HandleFunc(RouteStream, b.stream)
 	mux.HandleFunc(RouteStop, b.stop)
+	mux.HandleFunc(RouteDelete, b.remove)
 	mux.HandleFunc(RouteReplying, b.replying)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := b.cfg.Now()
@@ -585,6 +588,63 @@ func streamHeaders(w http.ResponseWriter) {
 	h.Set("X-Accel-Buffering", "no")
 	h.Set(StreamHeader, StreamVersion)
 	w.WriteHeader(http.StatusOK)
+}
+
+// remove deletes a conversation: pi stops for it, then its session file
+// goes. A conversation with a reply streaming, or a request using it, is
+// refused (busy): stop the reply first. While the file goes the id is held
+// as closing, so no pi starts on it meanwhile.
+func (b *Bridge) remove(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !ValidID(id) {
+		writeError(w, http.StatusNotFound, CodeNotFound, "There is no such conversation.")
+		return
+	}
+	b.mu.Lock()
+	for {
+		if gone, ok := b.closing[id]; ok {
+			b.mu.Unlock()
+			select {
+			case <-gone:
+			case <-r.Context().Done():
+				return
+			}
+			b.mu.Lock()
+			continue
+		}
+		c, ok := b.convs[id]
+		if !ok {
+			break
+		}
+		if c.refs > 0 || c.run != nil {
+			b.mu.Unlock()
+			writeError(w, http.StatusConflict, CodeBusy, "Pi is replying in this conversation. Stop the reply, then delete it.")
+			return
+		}
+		// The loop then waits for pi to exit.
+		b.stopLocked(id)
+	}
+	held := make(chan struct{})
+	b.closing[id] = held
+	b.mu.Unlock()
+	path, saved := sessionFile(b.cfg.Sessions, id)
+	var err error
+	if saved {
+		err = os.Remove(path)
+	}
+	b.mu.Lock()
+	delete(b.closing, id)
+	b.mu.Unlock()
+	close(held)
+	switch {
+	case !saved:
+		writeError(w, http.StatusNotFound, CodeNotFound, "There is no such conversation.")
+	case err != nil:
+		b.cfg.Log.Warn("deleting a conversation failed", "conversation", id, "error", err)
+		writeError(w, http.StatusInternalServerError, CodePiFailed, "The conversation could not be deleted.")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (b *Bridge) stop(w http.ResponseWriter, r *http.Request) {

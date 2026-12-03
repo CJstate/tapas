@@ -658,39 +658,69 @@ p.sub.con-setup{margin:0 0 16px}
 .atable .col-act .btn + .btn{margin-left:8px}
 .con-tools-line{overflow-wrap:anywhere}
 
-/* Home is the chat: the main column fills the window under the slim header, with no page padding. */
+/* The chat: the main column fills the window, with no page padding. */
 .app-col:has(>.main-chat){display:flex;flex-direction:column;height:100dvh}
 .main.main-chat{flex:1;min-height:0;max-width:none;padding:0;display:flex;flex-direction:column}
 .chat{flex:1;min-height:0;display:flex;flex-direction:column}
-/* No conversation: the greeting and the composer in the middle of the screen. */
+/* No conversation: the mark, "How can I help?", the composer and suggestions in the middle of the screen. */
 .chat-empty{justify-content:center;gap:28px;padding:16px}
-.chat-intro{display:grid;gap:16px}
+.chat-intro{display:grid;gap:22px}
 /* The Hub greeting: Inter Medium with a gradient from light brand blue to navy, not the serif of other headings. */
 .chat-hello{margin:0 auto;width:fit-content;max-width:100%;text-align:center;font-family:var(--font-sans);font-style:normal;font-weight:500;font-size:var(--fs-2xl);line-height:1.25;letter-spacing:-.015em;color:var(--greet-to);background:linear-gradient(90deg,var(--greet-from),var(--greet-to) 60%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 /* The ring mark, or the install's own logo, above the greeting. */
 .chat-mark{display:flex;justify-content:center}
-.chat-mark .brand-mark{width:96px;height:96px}
+.chat-mark .brand-mark{width:130px;height:130px}
 .chat-mark .brand-logo{height:44px;max-width:220px}
 .chat-log{flex:1;min-height:0}
 /* The message column has a capped width; the background fills the window. */
 .chat-column{width:100%;max-width:780px;margin-inline:auto;padding:24px 16px}
 .chat-dock{width:100%;max-width:780px;margin-inline:auto;padding:0 16px 16px;display:grid;gap:12px;view-transition-name:chat-composer}
-.chat-empty .chat-dock{padding-bottom:0}
+.chat-empty .chat-dock{max-width:672px;padding-bottom:0;gap:48px}
 /* The composer: Tapas's field focus on the whole box (as .input), none on the text area inside it, and room around the text. */
-.chat-composer [data-slot=input-group]{border-color:var(--border-strong);border-radius:var(--radius-xl)}
+.chat-composer [data-slot=input-group]{border-color:var(--border);border-radius:var(--radius-2xl);background:var(--surface);box-shadow:var(--shadow-md)}
+/* A new chat's composer is tall, as the Intelligence Hub draws it; a conversation's grows with its text. */
+.chat-empty .chat-composer textarea{min-height:100px}
 .chat-composer [data-slot=input-group]:focus-within{border-color:var(--accent);box-shadow:none;outline:2px solid color-mix(in srgb,var(--accent) 30%,transparent)}
 .chat-composer textarea:focus-visible{outline:none}
 /* Links in a reply are in Tapas's link color (Streamdown draws them as buttons, in ink). */
 .chat-log [data-streamdown=link]{color:var(--accent-text)}
-.chat-composer textarea{padding:16px 18px 4px;font-size:var(--fs-md);line-height:1.5}
-.chat-composer [data-align=block-end]{padding:8px 12px 12px 18px}
+.chat-composer textarea{padding:20px 20px 4px;font-size:var(--fs-sm);line-height:22px}
+.chat-composer textarea::placeholder{color:var(--text-3)}
+.chat-composer [data-align=block-end].composer-bar{padding:8px 14px 14px 14px;gap:4px}
+.composer-spacer{flex:1}
+/* The composer's small controls: icon buttons, and chips with a menu. */
+.composer-icon{display:inline-grid;place-items:center;width:28px;height:28px;border:0;border-radius:var(--radius-md);background:transparent;color:var(--text-2);cursor:pointer}
+.composer-icon:hover{color:var(--text)}
+.composer-icon.on{background:var(--accent-soft);color:var(--accent-text)}
+.composer-icon:focus-visible,.composer-chip:focus-visible,.composer-file-remove:focus-visible,.chat-suggestion:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.composer-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:0;border-radius:var(--radius-sm);background:var(--idle-soft);color:var(--text-body);font:inherit;font-size:var(--fs-2xs);font-weight:500;line-height:18px;cursor:pointer}
+.composer-chip.quiet{background:transparent;padding:4px 8px}
+.composer-chip[data-popup-open]{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
+.composer-send{width:32px;height:32px;border-radius:var(--radius-full)}
+.composer-send:disabled{background:var(--border);color:var(--surface);opacity:1}
+/* Files going with the message, above the text. */
+.composer-files{list-style:none;margin:0;padding:14px 20px 0;display:flex;flex-wrap:wrap;gap:8px;width:100%}
+.composer-file{display:flex;align-items:center;gap:10px;width:212px;height:44px;padding:6px 8px 6px 6px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface)}
+.composer-file-icon{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:var(--radius-sm);background:var(--surface-2);color:var(--text-2)}
+.composer-file-text{display:flex;flex-direction:column;min-width:0;flex:1}
+.composer-file-name{font-size:var(--fs-2xs);font-weight:500;line-height:18px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer-file-meta{font-size:var(--fs-3xs);line-height:16px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer-file-remove{display:grid;place-items:center;width:20px;height:20px;flex:none;border:0;border-radius:var(--radius-xs);background:transparent;color:var(--text-2);cursor:pointer}
+.composer-file-remove:hover{color:var(--text)}
+.composer-menu{min-width:220px}
+.composer-voice-problem{font-size:var(--fs-3xs);line-height:16px;color:var(--err);max-width:220px;text-align:right}
+/* Prompt suggestions under a new chat's composer: pills with a colored icon each. */
+.chat-suggestions{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.chat-suggestion{display:inline-flex;align-items:center;gap:8px;padding:8px 14px 8px 12px;border:1px solid var(--border);border-radius:var(--radius-full);background:var(--surface);box-shadow:var(--shadow);color:var(--text);font:inherit;font-size:var(--fs-xs);font-weight:500;line-height:20px;cursor:pointer}
+.chat-suggestion:hover{border-color:var(--border-strong)}
+.chat-suggestion .tone-blue{color:var(--tone-blue)}
+.chat-suggestion .tone-amber{color:var(--tone-amber)}
+.chat-suggestion .tone-green{color:var(--tone-green)}
+.chat-suggestion .tone-navy{color:var(--tone-navy)}
 .chat-start{padding:16px;display:grid;gap:12px}
 .chat-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-/* Past conversations: a button in the chat's top corner, as there is no top bar. */
-.chat{position:relative}
-.chat-tools{position:absolute;top:12px;right:16px;z-index:2}
-.chat-past{display:inline-flex;align-items:center;gap:6px}
-@media (max-width:760px){.chat-past-label{display:none}.chat{padding-top:56px}}
+/* On phones the menu button sits in the corner: room for it above the chat. */
+@media (max-width:760px){.chat{padding-top:56px}}
 /* Past conversations: a sheet at the right edge, over a dimmed page. */
 .chat-history{top:0;bottom:0;left:auto;right:0;translate:none;width:min(380px,100vw);max-width:none;height:100dvh;border-radius:0;
   display:flex;flex-direction:column;gap:12px;align-content:start;padding:20px 16px;background:var(--surface);color:var(--text);

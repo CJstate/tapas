@@ -44,6 +44,34 @@
 .nav a.active{background:var(--accent-soft);color:var(--text)}
 .nav a.active svg{color:var(--text)}
 .nav-foot{margin-top:auto;align-self:flex-start}
+/* Conversations under the sections: "All" with search and the full list, then the conversations by day.
+ * The expanded panel only, as the rail has no room for titles; the list scrolls when it is long. */
+.side-chats{display:flex;flex-direction:column;gap:2px;padding-top:20px;min-height:0;overflow-y:auto;flex:0 1 auto}
+.side-chats-head{display:flex;align-items:center;gap:2px;height:28px;padding-left:10px;flex:none}
+.side-chats-title{margin:0;flex:1;font-size:var(--fs-2xs);font-weight:500;line-height:18px;color:var(--text-2)}
+.side-icon{display:inline-grid;place-items:center;width:28px;height:28px;flex:none;border:0;border-radius:var(--radius-md);background:transparent;color:var(--text-2);cursor:pointer}
+.side-icon:hover{color:var(--text);background:var(--hover)}
+.side-icon:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.side-chats-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:28px;padding-left:8px;margin-left:-10px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface);color:var(--text-3)}
+.side-chats-search:focus-within{border-color:var(--accent)}
+.side-chats-search input{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font:inherit;font-size:var(--fs-xs);outline:none}
+/* One close button: the browser's own clear button would make two. */
+.side-chats-search input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
+.side-chats-search .side-icon{width:24px;height:24px}
+.side-chats-none{margin:0;padding:8px 10px;font-size:var(--fs-2xs);color:var(--text-3)}
+.side-chats-group{display:flex;flex-direction:column}
+.side-chats-day{margin:0;padding:12px 10px 4px;font-size:var(--fs-3xs);font-weight:400;line-height:16px;color:var(--text-3)}
+.side-chats ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.side-chats a{display:block;padding:6px 10px;border-radius:var(--radius-md);color:var(--text-body);font-size:var(--fs-xs);line-height:20px;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-chats a:hover{background:var(--hover);color:var(--text)}
+.side-chats a.active{background:var(--accent-soft);color:var(--text)}
+.side-chats a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* A conversation's delete button sits over the end of its row, shown on hover and when focus is in the row. */
+.side-chat{position:relative}
+.side-chat .side-chat-delete{position:absolute;right:2px;top:50%;translate:0 -50%;width:24px;height:24px;opacity:0}
+.side-chat:hover .side-chat-delete,.side-chat:focus-within .side-chat-delete{opacity:1}
+.side-chat:hover a,.side-chat:focus-within a{padding-right:30px}
+@media (hover:none){.side-chat .side-chat-delete{opacity:1}.side-chat a{padding-right:30px}}
 .nav.nav-foot a{width:36px;height:36px;padding:8px;border-radius:var(--radius-lg)}
 .nav-sec{font-size:var(--fs-2xs);font-family:var(--font-meta);font-weight:400;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);padding:16px 12px 6px}
 /* The icon rail: 36px items in a 64px column, the avatar above the toggle. Wide screens only: on phones the sidebar is a drawer, always labeled. */
@@ -57,6 +85,7 @@
 .app.collapsed .nav{align-items:center;gap:6px}
 .app.collapsed .nav :is(a,.side-item){justify-content:center;width:36px;height:36px;padding:0}
 .app.collapsed .side-divider{width:24px;margin:0}
+.app.collapsed .side-chats{display:none}
 .app.collapsed .nav-foot{align-self:center}
 }
 .main{padding:32px 32px 64px;max-width:1440px;width:100%;margin-inline:auto}

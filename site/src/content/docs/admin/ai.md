@@ -77,6 +77,24 @@ config:
 - Without an agent model, each person may store their own OpenAI-compatible address, model and key in **Settings > Secrets > AI agent**. The key is sealed like a secret (`JAVO_AGENT_KEY`), shown again only by its last four characters, kept only while the address stays on the same server (another scheme, host or port needs the key again), and given only to that person's coding-agent apps, which are never shared (a template with `agentModel` needs `maxSharing: Private`). In a coding-agent app (a template of category `agents`) neither this key nor the app's API token is in the agent's container: a helper sidecar of the app (`javo agent-helper`) holds them, and the agent's model calls (to `http://127.0.0.1:7690/model`) and `javo-api` calls (on the socket `/run/javo-agent/api.sock`) go through it, which adds the key or the token and reaches only the model's address, the Tapas API and, with Frames on, the gateway's Frames endpoint (the helper's third route, `http://127.0.0.1:7690/frames`, which the agent finds in `JAVO_FRAMES_URL`; see [Frames](/admin/frames/)). On every start the pi template rewrites the `javo` provider in pi's `models.json` and drops any other provider's or stored credential's reference to `JAVO_AGENT_KEY`, so a planted file cannot send the key to another server; other providers the person added are kept. With neither, pi asks the person to sign in (`/login`). A change applies when the agent app restarts.
 - A coding agent's app token (templates with `agentDeploy`) may create, change, restart and delete its owner's apps and jobs that hold no secret, API token, Nebi token or model key. Secrets, API access, sharing and anything on an app or job that holds a secret are refused; the agent asks the person or proposes a plan.
 
+The pi chat template (`chat`) gets the model the same way as the pi template, with the same helper sidecar. See [How chat reaches pi](/architecture/#how-chat-reaches-pi).
+
+Home is a [chat with pi](/using/chat/) for everyone who may use the pi chat template, on by default. Home creates a person's chat app on their first message; the template is `hidden`, so it is not offered in New app or the template list. Limit who chats with the template's allowed users and groups, or turn chat off for everyone, which makes Home the Apps page. `GET /api/chat/status` then answers `enabled: false`, and every other `/api/chat` route answers 404:
+
+```yaml
+config:
+  chat:
+    enabled: false
+```
+
+A template of your own sets `hidden: true` the same way, to keep it out of New app while apps can still be created from it.
+
+What chat needs from you:
+
+- **A model.** Set the agent model (`ai.agent`), or leave it to each person's own key in **Settings > Secrets > AI agent**. With neither, Home says pi needs a model and links there.
+- **Room for one chat app per person.** Each person who chats gets one app of the chat template, counted against their app limits like any other; a second is refused. Pi runs a process per conversation that is in use, at most four at once in an app.
+- **Idle stop as you like it.** The chat app stops when unused like other apps ([Stop when idle](/admin/idle-stop/)). A reply that is streaming counts as use, so it is never stopped in the middle of one, and the next message starts it again. Conversations are pi's session files in the person's home folder, so they outlast a stop, and deleting the app.
+
 ## Agents that act without asking
 
 ```yaml

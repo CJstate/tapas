@@ -10,7 +10,7 @@ import { Pill } from '../../../components/Pill'
 import { problemText } from '../../../lib/http'
 import { OpenAppLink } from '../../apps/OpenAppLink'
 import { readySince } from '../../apps/startup'
-import { appLink, pillStatus, stopNote } from '../../apps/status'
+import { openLink, pillStatus, stopNote } from '../../apps/status'
 import { useAdminApps, useAdminStart, useAdminStop } from './queries'
 import { duration, when } from './format'
 
@@ -108,7 +108,7 @@ export function AdminApps() {
             {apps.data.map((item) => {
               const note = stopNote(item.app)
               const running = runningFor(item)
-              const open = item.canOpen && item.app.phase === 'Running' ? appLink(item.app.url) : undefined
+              const open = item.canOpen ? openLink(item.app) : undefined
               return (
                 <tr key={item.id}>
                   <th scope="row">

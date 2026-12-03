@@ -151,6 +151,18 @@ test("the person's own key also goes through the helper, which pi cannot tell fr
   assert.equal(p.compat.supportsDeveloperRole, false)
 })
 
+test('with no helper (javo local), pi reads the key from its environment at request time', () => {
+  const h = home()
+  configure({ HOME: h, JAVO_AGENT_MODE: 'own', JAVO_AGENT_MODEL: 'm', JAVO_AGENT_BASE_URL: 'https://openrouter.ai/api/v1', JAVO_AGENT_KEY: 'sk-or-secret' })
+  const p = read(h, 'models.json').providers.javo
+  assert.equal(p.baseUrl, 'https://openrouter.ai/api/v1')
+  assert.equal(p.apiKey, '$JAVO_AGENT_KEY')
+  assert.ok(!readFileSync(agent(h, 'models.json'), 'utf8').includes('sk-or-secret'), 'models.json holds the key')
+  // Without a key the placeholder stays, and behind the helper it always does.
+  configure({ HOME: h, JAVO_AGENT_MODE: 'own', JAVO_AGENT_MODEL: 'm', JAVO_AGENT_BASE_URL: 'https://openrouter.ai/api/v1' })
+  assert.equal(read(h, 'models.json').providers.javo.apiKey, 'javo-agent-helper')
+})
+
 test('a models.json from an older version, naming the key, is rewritten', () => {
   const h = home()
   plant(h, 'models.json', { providers: { javo: { baseUrl: 'https://javo.example.com/api/ai/openai/v1', apiKey: '$JAVO_AGENT_KEY', api: 'openai-completions', models: [{ id: 'm' }] } } })

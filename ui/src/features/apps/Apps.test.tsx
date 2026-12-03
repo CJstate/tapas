@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { location, mockApi, renderApp } from '../../test/api'
@@ -322,5 +322,119 @@ describe('Start and stop from the apps list', () => {
     await userEvent.click(within(rowOf('Research lab')).getByRole('button', { name: 'Stop' }))
     await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Stop' }))
     await waitFor(() => expect(api.count('POST', '/api/workspaces/research-lab/stop')).toBe(1))
+  })
+})
+
+describe('the Apps page holds what Home used to', () => {
+  const chatTpl = { ...templates[0], name: 'chat', displayName: 'pi chat', kind: 'chat', category: 'agents', hidden: true, sample: { title: 'Starter project', file: 'samples/pi', command: '' } }
+  const chatApp = ws('pi-chat', 'pi chat', 'Running', allReady(), { kind: 'chat', template: 'chat' })
+
+  it('heads the page with the running count and what needs attention, then the apps', async () => {
+    withApps()
+    renderApp('/apps')
+    expect(await screen.findByText(/^1 app running\./)).toBeTruthy()
+    const attn = await screen.findByRole('region', { name: 'Needs your attention' })
+    expect(within(attn).getByText('Churn dashboard')).toBeTruthy()
+    // The sidebar's Apps item counts it, so a failure is seen on sign-in.
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    expect(within(nav).getByRole('link', { name: 'Apps, 1 waiting' })).toBeTruthy()
+  })
+
+  it('shows Try a sample after the apps, and first of all while there are none', async () => {
+    withApps()
+    const { unmount } = renderApp('/apps')
+    const samples = await screen.findByRole('region', { name: 'Try a sample' })
+    const apps = await screen.findByText('Research lab')
+    expect(apps.compareDocumentPosition(samples) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    unmount()
+    withApps({ 'GET /api/workspaces': { body: { items: [] } }, 'GET /api/shared': { body: { items: [] } } })
+    renderApp('/apps')
+    const first = await screen.findByRole('region', { name: 'Try a sample' })
+    const head = screen.getByRole('heading', { level: 1, name: 'Apps' })
+    expect(head.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('offers no sample of the hidden chat template, and no Open for a chat app', async () => {
+    withApps({ 'GET /api/workspaces': { body: { items: [running, chatApp] } }, 'GET /api/templates': { body: { items: [...templates, chatTpl] } } })
+    renderApp('/apps')
+    const samples = await screen.findByRole('region', { name: 'Try a sample' })
+    expect(within(samples).queryByText('pi chat')).toBeNull()
+    const chat = cardOf('pi chat')
+    expect(within(chat).queryByRole('link', { name: /Open/ })).toBeNull()
+    expect(within(cardOf('Research lab')).getByRole('link', { name: /Open/ })).toBeTruthy()
+  })
+
+  it('leaves the hidden chat template out of the template list and New app', async () => {
+    withApps({ 'GET /api/templates': { body: { items: [...templates, chatTpl] } } })
+    const { unmount } = renderApp('/templates')
+    await screen.findByText('JupyterLab')
+    expect(screen.queryByText('pi chat')).toBeNull()
+    unmount()
+    renderApp('/apps/new')
+    await screen.findByText('JupyterLab')
+    expect(screen.queryByText('pi chat')).toBeNull()
+  })
+})
+
+// Moved with the page from the old Home.
+describe('the Apps page keeps up with its apps', () => {
+  const starting = ws('sales-app', 'Sales app', 'Starting', stepsAt(2, 'Starting'))
+  const pulled = ws('model', 'Model trainer', 'Failed', stepsAt(2, 'ImagePullFailed'))
+  const queued = ws('report', 'Weekly report', 'Starting', stepsAt(0, 'NoCapacity'))
+  const homeBusy = ws('etl', 'ETL notebook', 'Starting', stepsAt(1, 'HomeBusy'))
+
+  afterEach(() => vi.useRealTimers())
+
+  it('shows two items that need attention and the rest behind Show N more', async () => {
+    withApps({ 'GET /api/workspaces': { body: { items: [running, crashed, pulled, queued, homeBusy] } } })
+    renderApp('/apps')
+    const attn = await screen.findByRole('region', { name: 'Needs your attention' })
+    expect(within(attn).getByText('App crashed on start')).toBeTruthy()
+    expect(within(attn).getByText('Image cannot be downloaded')).toBeTruthy()
+    expect(within(attn).queryByText('No machine has room')).toBeNull()
+    await userEvent.click(within(attn).getByRole('button', { name: 'Show 2 more items' }))
+    expect(within(attn).getByRole('button', { name: 'Hide 2 items' })).toBeTruthy()
+    expect(within(attn).getByText('No machine has room')).toBeTruthy()
+    expect(within(attn).getByText('Home folder is busy')).toBeTruthy()
+    expect(within(attn).queryByText('Research lab')).toBeNull()
+  })
+
+  it('polls every 2 s while an app is starting and stops once none is', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const api = withApps({
+      'GET /api/workspaces': [{ body: { items: [starting] } }, { body: { items: [{ ...starting, phase: 'Running', steps: allReady() }] } }],
+    })
+    renderApp('/apps')
+    await screen.findByRole('img', { name: 'Starting' })
+    const first = api.count('GET', '/api/workspaces')
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    await waitFor(() => expect(screen.getByRole('img', { name: 'Running' })).toBeTruthy())
+    expect(api.count('GET', '/api/workspaces')).toBe(first + 1)
+    await act(() => vi.advanceTimersByTimeAsync(6000))
+    expect(api.count('GET', '/api/workspaces')).toBe(first + 1)
+  })
+
+  it('sends the person to sign in when the session ends during polling', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    withApps({ 'GET /api/workspaces': [{ body: { items: [starting] } }, { status: 401, body: { title: 'Sign in required', status: 401 } }] })
+    renderApp('/apps')
+    await screen.findByText('Sales app')
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    await waitFor(() => expect(location()).toBe('/login?next=%2Fapps'))
+    expect(screen.getByText('Your session ended. Sign in again.')).toBeTruthy()
+  })
+
+  it.each([
+    ['answers 204', { status: 204 }],
+    ['answers 401', { status: 401, body: { title: 'Sign in required', status: 401 } }],
+  ])('signs out to the sign-in page when logout %s, without saying the session ended', async (_, logout) => {
+    const api = withApps({ 'POST /api/auth/logout': logout })
+    renderApp('/apps')
+    await screen.findByText('Research lab')
+    await userEvent.click(screen.getByRole('button', { name: /^Account: / }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }))
+    await waitFor(() => expect(location()).toBe('/login?signedOut=1'))
+    expect(api.count('POST', '/api/auth/logout')).toBe(1)
+    expect(screen.queryByText('Your session ended. Sign in again.')).toBeNull()
   })
 })

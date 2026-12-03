@@ -55,7 +55,7 @@ import {
 } from '../../lib/queries'
 import type { SizeChoice } from '../../lib/sizes'
 import { startupSeconds, stepTimes } from './startup'
-import { appLink, heldStep, migratingStep, pillStatus, problemStep, stopNote } from './status'
+import { heldStep, migratingStep, openLink, pillStatus, problemStep, stopNote } from './status'
 import { PromptBlock } from './AgentPrompt'
 import { AGENTS } from './agents'
 import { FoldersCard } from './Folders'
@@ -149,7 +149,7 @@ function Actions({ ws, managed }: { ws: Workspace; managed: boolean }) {
   const [confirming, setConfirming] = useState(false)
   const deleteBtn = useRef<HTMLButtonElement>(null)
   const navigate = useNavigate()
-  const open = ws.phase === 'Running' ? appLink(ws.url) : undefined
+  const open = openLink(ws)
   const busy = act.isPending
   return (
     <div className="actions-col">
@@ -261,11 +261,15 @@ function ReadyCard({ ws, link, building, onDismiss }: { ws: Workspace; link: str
   )
 }
 
-function Progress({ ws, justStarted }: { ws: Workspace; justStarted: boolean }) {
+/** An app's startup steps, as its page shows them; the chat shows them while it starts the chat app. */
+export function StartSteps({ ws }: { ws: Workspace }) {
   const problem = problemStep(ws)
-  const settling = isSettling(ws)
-  const events = useWorkspaceEvents(ws.name, settling)
-  const steps = <Timeline label="Startup steps" steps={timeline(ws, problem, events.data ?? [])} />
+  const events = useWorkspaceEvents(ws.name, isSettling(ws))
+  return <Timeline label="Startup steps" steps={timeline(ws, problem, events.data ?? [])} />
+}
+
+function Progress({ ws, justStarted }: { ws: Workspace; justStarted: boolean }) {
+  const steps = <StartSteps ws={ws} />
   if (ws.phase === 'Running') {
     const secs = startupSeconds(ws.steps ?? [])
     return <StartedSteps started={secs !== undefined ? `Started in ${secs} s` : 'Started'} hold={justStarted}>{steps}</StartedSteps>
@@ -644,7 +648,7 @@ export function AppDetail() {
   const problem = migrating ?? problemStep(ws)
   const managed = !!ws.previewOf
   const stopped = migrating ? undefined : ws.phase === 'Stopped' ? ws.steps?.[0] : heldStep(ws)
-  const readyLink = justStarted.started && ws.phase === 'Running' ? appLink(ws.url) : undefined
+  const readyLink = justStarted.started ? openLink(ws) : undefined
   const overview = (
     <>
       <AppApprovals name={ws.name} />

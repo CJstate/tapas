@@ -581,13 +581,13 @@ func TestBackupThatCannotBeEmptiedIsNotWritten(t *testing.T) {
 	mustNotExist(t, file, file+".partial", file+".partial-wal", file+".partial-journal")
 }
 
-// A database from before migration 00028 has no token table; its backup is
+// A database from before migration 00029 has no token table; its backup is
 // written as before.
 func TestBackupFromBeforeTheTokenTables(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	s := storetest.Open(t, store.Config{Engine: store.EngineSQLite, Path: filepath.Join(dir, "javo.db")})
-	if err := s.MigrateTo(ctx, 27); err != nil {
+	if err := s.MigrateTo(ctx, 28); err != nil {
 		t.Fatal(err)
 	}
 	createApp(t, s, "alice", "lab")
@@ -670,10 +670,10 @@ func TestRestoreKeepsNoOfflineTokenAside(t *testing.T) {
 			},
 		},
 		{
-			name: "a replaced database from before migration 00028 is kept as it was",
+			name: "a replaced database from before migration 00029 is kept as it was",
 			prepare: func(t *testing.T, path, backup string) {
 				s := storetest.Open(t, store.Config{Engine: store.EngineSQLite, Path: path})
-				if err := s.MigrateTo(ctx, 27); err != nil {
+				if err := s.MigrateTo(ctx, 28); err != nil {
 					t.Fatal(err)
 				}
 				createApp(t, s, "alice", "lab")
@@ -966,8 +966,8 @@ func TestCheckNoOfflineTokens(t *testing.T) {
 				}
 			})
 		}},
-		{name: "a copy of a database from before migration 00028", file: func(t *testing.T) string {
-			return plainCopy(t, 27, func(s *store.Store) { createApp(t, s, "alice", "lab") })
+		{name: "a copy of a database from before migration 00029", file: func(t *testing.T) string {
+			return plainCopy(t, 28, func(s *store.Store) { createApp(t, s, "alice", "lab") })
 		}},
 		{name: "a file that is not a database", readError: true, file: func(t *testing.T) string {
 			file := filepath.Join(t.TempDir(), "javo-junk.db")

@@ -163,7 +163,7 @@ func TestDatabaseCopiesHoldNoOfflineToken(t *testing.T) {
 		// refused is what the refusal says of the rows; empty means the copy works.
 		refused string
 		// tokenTables: the copy has the token tables and the block table
-		// (it is from migration 00028 or later).
+		// (it is from migration 00029 or later).
 		tokenTables bool
 	}{
 		{
@@ -207,7 +207,7 @@ func TestDatabaseCopiesHoldNoOfflineToken(t *testing.T) {
 			refused: "1 in person_offline_tokens",
 		},
 		{
-			name: "a database from before migration 00028, without the tables",
+			name: "a database from before migration 00029, without the tables",
 			file: func(t *testing.T, dir string) string {
 				s := sqliteWithTokens(t, func(*store.OfflineTokens) {})
 				for _, table := range []string{"person_offline_tokens", "person_offline_revocations", "person_agent_blocks"} {

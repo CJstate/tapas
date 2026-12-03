@@ -1,7 +1,7 @@
 import type { FeatureModule } from '..'
 import { PART_ICONS } from '../../components/Section'
 import { JobDetail } from './JobDetail'
-import { JobsHomeSection, useJobsAttention } from './JobsHome'
+import { useJobsAttention } from './attention'
 import { JobsList } from './JobsList'
 import { EditJob, NewJob } from './NewJob'
 
@@ -14,6 +14,5 @@ export const jobsFeature: FeatureModule = {
     { path: 'jobs/:name/edit', element: <EditJob /> },
   ],
   nav: { to: '/jobs', label: 'Jobs', icon: PART_ICONS.jobs },
-  homeSections: [JobsHomeSection],
   useAttention: useJobsAttention,
 }

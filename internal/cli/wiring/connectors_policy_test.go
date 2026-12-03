@@ -1,0 +1,41 @@
+//go:build !local
+
+package wiring
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/nebari-dev/javo/internal/config"
+	"github.com/nebari-dev/javo/internal/connectors/policy"
+	"github.com/nebari-dev/javo/internal/secrets"
+	"github.com/nebari-dev/javo/internal/store/storetest"
+)
+
+// With connectors on, calls are decided by the rules in the configured
+// directory, loaded by the time the parts are built.
+func TestConnectorCallsAreCheckedAgainstTheConfiguredRules(t *testing.T) {
+	db := storetest.New(t)
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	rules := "package tapas.rules.all\n\n# METADATA\n# title: Off\n# description: Connectors are off today.\ndeny contains rego.metadata.rule() if true\n"
+	if err := os.WriteFile(filepath.Join(dir, "all.rego"), []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	on := config.ConnectorsCfg{Enabled: true, Policy: config.ConnectorPolicyCfg{RulesDir: dir}}
+	p, err := Connectors(ctx, on, db, key, true, "")
+	if err != nil || p.Policy == nil {
+		t.Fatalf("parts %+v, %v", p, err)
+	}
+	d := policy.Evaluate(ctx, p.Policy, policy.Input{Where: policy.Where{Connector: "slack", Tool: "post"}})
+	if d.Effect != policy.Deny || d.Reason != "Connectors are off today." {
+		t.Fatalf("decision %+v", d)
+	}
+}

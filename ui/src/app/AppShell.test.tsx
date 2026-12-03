@@ -32,17 +32,24 @@ function setup(path = '/', who: object = me, info: object = { apiDocs: false, ve
 
 describe('AppShell', () => {
   it('renders the routed page, navigation and theme switch', () => {
-    setup()
-    expect(screen.getByText('Home placeholder')).toBeTruthy()
+    setup('/apps')
+    expect(screen.getByText('Apps placeholder')).toBeTruthy()
     const nav = screen.getByRole('navigation', { name: 'Main' })
     expect(within(nav).getByRole('link', { name: 'Home' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /^Appearance/ })).toBeTruthy()
   })
 
   it('goes to the new app route from the primary button', async () => {
-    setup()
+    setup('/apps')
     await userEvent.click(screen.getByRole('button', { name: 'New app' }))
     expect(screen.getByText('New app placeholder')).toBeTruthy()
+  })
+
+  it('shows a slim header on Home, the chat: New chat and the profile menu, no palette or New app', () => {
+    setup('/')
+    expect(screen.getByRole('link', { name: 'New chat' }).getAttribute('href')).toBe('/')
+    expect(screen.queryByRole('button', { name: 'New app' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Appearance/ })).toBeNull()
   })
 
   it('links to the apps list from the navigation', async () => {

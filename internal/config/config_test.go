@@ -142,6 +142,37 @@ func TestLoadKeepsExplicitMemoryValues(t *testing.T) {
 	}
 }
 
+func TestMemoryRecallTimeoutDefaultsAndMustBePositive(t *testing.T) {
+	cases := []struct {
+		name    string
+		extra   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{"unset defaults to 2s", "", 2 * time.Second, false},
+		{"explicit value is kept", "  recallTimeout: 500ms\n", 500 * time.Millisecond, false},
+		{"explicit zero means the default", "  recallTimeout: 0s\n", 2 * time.Second, false},
+		{"negative is rejected", "  recallTimeout: -1s\n", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := load(t, "auth:\n  local:\n    enabled: true\nexecutor: kubernetes\n"+memoryOn+tc.extra)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "memory.recallTimeout") {
+					t.Fatalf("err = %v, want it to name memory.recallTimeout", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.Memory.RecallTimeout.Duration; got != tc.want {
+				t.Fatalf("recallTimeout = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMemoryIsOffByDefault(t *testing.T) {
 	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
 	if err != nil {
@@ -248,6 +279,23 @@ func TestLoadReadsAPITokensAndDocs(t *testing.T) {
 	}
 	if _, err := load(t, "auth:\n  local:\n    enabled: true\napi:\n  tokens:\n    maxLifetime: -1h\n"); err == nil || !strings.Contains(err.Error(), "api.tokens.maxLifetime") {
 		t.Fatalf("negative maxLifetime: %v", err)
+	}
+}
+
+// Chat is on unless chat.enabled is false.
+func TestChatIsOnUnlessTurnedOff(t *testing.T) {
+	for yaml, want := range map[string]bool{
+		"auth:\n  local:\n    enabled: true\n":                          true,
+		"auth:\n  local:\n    enabled: true\nchat:\n  enabled: true\n":  true,
+		"auth:\n  local:\n    enabled: true\nchat:\n  enabled: false\n": false,
+	} {
+		p, err := load(t, yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Chat.IsEnabled(); got != want {
+			t.Errorf("%q: chat enabled %v, want %v", yaml, got, want)
+		}
 	}
 }
 
@@ -861,5 +909,45 @@ func TestLoadRejectsBadFramesConfig(t *testing.T) {
 				t.Fatalf("err = %v, must not echo a secret from the config", err)
 			}
 		})
+	}
+}
+
+func TestConnectorsAreOffByDefaultAndNeedAPublicURLAndMCP(t *testing.T) {
+	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Connectors.Enabled || len(p.Connectors.InternalHosts) != 0 {
+		t.Fatalf("connectors = %+v", p.Connectors)
+	}
+	p, err = load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nmcp:\n  enabled: true\nconnectors:\n  enabled: true\n  internalHosts: [mcp-slack.tapas.svc]\n  policy:\n    rulesDir: /etc/javo-policy\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Connectors.Enabled || p.Connectors.InternalHosts[0] != "mcp-slack.tapas.svc" || p.Connectors.Policy.RulesDir != "/etc/javo-policy" {
+		t.Fatalf("connectors = %+v", p.Connectors)
+	}
+	// The OAuth redirect address is built from the public URL, never from a
+	// request's Host header.
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "mcp.publicURL") {
+		t.Fatalf("connectors without a public URL: %v", err)
+	}
+	// Agents reach connectors only through the MCP endpoint.
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nconnectors:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "mcp.enabled") {
+		t.Fatalf("connectors without the MCP endpoint: %v", err)
+	}
+	// Every connector call is checked against the rules: there are none to
+	// check against without a directory to read them from.
+	base := "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nmcp:\n  enabled: true\nconnectors:\n  enabled: true\n"
+	for _, policy := range []string{"", "  policy:\n    rulesDir: relative/rules\n"} {
+		if _, err := load(t, base+policy); err == nil || !strings.Contains(err.Error(), "connectors.policy.rulesDir") {
+			t.Errorf("connectors with policy %q: %v", policy, err)
+		}
+	}
+	for _, host := range []string{`""`, "http://mcp.tapas.svc", "mcp.tapas.svc:8080", "mcp.tapas.svc/mcp", `"two words"`} {
+		_, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  internalHosts: ["+host+"]\n")
+		if err == nil || !strings.Contains(err.Error(), "connectors.internalHosts") {
+			t.Errorf("internal host %s: %v", host, err)
+		}
 	}
 }

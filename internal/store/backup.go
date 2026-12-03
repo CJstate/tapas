@@ -294,7 +294,7 @@ var offlineTokenTables = []string{"person_offline_tokens", "person_offline_revoc
 // person_offline_revocations in the SQLite file and vacuums it, so no sealed
 // value is left in a free page. It opens the file on a connection of its own,
 // so nothing else may have it open. A table that is not there is left out,
-// and a file with neither (a database from before migration 00028) is not
+// and a file with neither (a database from before migration 00029) is not
 // written at all. person_agent_blocks and every other table are kept.
 func stripOfflineTokens(ctx context.Context, file string) error {
 	db, err := openPlain(file, "rw")
@@ -486,7 +486,7 @@ var ErrHoldsOfflineTokens = errors.New("store: the database file holds stored ag
 
 // CheckNoOfflineTokens opens the SQLite file read-only, as checkSQLiteFile
 // does, and answers nil when neither offline token table holds a row; a
-// table that is not there (a database from before migration 00028) holds
+// table that is not there (a database from before migration 00029) holds
 // none. Otherwise it answers ErrHoldsOfflineTokens, wrapped with the file's
 // base name and the row count and never a value, or the error that kept it
 // from reading the file. It reads the main file alone, as it is uploaded,

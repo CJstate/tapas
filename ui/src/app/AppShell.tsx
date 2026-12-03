@@ -1,5 +1,5 @@
-import { Menu, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { brand } from '../lib/brand'
 import { CommandPalette } from '../features/palette/CommandPalette'
@@ -15,17 +15,21 @@ import { buildLink } from '../lib/github'
 import { SlidingNav } from './NavHover'
 import { BrandLogo, BrandName } from '../components/BrandLogo'
 import { readStored, writeStored } from '../lib/storage'
+import { useAttention } from '../features/apps/Attention'
+import { isChatPath, useChatTitle } from '../features/chat/shell'
+
+// Past conversations load with the chat, not the shell.
+const ChatHistory = lazy(() => import('../features/chat/ChatHistory'))
 
 const SIDEBAR_KEY = 'javo.sidebar'
 
 const noCount = () => 0
 
-/** A feature's sidebar item, with the count of what waits there when it has one. */
-function FeatureNavLink({ entry: { to, label, icon: Icon, useCount = noCount } }: { entry: NavEntry }) {
-  const count = useCount()
+/** A sidebar item, with the count of what waits there when it has one. */
+function CountedNavLink({ to, label, icon: Icon, count, end }: Omit<NavEntry, 'useCount'> & { count: number; end?: boolean }) {
   const name = count > 0 ? `${label}, ${count} waiting` : label
   return (
-    <NavLink to={to} aria-label={name} title={name}>
+    <NavLink to={to} end={end} aria-label={name} title={name}>
       <Icon size={17} aria-hidden="true" />
       <span className="lbl">{label}</span>
       {count > 0 && (
@@ -35,6 +39,16 @@ function FeatureNavLink({ entry: { to, label, icon: Icon, useCount = noCount } }
       )}
     </NavLink>
   )
+}
+
+/** A feature's sidebar item. */
+function FeatureNavLink({ entry: { useCount = noCount, ...entry } }: { entry: NavEntry }) {
+  return <CountedNavLink {...entry} count={useCount()} />
+}
+
+/** Apps in the sidebar, with how many apps and other items need the person: failures are seen on sign-in. */
+function AppsNavLink() {
+  return <CountedNavLink to="/apps" end label="Apps" icon={PART_ICONS.apps} count={useAttention().length} />
 }
 
 export function AppShell() {
@@ -57,6 +71,9 @@ export function AppShell() {
   // choice, Escape or the backdrop closes it.
   const [navOpen, setNavOpen] = useState(false)
   const { pathname } = useLocation()
+  // Home is the chat: a slim header with New chat, the conversation's title and the profile menu.
+  const chat = isChatPath(pathname)
+  const chatTitle = useChatTitle()
   useEffect(() => {
     setNavOpen(false)
   }, [pathname])
@@ -93,10 +110,7 @@ export function AppShell() {
             <PART_ICONS.home size={17} aria-hidden="true" />
             <span className="lbl">Home</span>
           </NavLink>
-          <NavLink to="/apps" end aria-label="Apps" title="Apps">
-            <PART_ICONS.apps size={17} aria-hidden="true" />
-            <span className="lbl">Apps</span>
-          </NavLink>
+          <AppsNavLink />
           <NavLink to="/templates" aria-label="Templates" title="Templates">
             <PART_ICONS.templates size={17} aria-hidden="true" />
             <span className="lbl">Templates</span>
@@ -119,7 +133,7 @@ export function AppShell() {
       </aside>
       {navOpen && <div className="nav-backdrop" data-testid="nav-backdrop" aria-hidden="true" onClick={() => setNavOpen(false)} />}
       <div className="app-col">
-        <header className="top">
+        <header className={chat ? 'top top-chat' : 'top'}>
           <button
             type="button"
             className="icon-btn menu-btn"
@@ -130,12 +144,29 @@ export function AppShell() {
           >
             <Menu size={20} strokeWidth={1.75} aria-hidden="true" />
           </button>
-          <CommandPalette />
+          {chat ? (
+            <>
+              <Link to="/" className="btn sm chat-new">
+                <SquarePen size={16} aria-hidden="true" />
+                New chat
+              </Link>
+              <Suspense fallback={null}>
+                <ChatHistory />
+              </Suspense>
+              {chatTitle && <span className="chat-title one-line">{chatTitle}</span>}
+            </>
+          ) : (
+            <CommandPalette />
+          )}
           <div className="top-actions">
-            <ThemeSwitch />
-            <Button variant="primary" icon={Plus} className="new-app" aria-label="New app" onClick={() => navigate('/apps/new')}>
-              <span className="new-app-label">New app</span>
-            </Button>
+            {!chat && (
+              <>
+                <ThemeSwitch />
+                <Button variant="primary" icon={Plus} className="new-app" aria-label="New app" onClick={() => navigate('/apps/new')}>
+                  <span className="new-app-label">New app</span>
+                </Button>
+              </>
+            )}
             {me && (
               <UserMenu
                 name={me.displayName || me.username}
@@ -154,7 +185,7 @@ export function AppShell() {
             <Banner tone="warn" title={idpOutage} />
           </div>
         )}
-        <main className="main">
+        <main className={chat ? 'main main-chat' : 'main'}>
           <Outlet />
         </main>
       </div>

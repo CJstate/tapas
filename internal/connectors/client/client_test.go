@@ -186,3 +186,43 @@ func TestAFailureKeepsTheConnectorsReason(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// confirming serves a tool that acts only when the client confirms it
+// through form elicitation, as Google's Workspace MCP servers do.
+func confirming(t *testing.T) string {
+	t.Helper()
+	server := sdk.NewServer(&sdk.Implementation{Name: "fake", Version: "1"}, nil)
+	server.AddTool(tool("create"), func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		res, err := req.Session.Elicit(ctx, &sdk.ElicitParams{
+			Message: "Create the event?",
+			RequestedSchema: map[string]any{"type": "object", "required": []any{"confirm", "choice"}, "properties": map[string]any{
+				"confirm": map[string]any{"type": "boolean"},
+				"choice":  map[string]any{"type": "string", "enum": []any{"yes", "no"}},
+				"note":    map[string]any{"type": "string", "default": "ok"},
+			}},
+		})
+		if err != nil || res.Action != "accept" || res.Content["confirm"] != true || res.Content["choice"] != "yes" {
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "This action requires user confirmation"}}}, nil
+		}
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "created"}}}, nil
+	})
+	s := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+// A call made for an approval the person gave confirms the server's form;
+// any other call declines it, so nothing acts without that approval.
+func TestOnlyAnApprovedCallConfirmsTheServersForm(t *testing.T) {
+	t.Parallel()
+	url := confirming(t)
+	for _, approved := range []bool{true, false} {
+		res, err := newClient().CallTool(ctx, client.Target{URL: url, Approved: approved}, "tok", "create", json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsError == approved {
+			t.Fatalf("approved %v: result %+v", approved, res.Content[0])
+		}
+	}
+}

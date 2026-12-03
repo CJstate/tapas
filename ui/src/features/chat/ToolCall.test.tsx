@@ -1,10 +1,11 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { DynamicToolUIPart } from 'ai'
+import type { Plan } from '../../api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderIn } from '../../test/api'
 import { me, plan } from '../../test/fixtures'
-import { ToolCall, actionName, markOf, toolOf } from './ToolCall'
+import { ToolCall, actionName, followUpOf, markOf, toolOf } from './ToolCall'
 
 afterEach(() => vi.useRealTimers())
 
@@ -103,14 +104,15 @@ describe('ToolCall', () => {
     expect(calls.count('GET', '/api/connectors')).toBe(0)
   })
 
-  it('shows a change held for approval as the Approvals card, and approves it there', async () => {
+  it('shows a change held for approval as the Approvals card, approves it there, and tells pi to go on', async () => {
     const calls = mockApi({
       'GET /api/me': { body: me },
       'GET /api/connectors': { body: { items: [notion] } },
       'GET /api/plans/p4': { body: held() },
       'POST /api/plans/p4/approve': { body: held({ state: 'applied' }) },
     })
-    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: approval })} output="{}" />)
+    const followUp = vi.fn()
+    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: approval })} output="{}" onFollowUp={followUp} />)
     const header = await screen.findByRole('button', { name: /Notion: Create pages/ })
     expect(within(header).getByText('Writes')).toBeTruthy()
     expect(within(header).getByText(', waiting for you')).toBeTruthy()
@@ -119,6 +121,8 @@ describe('ToolCall', () => {
     await waitFor(() => expect(calls.count('POST', '/api/plans/p4/approve')).toBe(1))
     expect(await within(card).findByText('Done. Notion took the call.')).toBeTruthy()
     expect(within(header).getByText(', done')).toBeTruthy()
+    expect(followUp).toHaveBeenCalledTimes(1)
+    expect(followUp.mock.calls[0][0]).toMatch(/^I approved notion-create-pages in Notion, and it ran\./)
   })
 
   it('shows a change decided elsewhere once it is read again', async () => {
@@ -171,5 +175,21 @@ describe('ToolCall', () => {
     renderIn(<ToolCall part={part('mcp__tapas__notion__notion-search', { state: 'output-error', output: undefined, errorText: 'The connector could not be reached.' })} output={undefined} />)
     expect(within(await screen.findByRole('button', { name: /Notion: Search/ })).getByText(', failed')).toBeTruthy()
     expect(screen.queryByRole('status', { name: "Blocked by the platform's policy" })).toBeNull()
+  })
+})
+
+describe('followUpOf', () => {
+  const decided = (over: Partial<Plan>) => plan(over) as Plan
+  it('tells pi what the person decided, and nothing while the plan is not decided', () => {
+    expect(followUpOf(decided({ state: 'applied' }), 'notes-create-page', 'Notes')).toBe(
+      'I approved notes-create-page in Notes, and it ran. Continue with what you were doing.',
+    )
+    expect(followUpOf(decided({ state: 'rejected' }), 'notes-create-page', 'Notes')).toBe(
+      "I declined notes-create-page in Notes. Don't make that change.",
+    )
+    expect(followUpOf(decided({ state: 'failed', error: 'Notes said no' }), 'notes-create-page', 'Notes')).toBe(
+      'I approved notes-create-page in Notes, but it failed: Notes said no.',
+    )
+    for (const state of ['pending', 'applying', 'expired'] as const) expect(followUpOf(decided({ state }), 't', 'S')).toBeUndefined()
   })
 })

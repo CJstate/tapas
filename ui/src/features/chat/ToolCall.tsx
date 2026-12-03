@@ -1,5 +1,6 @@
 import type { DynamicToolUIPart, ToolUIPart } from 'ai'
 import { Link } from 'react-router'
+import type { Plan } from '../../api'
 import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/components/ai-elements/tool'
 import { Banner } from '../../components/Banner'
 import { ConnectorLogo } from '../../components/KindLogo'
@@ -56,12 +57,30 @@ function reasonOf(message: string): string {
 }
 
 /**
+ * What the chat tells pi once the person decides a held change in the
+ * chat, so pi goes on: pi only learned the change was held. Undefined for
+ * a plan not decided yet, still applying or expired.
+ */
+export function followUpOf(p: Plan, tool: string, service: string): string | undefined {
+  switch (p.state) {
+    case 'applied':
+      return `I approved ${tool} in ${service}, and it ran.${p.message ? ` ${p.message}` : ''} Continue with what you were doing.`
+    case 'rejected':
+      return `I declined ${tool} in ${service}. Don't make that change.`
+    case 'failed':
+      return `I approved ${tool} in ${service}, but it failed: ${p.error || 'no reason given'}.`
+    default:
+      return undefined
+  }
+}
+
+/**
  * A tool call in a reply. A connector's call says which service it reaches
  * and whether it reads or writes. A change held for approval shows the same
  * card the Approvals page does, to decide here. A call the policy denied
  * says why, apart from calls that failed.
  */
-export function ToolCall({ part, output }: { part: DynamicToolUIPart; output: unknown }) {
+export function ToolCall({ part, output, onFollowUp }: { part: DynamicToolUIPart; output: unknown; onFollowUp?: (text: string) => void }) {
   const mark = markOf(part)
   const t = toolOf(part.toolName)
   const connectors = useMyConnectors({ enabled: t.connector !== undefined }).data
@@ -98,13 +117,22 @@ export function ToolCall({ part, output }: { part: DynamicToolUIPart; output: un
           {reasonOf(mark.message)} Asking again will not help. Change the request, or ask an admin about the policy.
         </Banner>
       )}
-      {mark?.kind === 'approval' && <Approval id={mark.planId} plan={plan} />}
+      {mark?.kind === 'approval' && (
+        <Approval
+          id={mark.planId}
+          plan={plan}
+          onDecided={(p) => {
+            const text = followUpOf(p, t.tool, service ?? 'Tapas')
+            if (text) onFollowUp?.(text)
+          }}
+        />
+      )}
     </div>
   )
 }
 
 /** The change waiting for the person, as the Approvals page shows it, read again until it is decided. */
-function Approval({ id, plan }: { id: string; plan: ReturnType<typeof usePlan> }) {
+function Approval({ id, plan, onDecided }: { id: string; plan: ReturnType<typeof usePlan>; onDecided: (p: Plan) => void }) {
   const toast = useToast()
   if (plan.isError) {
     return (
@@ -116,7 +144,7 @@ function Approval({ id, plan }: { id: string; plan: ReturnType<typeof usePlan> }
   if (!plan.data) return <p className="muted">Loading the change</p>
   return (
     <div className="rq-stack chat-approval">
-      <ApprovalCard plan={plan.data} toast={toast.show} />
+      <ApprovalCard plan={plan.data} toast={toast.show} onDecided={onDecided} />
       {toast.node}
     </div>
   )

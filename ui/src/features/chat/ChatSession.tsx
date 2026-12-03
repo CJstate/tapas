@@ -131,7 +131,18 @@ function outputOf(p: DynamicToolUIPart): unknown {
   return p.output
 }
 
-function Parts({ message, streaming, links }: { message: UIMessage; streaming: boolean; links: LinkSafetyConfig }) {
+function Parts({
+  message,
+  streaming,
+  links,
+  onFollowUp,
+}: {
+  message: UIMessage
+  streaming: boolean
+  links: LinkSafetyConfig
+  /** Sends what the person decided in an approval card, so pi goes on. */
+  onFollowUp: (text: string) => void
+}) {
   return (
     <>
       {message.parts.map((p, i) => {
@@ -156,7 +167,7 @@ function Parts({ message, streaming, links }: { message: UIMessage; streaming: b
               </Reasoning>
             )
           case 'dynamic-tool':
-            return <ToolCall key={key} part={p} output={outputOf(p)} />
+            return <ToolCall key={key} part={p} output={outputOf(p)} onFollowUp={onFollowUp} />
           default:
             // step-start, and any part the chat does not draw yet.
             return null
@@ -300,7 +311,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
   const sending = useRef(false)
   const [done, setDone] = useState(0)
   useEffect(() => {
-    if (pending.length === 0 || !ready || !loaded || sending.current) return
+    if (pending.length === 0 || !ready || !loaded || sending.current || status === 'submitted' || status === 'streaming') return
     const [next, ...rest] = pending
     sending.current = true
     setPending(rest)
@@ -308,7 +319,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
       sending.current = false
       setDone((n) => n + 1)
     })
-  }, [pending, ready, loaded, sendMessage, done])
+  }, [pending, ready, loaded, sendMessage, done, status])
 
   const failed = app.state.phase === 'failed'
   const streaming = status === 'submitted' || status === 'streaming'
@@ -377,7 +388,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
             .map((m) => (
               <Message key={m.id} from={m.role as 'user' | 'assistant'}>
                 <MessageContent>
-                  <Parts message={m} streaming={streaming && m === last} links={links} />
+                  <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
                 </MessageContent>
                 {m.role === 'assistant' && !(streaming && m === last) && <ReplyActions message={m} />}
               </Message>

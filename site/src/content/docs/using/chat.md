@@ -9,6 +9,9 @@ Home is a chat with pi, the same coding agent as the pi coding agent app, with t
 
 - The first message opens the conversation at its own address (`/chat/<id>`), so reloading the page or going back keeps it.
 - The reply streams in: pi's text, its reasoning (folded, open it to read), and each tool call it makes as a row you can open to see what it sent and what came back.
+- A call to a connector names the service and the action, with the service's logo, and says whether it reads or writes.
+- A change pi asks to make through Tapas or a connector waits for you: the chat shows the same card as **Approvals**, and you approve or decline it there. When you decide on the card, the chat tells pi what you decided, and pi goes on. A decision made on the Approvals page or in another tab shows on the card too, but pi isn't told: send a message to go on. An expired request can't be approved; ask pi again.
+- A call the platform's policy blocked says so, with the policy's reason, apart from calls that failed. Asking again gets the same answer: change the request, or ask an admin about the policy.
 - While a reply streams the box is locked, and its button stops pi. Stop ends the reply where it is.
 - **New chat** in the header goes back to an empty Home. The header also shows the open conversation's title, the start of its first message.
 - **Conversations** in the header lists your past conversations, the most recent first. Pick one to reopen it where you left off.

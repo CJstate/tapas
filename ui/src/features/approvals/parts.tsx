@@ -88,9 +88,19 @@ export function useDecision(plan: Plan, { onDecided, toast }: { onDecided?: (p: 
         onSettled: () => setAsking(false),
       },
     )
-  const decided = current.state !== 'pending' || !!error
   // Decided before this card opened (an approve link followed late): say it was already decided.
-  const [earlier] = useState(plan.state !== 'pending')
+  const [earlier, setEarlier] = useState(plan.state !== 'pending')
+  // Decided elsewhere while this card waits (the Approvals page, another
+  // tab), when the caller reads the plan again: show that, as decided earlier.
+  const [given, setGiven] = useState(plan)
+  if (plan !== given) {
+    setGiven(plan)
+    if (current.state === 'pending' && plan.state !== 'pending' && !decide.isPending) {
+      setCurrent(plan)
+      setEarlier(true)
+    }
+  }
+  const decided = current.state !== 'pending' || !!error
   return {
     r,
     current,

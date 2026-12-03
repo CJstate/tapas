@@ -699,6 +699,11 @@ p.sub.con-setup{margin:0 0 16px}
 .composer-chip.quiet{background:transparent;padding:4px 8px}
 .composer-chip[data-popup-open]{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
 .composer-send{width:32px;height:32px;border-radius:var(--radius-full)}
+/* A tool call in a reply, with the approval card or policy notice under it. */
+.chat-tool{display:grid;gap:8px;margin-bottom:16px}
+.chat-tool>[data-slot=collapsible],.chat-tool>.not-prose{margin-bottom:0}
+.chat-tool-mode{padding:0 6px;border-radius:var(--radius-xs);background:var(--idle-soft);color:var(--text-2);font-size:var(--fs-3xs);font-weight:500;line-height:18px}
+.chat-approval{max-width:none}
 .composer-send:disabled{background:var(--border);color:var(--surface);opacity:1}
 /* Files going with the message, above the text. */
 .composer-files{list-style:none;margin:0;padding:14px 20px 0;display:flex;flex-wrap:wrap;gap:8px;width:100%}

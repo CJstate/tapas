@@ -14,7 +14,6 @@ import { getChatConversation, stopChatReply } from '../../api'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message'
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
-import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/components/ai-elements/tool'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Banner } from '../../components/Banner'
 import { Button } from '../../components/Button'
@@ -26,7 +25,7 @@ import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
-import { stepTitle } from './steps'
+import { ToolCall } from './ToolCall'
 
 /** What the composer, which Home owns, needs from the conversation. */
 export interface ChatControls {
@@ -132,7 +131,18 @@ function outputOf(p: DynamicToolUIPart): unknown {
   return p.output
 }
 
-function Parts({ message, streaming, links }: { message: UIMessage; streaming: boolean; links: LinkSafetyConfig }) {
+function Parts({
+  message,
+  streaming,
+  links,
+  onFollowUp,
+}: {
+  message: UIMessage
+  streaming: boolean
+  links: LinkSafetyConfig
+  /** Sends what the person decided in an approval card, so pi goes on. */
+  onFollowUp: (text: string) => void
+}) {
   return (
     <>
       {message.parts.map((p, i) => {
@@ -157,20 +167,7 @@ function Parts({ message, streaming, links }: { message: UIMessage; streaming: b
               </Reasoning>
             )
           case 'dynamic-tool':
-            return (
-              <Tool key={key}>
-                <ToolHeader
-                  title={stepTitle(p.toolName, p.input, p.state === 'input-streaming' || p.state === 'input-available')}
-                  name={p.toolName}
-                  state={p.state}
-                  input={p.input}
-                />
-                <ToolContent>
-                  <ToolInput input={p.input} />
-                  <ToolOutput output={outputOf(p)} errorText={p.state === 'output-error' ? p.errorText : undefined} />
-                </ToolContent>
-              </Tool>
-            )
+            return <ToolCall key={key} part={p} output={outputOf(p)} onFollowUp={onFollowUp} />
           default:
             // step-start, and any part the chat does not draw yet.
             return null
@@ -314,7 +311,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
   const sending = useRef(false)
   const [done, setDone] = useState(0)
   useEffect(() => {
-    if (pending.length === 0 || !ready || !loaded || sending.current) return
+    if (pending.length === 0 || !ready || !loaded || sending.current || status === 'submitted' || status === 'streaming') return
     const [next, ...rest] = pending
     sending.current = true
     setPending(rest)
@@ -322,7 +319,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
       sending.current = false
       setDone((n) => n + 1)
     })
-  }, [pending, ready, loaded, sendMessage, done])
+  }, [pending, ready, loaded, sendMessage, done, status])
 
   const failed = app.state.phase === 'failed'
   const streaming = status === 'submitted' || status === 'streaming'
@@ -391,7 +388,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
             .map((m) => (
               <Message key={m.id} from={m.role as 'user' | 'assistant'}>
                 <MessageContent>
-                  <Parts message={m} streaming={streaming && m === last} links={links} />
+                  <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
                 </MessageContent>
                 {m.role === 'assistant' && !(streaming && m === last) && <ReplyActions message={m} />}
               </Message>

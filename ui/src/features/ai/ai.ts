@@ -74,8 +74,14 @@ export function useCreatePlan() {
   })
 }
 
-export function usePlan(id: string) {
-  return useQuery({ queryKey: keys.plan(id), queryFn: async () => (await getPlan({ path: { id }, throwOnError: true })).data })
+/** One plan. watch reads it again every 5 seconds while it waits, so a decision made elsewhere shows. */
+export function usePlan(id: string, { watch = false }: { watch?: boolean } = {}) {
+  return useQuery({
+    queryKey: keys.plan(id),
+    queryFn: async () => (await getPlan({ path: { id }, throwOnError: true })).data,
+    enabled: id !== '',
+    refetchInterval: (q) => (watch && q.state.data?.state === 'pending' ? 5_000 : false),
+  })
 }
 
 /** Approves or turns down a plan; approving makes the change, so the apps are read again. */

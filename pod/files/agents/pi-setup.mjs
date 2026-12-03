@@ -215,23 +215,40 @@ function ownAppendSystem(dir, managed) {
 const MCP_SERVER = 'tapas'
 const MCP_URL = new URL('mcp', HELPER_URL).href
 
-// ownMcp sets mcp.json's tapas server. A file pi-setup cannot read as JSON
-// is replaced, its text kept in mcp.json.javo-bak.
-function ownMcp(dir) {
+// MCP_ENTRY declares the connectors' tools to the model directly, so a
+// connector call is a tool call of its own that the chat can draw (its
+// service, an approval, a denial). Pi's default exposure, codemode, reaches
+// them only from scripts, as one codemode call. The broker names a
+// connector's tool <connector>__<tool>; Tapas's own tools have no __ and
+// stay hidden, since the agent reaches the API through javo-api.
+const MCP_ENTRY = { url: MCP_URL, exposure: 'hidden', toolExposure: { '*__*': 'direct' } }
+
+// ownMcp sets mcp.json's tapas server, or with on false takes away a tapas
+// server pi-setup wrote, which would point at a helper that is not there. A
+// file pi-setup cannot read as JSON is replaced, its text kept in
+// mcp.json.javo-bak, when the server is set, and left alone otherwise.
+function ownMcp(dir, on) {
   const path = join(dir, 'mcp.json')
   const cur = readText(path)
+  if (cur === undefined && !on) return
   let mcp
   try {
     mcp = cur === undefined ? {} : JSON.parse(stripBom(cur))
   } catch {
     mcp = undefined
   }
-  if (!isObject(mcp) || (mcp.mcpServers !== undefined && !isObject(mcp.mcpServers))) {
-    if (cur !== undefined) writePrivate(dir, path + '.javo-bak', cur)
-    mcp = {}
+  const usable = isObject(mcp) && (mcp.mcpServers === undefined || isObject(mcp.mcpServers))
+  if (!on) {
+    if (!usable || mcp.mcpServers?.[MCP_SERVER]?.url !== MCP_URL) return
+    delete mcp.mcpServers[MCP_SERVER]
+  } else {
+    if (!usable) {
+      if (cur !== undefined) writePrivate(dir, path + '.javo-bak', cur)
+      mcp = {}
+    }
+    mcp.mcpServers ??= {}
+    mcp.mcpServers[MCP_SERVER] = MCP_ENTRY
   }
-  mcp.mcpServers ??= {}
-  mcp.mcpServers[MCP_SERVER] = { url: MCP_URL }
   const content = JSON.stringify(mcp, null, 2) + '\n'
   if (content !== cur) writePrivate(dir, path, content)
 }
@@ -258,7 +275,7 @@ export function configure(env) {
   }
   const settings = signed ? undefined : nextSettings(dir, want, managed)
   if (settings !== undefined) next['settings.json'] = sha(settings)
-  if (want && behindHelper(env.JAVO_AGENT_BASE_URL)) ownMcp(dir)
+  ownMcp(dir, Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL))
   const append = ownAppendSystem(dir, managed)
   if (append !== undefined) next[APPEND_SYSTEM] = sha(append)
   if (Object.keys(next).length > 0 || existsSync(join(dir, MANAGED))) {

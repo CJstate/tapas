@@ -82,7 +82,9 @@ describe('Home is the chat', () => {
   it('greets the person with the composer in the middle, and starts no app', async () => {
     const calls = api({ enabled: true, template: 'chat' })
     renderApp('/')
-    expect(await screen.findByRole('heading', { level: 1, name: new RegExp(`^${greeting()}`) })).toBeTruthy()
+    const hello = await screen.findByRole('heading', { level: 1, name: new RegExp(`^${greeting()}`) })
+    // The ring mark sits above the greeting.
+    expect(hello.closest('.chat-intro')?.querySelectorAll('.chat-mark img.brand-mark')).toHaveLength(2)
     await composer()
     expect(screen.getByRole('button', { name: 'Build with Pi' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'New chat' })).toBeTruthy()

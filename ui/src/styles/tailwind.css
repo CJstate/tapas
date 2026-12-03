@@ -7,7 +7,7 @@
  * Colors, radii and fonts come from the Tapas tokens in theme.css, light and
  * dark, so there is one source of truth. Tapas and shadcn both use --accent,
  * --border and --radius with other meanings, so only Tailwind's own names
- * (--color-*, --radius-*, --font-*) are mapped here, and shadcn's variables of
+ * (--color-*, --radius-*, --font-*, --text-*) are mapped here, and shadcn's variables of
  * those names are never defined.
  */
 @layer theme, base, components, utilities;
@@ -18,16 +18,17 @@
 @source '../';
 @source '../../node_modules/streamdown/dist/*.js';
 
-/* Tailwind's default colors, fonts and radii are dropped: only the Tapas ones below exist. */
+/* Tailwind's default colors, fonts, radii and text sizes are dropped: only the Tapas ones below exist. */
 @theme {
   --color-*: initial;
   --font-*: initial;
   --radius-*: initial;
+  --text-*: initial;
 }
 
 /*
  * `reference` makes the utilities point at the Tapas variables without
- * defining any: --font-sans, --font-mono, --radius-sm and --shadow-lg are
+ * defining any: --font-sans, --font-mono, --font-display, --font-meta, the --radius-* scale and --shadow-lg are
  * Tapas tokens already, and redefining them would refer to themselves.
  */
 @theme inline reference {
@@ -57,12 +58,20 @@
 
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
+  --font-display: var(--font-display);
+  --font-meta: var(--font-meta);
 
-  --radius-sm: calc(var(--radius-sm) - 4px);
-  --radius-md: calc(var(--radius-sm) - 2px);
-  --radius-lg: var(--radius-sm);
-  --radius-xl: var(--radius);
-  --radius-2xl: calc(var(--radius) + 4px);
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --radius-2xl: var(--radius-2xl);
+
+  /* Text sizes from the Tapas type scale, so shadcn's text-xs, text-sm and text-base match the pages. */
+  --text-xs: var(--fs-2xs);
+  --text-sm: var(--fs-sm);
+  --text-base: var(--fs-md);
 
   --shadow-lg: var(--shadow-lg);
 }

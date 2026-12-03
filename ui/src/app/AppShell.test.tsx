@@ -166,8 +166,8 @@ describe('AppShell', () => {
     setup()
     const home = screen.getByRole('link', { name: 'Tapas home' })
     expect(within(home).getByText('Tapas')).toBeTruthy()
-    expect(home.querySelector('svg.brand-mark')).toBeTruthy()
-    expect(home.querySelector('img')).toBeNull()
+    // The ring mark: a light and a dark copy, one shown per theme.
+    expect(home.querySelectorAll('img.brand-mark')).toHaveLength(2)
   })
 
   it('shows the configured name and logo in the sidebar', () => {
@@ -175,7 +175,7 @@ describe('AppShell', () => {
     setup()
     const home = screen.getByRole('link', { name: 'Acme Lab home' })
     expect(within(home).getByText('Acme Lab')).toBeTruthy()
-    expect(home.querySelector('svg.brand-mark')).toBeNull()
+    expect(home.querySelector('.brand-mark')).toBeNull()
     const srcs = [...home.querySelectorAll('img')].map((i) => i.getAttribute('src'))
     expect(srcs).toEqual(['/branding/logo-light?v=1', 'https://cdn.example.com/dark.svg'])
   })

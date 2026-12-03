@@ -93,13 +93,52 @@ describe('The chat at /chat', () => {
   })
 
   it('fills the composer with a suggestion without sending it, and keeps the suggestions while typing', async () => {
-    const calls = api({ enabled: true, template: 'chat' })
+    const calls = api({ enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
     renderApp('/chat')
     await userEvent.click(await screen.findByRole('button', { name: SUGGESTIONS[0].label }))
     expect((await composer()).value).toBe(SUGGESTIONS[0].prompt)
     await userEvent.type(await composer(), ' now')
     expect(screen.getByRole('list', { name: 'Suggestions' })).toBeTruthy()
     expect(calls.calls.filter((c) => c.method !== 'GET')).toEqual([])
+  })
+
+  it('creates the chat app once as the person starts typing, before anything is sent', async () => {
+    let app: { name: string; phase: string } | undefined
+    const calls = api(
+      { enabled: true, template: 'chat' },
+      {
+        'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', ...(app ? { app } : {}) } }),
+        'POST /api/workspaces': () => {
+          app = { name: 'pi-chat', phase: 'Starting' }
+          return { status: 201, body: chatApp('Starting') }
+        },
+      },
+    )
+    renderApp('/chat')
+    await userEvent.type(await composer(), 'Chart sales')
+    await waitFor(() => expect(calls.count('POST', '/api/workspaces')).toBe(1))
+    await userEvent.type(await composer(), ' by month')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(calls.count('POST', '/api/workspaces')).toBe(1)
+    expect(calls.calls.filter((c) => c.method === 'POST' && c.path.startsWith('/api/chat/'))).toEqual([])
+  })
+
+  it('starts a stopped chat app on focus in the composer', async () => {
+    let phase = 'Stopped'
+    const calls = api(
+      { enabled: true, template: 'chat' },
+      {
+        'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', app: { name: 'pi-chat', phase } } }),
+        'POST /api/workspaces/pi-chat/start': () => {
+          phase = 'Starting'
+          return { body: chatApp('Starting') }
+        },
+      },
+    )
+    renderApp('/chat')
+    await userEvent.click(await composer())
+    await waitFor(() => expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(1))
+    expect(calls.count('POST', '/api/workspaces')).toBe(0)
   })
 
   it('shows the model pi uses, with where to change it, and the connected accounts', async () => {
@@ -154,10 +193,15 @@ describe('The chat at /chat', () => {
 
   it('creates the chat app on the first message, shows it starting, then streams the reply', async () => {
     let sent: unknown
+    let app: { name: string; phase: string } | undefined
     const calls = api(
       { enabled: true, template: 'chat' },
       {
-        'POST /api/workspaces': { status: 201, body: chatApp('Starting') },
+        'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', ...(app ? { app } : {}) } }),
+        'POST /api/workspaces': () => {
+          app = { name: 'pi-chat', phase: 'Starting' }
+          return { status: 201, body: chatApp('Starting') }
+        },
         'GET /api/workspaces/pi-chat': { body: chatApp('Running') },
         'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
         [`POST /api/chat/conversations/${CONV}/messages`]: reply('unused'),
@@ -181,6 +225,7 @@ describe('The chat at /chat', () => {
     await waitFor(() => expect(location()).toMatch(ID))
     expect(await (await log()).findByText('Chart sales.csv by month')).toBeTruthy()
     expect(calls.calls.find((c) => c.method === 'POST' && c.path === '/api/workspaces')?.body).toEqual({ displayName: 'pi chat', template: 'chat', sample: true })
+    expect(calls.count('POST', '/api/workspaces')).toBe(1)
     expect(await screen.findByText('plan')).toBeTruthy()
     expect(sent).toEqual({ text: 'Chart sales.csv by month' })
     // The finished reply is announced once, and the browser tab shows the title.
@@ -211,18 +256,25 @@ describe('The chat at /chat', () => {
     expect(within(all).getAllByRole('link', { name: 'Chart sales by month' })).toHaveLength(1)
   })
 
-  it('starts a stopped chat app before the first message', async () => {
+  it('starts a stopped chat app before the first message, once', async () => {
+    let phase = 'Stopped'
     const calls = api(
-      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Stopped' } },
+      { enabled: true, template: 'chat' },
       {
-        'POST /api/workspaces/pi-chat/start': { body: chatApp('Starting') },
+        'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', app: { name: 'pi-chat', phase } } }),
+        'POST /api/workspaces/pi-chat/start': () => {
+          phase = 'Starting'
+          return { body: chatApp('Starting') }
+        },
         'GET /api/workspaces/pi-chat': [{ body: chatApp('Starting') }, { body: chatApp('Running') }],
         'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
       },
     )
     renderApp('/chat')
     await userEvent.type(await composer(), 'Hello{Enter}')
-    expect(await screen.findByText(/Starting your chat app/)).toBeTruthy()
+    expect(await screen.findByText('Starting your chat app. This takes a minute the first time.')).toBeTruthy()
+    // The sidebar says so too: its list waits for the app.
+    expect(within(screen.getByRole('navigation', { name: 'All' })).getByText('Starting your chat app…')).toBeTruthy()
     expect(await screen.findByRole('list', { name: 'Startup steps' })).toBeTruthy()
     expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(1)
     expect(calls.count('POST', '/api/workspaces')).toBe(0)
@@ -326,7 +378,8 @@ describe('The chat at /chat', () => {
     api(
       { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Stopped' } },
       {
-        'POST /api/workspaces/pi-chat/start': [{ status: 503, body: { title: 'No machine has room.' } }, { body: chatApp('Running') }],
+        // The first refusal is the start on focus, which shows nowhere; the second is the first message's.
+        'POST /api/workspaces/pi-chat/start': [{ status: 503, body: { title: 'No machine has room.' } }, { status: 503, body: { title: 'No machine has room.' } }, { body: chatApp('Running') }],
         'GET /api/workspaces/pi-chat': { body: chatApp('Running') },
         'GET /api/workspaces/pi-chat/events': { body: { items: [] } },
       },

@@ -56,6 +56,9 @@ type API struct {
 	// Off is chat turned off (chat.enabled false): the status says so and
 	// every other route answers 404.
 	Off bool
+	// StartOnHome is chat.startOnHome: the status tells the UI to start a
+	// stopped chat app when Home opens.
+	StartOnHome bool
 	// Roles binds groups to roles, for whether a person may use a chat
 	// template.
 	Roles config.Roles
@@ -79,12 +82,16 @@ type API struct {
 
 // ChatStatus is whether the person may chat, and the state of their chat
 // app. The UI opens Home on the chat when Enabled, and creates or starts
-// the app on the first message.
+// the app on the first message. With StartOnHome, Home starts a stopped
+// app in the background, and the composer makes it ready on focus.
 type ChatStatus struct {
 	Enabled bool `json:"enabled" doc:"Chat is on and the person may use a chat template"`
 	// Template is the chat template to create the person's chat app from;
 	// empty when Enabled is false.
 	Template string `json:"template,omitempty"`
+	// StartOnHome is set when Home starts a stopped chat app in the
+	// background (chat.startOnHome); false when Enabled is false.
+	StartOnHome bool `json:"startOnHome,omitempty" doc:"Home starts your stopped chat app in the background"`
 	// App is the person's chat app, the running one first; absent when they
 	// have none.
 	App *ChatAppState `json:"app,omitempty"`
@@ -370,7 +377,7 @@ func (a *API) status(ctx context.Context, _ *struct{}) (*statusOutput, error) {
 	for i := range tpls {
 		t := &tpls[i]
 		if t.Spec.Kind == Kind && authz.Decide(u, roles, authz.ActUseTemplate, authz.Object{Template: t}).Allowed {
-			out.Body.Enabled, out.Body.Template = true, t.Name
+			out.Body.Enabled, out.Body.Template, out.Body.StartOnHome = true, t.Name, a.StartOnHome
 			break
 		}
 	}

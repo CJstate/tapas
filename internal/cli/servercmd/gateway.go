@@ -317,6 +317,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		NebiTokens:      nebi,
 		Activity:        used,
 		ChatOff:         !platform.Chat.IsEnabled(),
+		ChatStartOnHome: platform.Chat.StartsOnHome(),
 	})
 	srv.Apps(proxy.New(proxy.Config{
 		Store: db, Sessions: sessions, Activity: used,

@@ -8,13 +8,16 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { Button } from '../../components/Button'
 import { ago } from '../../lib/ago'
 import { problemText } from '../../lib/http'
-import { Reason, reasonOf, useChatApp, useChatConversations } from './queries'
+import { isChatAppStarting, Reason, reasonOf, useChatApp, useChatConversations, useChatStatus } from './queries'
 
 export default function ChatHistory() {
   const [open, setOpen] = useState(false)
   const current = /^\/chat\/([^/]+)/.exec(useLocation().pathname)?.[1]
   const list = useChatConversations(open)
   const app = useChatApp()
+  const status = useChatStatus().data
+  // Started here, or elsewhere (Home, the composer, a message): the status shows either.
+  const starting = app.state.phase === 'starting' || app.state.phase === 'checking' || isChatAppStarting(status)
   const reason = list.isError ? reasonOf(list.error) : undefined
   const refetch = list.refetch
 
@@ -25,7 +28,7 @@ export default function ChatHistory() {
   }, [ready, open, refetch])
 
   let body
-  if (app.state.phase === 'starting' || app.state.phase === 'checking') {
+  if (starting) {
     body = <p className="muted small">Starting your chat app. This takes a minute the first time.</p>
   } else if (reason === Reason.NotRunning) {
     body = (

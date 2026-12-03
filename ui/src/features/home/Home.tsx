@@ -1,6 +1,7 @@
 // Home: the person's daily brief. The date and the mark, the painting of the
 // day with a greeting, their most recently used apps, and starter ideas that
-// open the chat with a prompt to build one. "Your day" (meetings and runs) and
+// open the chat with a prompt to build one. A person who may chat but has no
+// chat app yet is offered to create it. "Your day" (meetings and runs) and
 // the weather come later.
 import { Link } from 'react-router'
 import type { Workspace } from '../../api'
@@ -8,7 +9,8 @@ import { BrandLogo } from '../../components/BrandLogo'
 import { KindLogo } from '../../components/KindLogo'
 import { useMe, useWorkspaces } from '../../lib/queries'
 import { usePicture } from '../apps/CardThumb'
-import { useChatStatus } from '../chat/queries'
+import { useChatStatus, useStartChatInBackground } from '../chat/queries'
+import { ChatSetup } from './ChatSetup'
 import { chatWithPrompt, greeting } from '../chat/shell'
 import { metPage, paintingOf } from './paintings'
 import { recentApps, usedLabel } from './recent'
@@ -100,6 +102,8 @@ export function Home() {
   const me = useMe().data
   // Starters open the chat: shown only to whoever has it.
   const chat = useChatStatus().data?.enabled === true
+  // A stopped chat app starts now, so pi is ready and the conversations list.
+  useStartChatInBackground(true)
   const now = new Date()
   const painting = paintingOf(now)
   const first = me?.displayName?.split(' ')[0]
@@ -132,6 +136,7 @@ export function Home() {
           The Met, Open Access
         </figcaption>
       </figure>
+      <ChatSetup />
       <section className="home-apps" aria-labelledby="home-apps-h">
         <h2 id="home-apps-h" className="display home-sec-h">
           Apps

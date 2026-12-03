@@ -18,6 +18,11 @@ export function useChatStatus() {
   })
 }
 
+/** Whether the person's chat app is on its way up, whoever started it: Home, the composer or a message. */
+export function isChatAppStarting(s: ChatStatus | undefined): boolean {
+  return s?.app?.phase === 'Starting' || s?.app?.phase === 'Pending'
+}
+
 /** A new conversation's id: the browser picks it, so the address changes before the server answers. */
 export function newConversationId(): string {
   return crypto.randomUUID().toLowerCase()

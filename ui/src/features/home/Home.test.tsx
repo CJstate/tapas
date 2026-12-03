@@ -41,9 +41,14 @@ function chatApi(phase: string | undefined, startOnHome = true, agentMode = 'pla
     'GET /api/workspaces': { body: { items: [] } },
     'GET /api/shared': { body: { items: [] } },
     'GET /api/storage': { body: { notices: [] } },
-    'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', ...(startOnHome ? { startOnHome } : {}), ...(now ? { app: { name: 'pi-chat', phase: now } } : {}) } }),
+    'GET /api/chat/status': () => {
+      // The start answers Starting; by the next read the app runs.
+      if (now === 'Starting') now = 'Running'
+      const phase = now
+      return { body: { enabled: true, template: 'chat', ...(startOnHome ? { startOnHome } : {}), ...(phase ? { app: { name: 'pi-chat', phase } } : {}) } }
+    },
     'POST /api/workspaces/pi-chat/start': () => {
-      now = 'Running'
+      now = 'Starting'
       saved = [{ id: 'c1', title: 'Plan the offsite', createdAt: hoursAgo(2), updatedAt: hoursAgo(1) }]
       return { body: ws('pi-chat', 'pi chat', 'Starting', allReady(), { template: 'chat', kind: 'chat' }) }
     },
@@ -58,8 +63,21 @@ describe('Home', () => {
     const calls = chatApi('Stopped')
     renderApp('/')
     const all = await screen.findByRole('navigation', { name: 'All' })
-    expect(await within(all).findByRole('link', { name: 'Plan the offsite' }, { timeout: 4000 })).toBeTruthy()
+    expect(await within(all).findByText('Starting your chat app…')).toBeTruthy()
+    expect(await within(all).findByRole('link', { name: 'Plan the offsite' }, { timeout: 8000 })).toBeTruthy()
+    expect(within(all).queryByText('Starting your chat app…')).toBeNull()
     expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(1)
+  }, 10_000)
+
+  it('says in Conversations that the chat app is starting while Home starts it, not that it is stopped', async () => {
+    chatApi('Stopped')
+    renderApp('/')
+    const all = await screen.findByRole('navigation', { name: 'All' })
+    await within(all).findByText('Starting your chat app…')
+    await userEvent.click(within(all).getByRole('button', { name: 'All conversations' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Conversations' })
+    expect(within(sheet).getByText(/Starting your chat app/)).toBeTruthy()
+    expect(within(sheet).queryByRole('button', { name: 'Start your chat app' })).toBeNull()
   })
 
   it('creates no chat app for a person who has none', async () => {
@@ -75,11 +93,11 @@ describe('Home', () => {
     renderApp('/')
     const setup = (await screen.findByText('Set up your chat with pi')).closest('.banner') as HTMLElement
     await userEvent.click(within(setup).getByRole('button', { name: 'Create chat app' }))
-    expect(await screen.findByText('Your chat app is ready', {}, { timeout: 4000 })).toBeTruthy()
+    expect(await screen.findByText('Your chat app is ready', {}, { timeout: 8000 })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Start a chat' }).getAttribute('href')).toBe('/chat')
     expect(calls.count('POST', '/api/workspaces')).toBe(1)
     expect(calls.calls.find((c) => c.method === 'POST' && c.path === '/api/workspaces')?.body).toEqual({ displayName: 'pi chat', template: 'chat', sample: true })
-  })
+  }, 10_000)
 
   it('offers no chat app to create to a person who has one, or when pi has no model', async () => {
     chatApi('Running')

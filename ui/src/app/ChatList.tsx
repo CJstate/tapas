@@ -2,7 +2,8 @@
 // and the book that opens every conversation in a sheet (ChatHistory, which
 // can also start a stopped chat app). Under it, the conversations by day.
 // Listing needs the person's chat app to run, so while it is stopped the
-// list is empty and the sheet says how to start it. Each conversation has a
+// list is empty and the sheet says how to start it; while it starts, the
+// list says so. Each conversation has a
 // delete button, shown on hover and focus, that asks first.
 import { Search, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -11,7 +12,7 @@ import type { ChatConversation } from '../api'
 import { Confirm } from '../components/Confirm'
 import ChatHistory from '../features/chat/ChatHistory'
 import { groupByDay, matching } from '../features/chat/history'
-import { useChatConversations, useChatStatus, useDeleteConversation } from '../features/chat/queries'
+import { isChatAppStarting, useChatConversations, useChatStatus, useDeleteConversation } from '../features/chat/queries'
 import { isChatPath } from '../features/chat/shell'
 
 /** How many conversations the sidebar lists; the sheet has them all. */
@@ -56,7 +57,10 @@ export function ChatList() {
     if (inChat) void refetch()
   }, [inChat, pathname, refetch])
   // The chat app lists them only while it runs: read the list again once it does (Home starts it).
-  const running = useChatStatus().data?.app?.phase === 'Running'
+  const status = useChatStatus().data
+  const running = status?.app?.phase === 'Running'
+  // Home starts a stopped app in the background: say so while the list waits for it.
+  const starting = isChatAppStarting(status)
   const wasRunning = useRef(running)
   useEffect(() => {
     if (running && !wasRunning.current) void refetch()
@@ -124,6 +128,11 @@ export function ChatList() {
         <span id={headId} className="sr-only">
           Conversations
         </span>
+      )}
+      {starting && (
+        <p className="side-chats-none" role="status">
+          Starting your chat app…
+        </p>
       )}
       {searching && query && shown.length === 0 && <p className="side-chats-none">No conversation matches.</p>}
       {groupByDay(shown).map((g) => (

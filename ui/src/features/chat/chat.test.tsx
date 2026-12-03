@@ -272,7 +272,9 @@ describe('The chat at /chat', () => {
     )
     renderApp('/chat')
     await userEvent.type(await composer(), 'Hello{Enter}')
-    expect(await screen.findByText(/Starting your chat app/)).toBeTruthy()
+    expect(await screen.findByText('Starting your chat app. This takes a minute the first time.')).toBeTruthy()
+    // The sidebar says so too: its list waits for the app.
+    expect(within(screen.getByRole('navigation', { name: 'All' })).getByText('Starting your chat app…')).toBeTruthy()
     expect(await screen.findByRole('list', { name: 'Startup steps' })).toBeTruthy()
     expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(1)
     expect(calls.count('POST', '/api/workspaces')).toBe(0)

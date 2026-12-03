@@ -199,7 +199,10 @@ function AIProvider() {
         AI provider
       </PartTitle>
       {!s.enabled ? (
-        <p className="sub tight">AI is off in the platform config (ai.enabled), so there is nothing to set here.</p>
+        <p className="sub tight">
+          AI is turned off for this platform. To turn it on, set <code>ai.enabled: true</code> in the Helm values and upgrade. Then you can
+          choose the model and key here.
+        </p>
       ) : (
         <>
           <p className="sub tight">

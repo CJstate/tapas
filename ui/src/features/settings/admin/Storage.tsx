@@ -1,11 +1,8 @@
-import { useId } from 'react'
 import type { Row } from '../../../api'
 import { Banner } from '../../../components/Banner'
 import { More } from '../../../components/More'
-import { PartTitle } from '../../../components/Section'
 import { problemText } from '../../../lib/http'
 import { useAdminStorage } from '../../../lib/queries'
-import { Backups } from './Backups'
 
 /** One thing that limits people or needs an admin, with its technical names folded away. */
 function Attention({ row }: { row: Row }) {
@@ -25,20 +22,16 @@ function Attention({ row }: { row: Row }) {
 }
 
 /**
- * Where people's files are, and only what needs an admin. Storage is set when
- * the platform is deployed, so this only reports.
+ * Settings, Storage: where people's files are, and only what needs an admin.
+ * Storage is set when the platform is deployed, so the page only reports.
  */
-function Report() {
+export function Storage() {
   const report = useAdminStorage()
-  const heading = useId()
   if (report.isError) return <Banner tone="err" title={problemText(report.error)} />
   if (report.isPending) return <div className="muted">Loading</div>
   const rows = (report.data.rows ?? []).filter((r) => r.attention)
   return (
-    <section className="section" aria-labelledby={heading}>
-      <PartTitle part="storage" id={heading}>
-        Where files are
-      </PartTitle>
+    <>
       {report.data.summary && <p className="sub tight">{report.data.summary}</p>}
       {rows.length > 0 && (
         <div className="section-sm stack">
@@ -47,16 +40,6 @@ function Report() {
           ))}
         </div>
       )}
-    </section>
-  )
-}
-
-/** Settings, Storage: where people's files are, then their backups. */
-export function Storage() {
-  return (
-    <>
-      <Report />
-      <Backups />
     </>
   )
 }

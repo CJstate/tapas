@@ -24,4 +24,4 @@ Tapas is configured through the values of its Helm chart (the Docker Compose ins
 - [Branding](/admin/branding/): your own name, logo, favicon and accent colour.
 - [Upgrades](/admin/upgrades/).
 
-Platform admins also get these tabs under **Settings**: **All apps** (every person's apps, with a Stop button that tells the owner an admin stopped it), **Usage** (app-hours by person or group over 7 or 30 days), and **Storage** (where files are, and their backups).
+Platform admins also get these tabs under **Settings**: **All apps** (every person's apps, with a Stop button that tells the owner an admin stopped it), **Usage** (app-hours by person or group over 7 or 30 days), **Backups** and **Storage**.

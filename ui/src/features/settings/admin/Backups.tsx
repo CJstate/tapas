@@ -343,7 +343,7 @@ function Volumes({ b }: { b: BucketState }) {
   )
 }
 
-/** The backups under Settings, Storage: database backups, home folder backups, restore. */
+/** Settings, Backups: database backups, home folder backups, restore. */
 export function Backups() {
   const q = useBackups()
   const now = useBackUpNow()
@@ -358,7 +358,7 @@ export function Backups() {
   return (
     <>
       {waiting.length > 0 && (
-        <section className="section" aria-labelledby={ids.held}>
+        <section className="section-sm" aria-labelledby={ids.held}>
           <PartTitle part="restore" id={ids.held}>
             Restored apps
           </PartTitle>
@@ -373,7 +373,7 @@ export function Backups() {
         </section>
       )}
       {bucket && (
-        <section className="section" aria-labelledby={ids.full}>
+        <section className={waiting.length > 0 ? 'section' : 'section-sm'} aria-labelledby={ids.full}>
           <div className="section-head">
             <PartTitle part="everything" id={ids.full}>
               Everything
@@ -384,7 +384,7 @@ export function Backups() {
           <Volumes b={bucket} />
         </section>
       )}
-      <section className="section" aria-labelledby={ids.db}>
+      <section className={waiting.length > 0 || bucket ? 'section' : 'section-sm'} aria-labelledby={ids.db}>
         <div className="section-head">
           <PartTitle part="database" id={ids.db}>
             Database

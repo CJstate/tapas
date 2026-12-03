@@ -42,21 +42,12 @@ function api(body: object) {
 }
 
 describe('Storage settings', () => {
-  it('holds the backups too, and the old Backups address leads there', async () => {
-    api({ summary, rows: facts })
-    renderApp('/settings/backups')
-    expect(await screen.findByText(summary)).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Storage' }).getAttribute('aria-current')).toBe('page')
-    expect(screen.queryByRole('link', { name: 'Backups' })).toBeNull()
-  })
-
   it('is one line and nothing else when nothing needs attention', async () => {
     api({ summary, rows: facts })
     renderApp('/settings/storage')
     expect(await screen.findByText(summary)).toBeTruthy()
     expect(screen.queryByText('Title of home')).toBeNull()
-    const report = screen.getByRole('region', { name: 'Where files are' })
-    expect(report.querySelector('.banner, .card')).toBeNull()
+    expect(document.querySelector('.banner, .card')).toBeNull()
     expect(screen.queryByRole('button', { name: /Details/ })).toBeNull()
   })
 
@@ -77,9 +68,8 @@ describe('Storage settings', () => {
     api({ summary, rows: [failed] })
     renderApp('/settings/storage')
     await screen.findByText('The shared storage test failed')
-    const report = screen.getByRole('region', { name: 'Where files are' })
-    expect(within(report).queryByRole('button', { name: /Verify|Schedule/ })).toBeNull()
-    expect(report.querySelector('input')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Verify|Schedule/ })).toBeNull()
+    expect(document.querySelector('input')).toBeNull()
   })
 
   it('is a section of Settings, and the old address leads there', async () => {

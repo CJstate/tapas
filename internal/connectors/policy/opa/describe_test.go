@@ -1,6 +1,7 @@
 package opa_test
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -170,5 +171,33 @@ require_approval contains rego.metadata.rule() if {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("layout = %+v", got)
+	}
+}
+
+// Writing a rule up only shows it: a rule the write-up cannot read is
+// listed without its checks, and the rules still load and decide.
+func TestARuleThatCannotBeWrittenUpStillLoadsAndDecides(t *testing.T) {
+	opa.SetDescribeRuleHook(t.Cleanup, func(title string) {
+		if title == "Only recruiting uses Greenhouse" {
+			panic("cannot read this rule")
+		}
+	})
+	e := loaded(t, map[string]string{"greenhouse.rego": recruitingOnly, "email.rego": emailApproval})
+	rs := e.Rules()
+	if len(rs.Rules) != 2 {
+		t.Fatalf("rules = %+v", rs.Rules)
+	}
+	email, gh := rs.Rules[0], rs.Rules[1]
+	if gh.ID != "greenhouse.rego:6" || gh.Title != "Only recruiting uses Greenhouse" || gh.Effect != policy.Deny || gh.Conditions != nil || gh.Source != "" {
+		t.Errorf("the rule that could not be written up = %+v", gh)
+	}
+	if len(email.Conditions) != 3 {
+		t.Errorf("the other rule = %+v", email)
+	}
+	if d := check(t, e, input("ana", nil, "greenhouse", "x")); d.Effect != policy.Deny || !reflect.DeepEqual(d.RuleIDs, []string{"greenhouse.rego:6"}) {
+		t.Errorf("decision = %+v", d)
+	}
+	if _, err := e.Trace(ctx, input("ana", nil, "greenhouse", "x"), "greenhouse.rego:6"); !errors.Is(err, policy.ErrNoRule) {
+		t.Errorf("trace of it: %v", err)
 	}
 }

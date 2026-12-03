@@ -2,6 +2,7 @@ package opa
 
 import (
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -37,27 +38,51 @@ func describe(files []ruleFile, modules map[string]*ast.Module) ([]policy.Rule, 
 			if !ok || len(r.Head.Ref()) != 1 {
 				continue
 			}
-			a := ruleAnnotation(r)
-			pr := policy.Rule{
-				ID: fmt.Sprintf("%s:%d", f.name, r.Location.Row), Package: pkg, Effect: policy.Effect(effect),
-				File: f.name, Line: r.Location.Row, Source: ruleSource(lines, r, a),
-			}
-			if a != nil {
-				pr.Title, pr.Description = a.Title, a.Description
-			}
-			pr.Connectors, pr.Tools = about(m, r)
-			traces[pr.ID] = traceable{pkg: m.Package.Copy(), imports: copyImports(m.Imports), body: r.Body.Copy(), byBody: customWhen(a) == nil}
-			if when := customWhen(a); when != nil {
-				pr.Conditions = when
-			} else {
-				for _, e := range r.Body {
-					pr.Conditions = append(pr.Conditions, condition(m, e))
-				}
+			pr, t, ok := describeRule(f.name, lines, pkg, m, r, policy.Effect(effect))
+			if ok {
+				traces[pr.ID] = t
 			}
 			out = append(out, pr)
 		}
 	}
 	return out, traces
+}
+
+// describeRuleHook, when set (in tests), runs first in describeRule.
+var describeRuleHook func(*ast.Rule)
+
+// describeRule is one rule written up for admins, and what tracing it
+// needs. The write-up only shows the rule, so it must never stop the rules
+// from loading: a rule it cannot read (a panic) is logged and kept with its
+// METADATA alone, no checks and no trace (ok false).
+func describeRule(file string, lines []string, pkg string, m *ast.Module, r *ast.Rule, effect policy.Effect) (pr policy.Rule, t traceable, ok bool) {
+	pr = policy.Rule{ID: fmt.Sprintf("%s:%d", file, r.Location.Row), Package: pkg, Effect: effect, File: file, Line: r.Location.Row}
+	a := ruleAnnotation(r)
+	if a != nil {
+		pr.Title, pr.Description = a.Title, a.Description
+	}
+	base := pr
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("connector policy rule could not be written up for Settings; it is listed without its checks", "rule", base.ID, "panic", p)
+			pr, t, ok = base, traceable{}, false
+		}
+	}()
+	if describeRuleHook != nil {
+		describeRuleHook(r)
+	}
+	pr.Source = ruleSource(lines, r, a)
+	pr.Connectors, pr.Tools = about(m, r)
+	when := customWhen(a)
+	if when != nil {
+		pr.Conditions = when
+	} else {
+		for _, e := range r.Body {
+			pr.Conditions = append(pr.Conditions, condition(m, e))
+		}
+	}
+	t = traceable{pkg: m.Package.Copy(), imports: copyImports(m.Imports), body: r.Body.Copy(), byBody: when == nil}
+	return pr, t, true
 }
 
 func copyImports(in []*ast.Import) []*ast.Import {

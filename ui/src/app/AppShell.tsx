@@ -93,7 +93,6 @@ export function AppShell() {
             <UserMenu
               name={name}
               detail={detail}
-              picture={me.picture}
               onSignOut={() => logout.mutate(undefined, { onSettled: () => navigate('/login?signedOut=1') })}
             />
           )}

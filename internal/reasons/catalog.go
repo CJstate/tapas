@@ -184,6 +184,7 @@ const (
 	HomeModeMismatch             Code = "HomeModeMismatch"
 	MigrationFailed              Code = "MigrationFailed"
 	ScratchFull                  Code = "ScratchFull"
+	EnvsFull                     Code = "EnvsFull"
 
 	// SupplementalGroupsPolicyNotSupported is the reason a node gives when it
 	// cannot enforce the group list of a pod that mounts group folders.
@@ -788,6 +789,11 @@ var catalog = []Reason{
 		Todo:  "Clean up large temporary files or packages, then press Restart.",
 		Blame: "Your app: it used more temporary space than the limit.",
 		Who:   "You. Cluster admins can raise the limit.", Blamed: PartyUser},
+	{Code: EnvsFull, Title: "The environment is bigger than the space for environments",
+		What:  "Installing this app's environment needs more room than the cluster gives each app for environments, so the machine stopped it. Your files are not affected.",
+		Todo:  "Restarting will not help. Ask a cluster admin to raise config.environments.node.sizeLimit, or pick a smaller environment.",
+		Blame: "The platform: the space for environments is smaller than this environment. Not your app.",
+		Who:   "Cluster admins.", Blamed: PartyPlatform},
 	{Code: SupplementalGroupsPolicyNotSupported, Title: "This machine cannot start apps with group folders",
 		What:  "Your apps mount shared group folders, and the machine they were placed on cannot enforce the group list that keeps those folders private.",
 		Todo:  "Ask a cluster admin to upgrade the machines or leave group folders off.",

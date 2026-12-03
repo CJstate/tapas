@@ -21,7 +21,7 @@ JupyterLab is the exception to "first match wins" for a Nebi environment: it ser
 
 ## Install once, reuse after
 
-On the first start, a short step before the app installs the environment exactly as its lockfile says (`pixi install --frozen`, no solving) into your home folder, under `~/.javo/envs/<hash of pixi.toml and pixi.lock>`, with pixi's download cache in `~/.javo/pixi-cache`. Every later start of any app or job with the same two files reuses it, so only the first start waits for downloads. An install that did not finish is cleared and done again on the next start.
+By default (`home`; see [Where environments live](#where-environments-live)), on the first start, a short step before the app installs the environment exactly as its lockfile says (`pixi install --frozen`, no solving) into your home folder, under `~/.javo/envs/<hash of pixi.toml and pixi.lock>`, with pixi's download cache in `~/.javo/pixi-cache`. Every later start of any app or job with the same two files reuses it, so only the first start waits for downloads. An install that did not finish is cleared and done again on the next start.
 
 The app's start-up log says which it did, for example `Installing the template's environment into ... (once for these files)` or `Using the repository's pixi.lock, installed before in ...`.
 
@@ -30,6 +30,19 @@ Inside the app, the environment is activated: its `bin` folder comes first on `P
 :::note
 A first start needs internet access from the pod: packages come from conda.anaconda.org, and for a few packages from pypi.org, registry.npmjs.org or pkg.julialang.org.
 :::
+
+Your administrator may have set up a package mirror in the cluster, so installs can come from there instead of conda.anaconda.org. There is nothing for you to do; see [Package mirror](/admin/environments-mirror/).
+
+## Where environments live
+
+Your administrator chooses where environments are installed (`config.environments.location`).
+
+- **`home`** (the default): in your home folder, as above. They survive restarts and are installed once.
+- **`node`**: on a volume on the node the app runs on, under `/opt/envs` (the cache is on the same volume, out of the app's sight). Local disk is fast and puts no load on the home volume, but the volume lasts only as long as the pod, so every start installs the environment again, and the start takes as long as the downloads. The volume has a size limit (`config.environments.node.sizeLimit`, 8Gi by default), which counts inside `config.storage.scratch.diskLimit`: it must hold the scratch, `/tmp` and environments limits together, or the controller does not start.
+
+In both places the environment is read-only for coding agents locked in with Landlock: they can run what is installed, never change it.
+
+After an administrator switches from `home` to `node`, running apps keep their old layout until their next start. The `~/.javo/envs` and `~/.javo/pixi-cache` folders stay in your home and take up space that nothing uses any more. Delete them when you no longer need them, for example from a terminal in an app: `rm -rf ~/.javo/envs ~/.javo/pixi-cache`. Do this only after every app has restarted, because an app still running in the old layout uses them. Switching back to `home` installs again into the home on the next start.
 
 ## Bring your own lockfile
 
@@ -51,7 +64,7 @@ Then run `pixi lock` and commit `pixi.lock` too. Things to know:
 
 - The lockfile replaces the template's environment, so it must bring the program the template starts (here `streamlit`). Before the app starts, the install step checks that it does; if not, the app stops with **Environment lacks the program** and the sentence `The repository's pixi.lock has no streamlit. Add streamlit to it, or remove pixi.toml and pixi.lock from the repository.`
 - The lockfile is installed as it is, so it needs the cluster's platform: `linux-64` (or `linux-aarch64` on Arm machines).
-- A new commit with a changed lockfile installs a new environment on the next start; an unchanged one reuses the installed one.
+- A new commit with a changed lockfile installs a new environment on the next start; with `home`, an unchanged one reuses the installed one; with `node` every start installs again.
 
 ## Nebi environments
 
@@ -71,7 +84,7 @@ An environment with no kernel still installs, JupyterLab starts with its default
 ## Previews and jobs
 
 - A [pull request preview](/using/previews/) runs in its parent's environment. Its home is scratch space, so it installs at every start.
-- Jobs install their environment the same way before each run, and reuse an installed one.
+- Jobs install their environment the same way before each run, and reuse an installed one (with `home`; with `node` each run installs it again).
 
 ## When it fails
 

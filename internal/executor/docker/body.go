@@ -157,6 +157,11 @@ func confined(s workload.Spec, unit, runtime string) (Body, error) {
 	if _, err := base(s.Ref); err != nil {
 		return Body{}, err
 	}
+	for _, v := range s.Volumes {
+		if v.ConfigMap != nil {
+			return Body{}, fmt.Errorf("volume %q: a ConfigMap exists only on Kubernetes", v.Name)
+		}
+	}
 	u := s.User
 	if u.UID <= 0 || u.GID < 0 {
 		return Body{}, fmt.Errorf("a workload runs as a uid above 0 and a gid of 0 or above, not as %d:%d", u.UID, u.GID)

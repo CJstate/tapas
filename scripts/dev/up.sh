@@ -274,11 +274,11 @@ for _ in $(seq 1 90); do
   # The probe runs in whichever pod leads: the one javo pod, or one of the controllers.
   state="$(kc -n "$ns" logs -l app.kubernetes.io/instance=javo,app.kubernetes.io/name=javo \
     --all-containers --tail=-1 2>/dev/null | grep -F 'NetworkPolicy probe' | tail -n 1 || true)"
-  case "$state" in *'state=Enforced'*) break ;; esac
+  case "$state" in *'state=Enforced'* | *'"state":"Enforced"'*) break ;; esac
   sleep 2
 done
 echo "networkPolicy: ${state:-not probed yet}"
-case "$state" in *'state=Enforced'*) ;; *) echo "NetworkPolicy probe did not report Enforced" >&2; exit 1 ;; esac
+case "$state" in *'state=Enforced'* | *'"state":"Enforced"'*) ;; *) echo "NetworkPolicy probe did not report Enforced" >&2; exit 1 ;; esac
 
 echo
 echo "Open $ui_url (apps are served on http://$apps_host; $provider cluster $cluster, ready in $SECONDS s)"

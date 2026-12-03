@@ -156,6 +156,34 @@ func TestPrepareMakesTheWorkloadsVolumesAndMissingFolders(t *testing.T) {
 	}
 }
 
+// A sandbox made again (Tapas restarted while the workload ran) finds the
+// volumes of the earlier one: they go before the new ones are made, so a
+// step that copies into one finds it empty, as a Pod's emptyDir is.
+func TestPrepareRemovesTheVolumesAnEarlierSandboxLeft(t *testing.T) {
+	h := &host{}
+	c := fake(t, h.ServeHTTP)
+	if err := Prepare(context.Background(), c, spec(), "registry.example.com/javo/javo:1"); err != nil {
+		t.Fatal(err)
+	}
+	if lists := h.did("GET /volumes?"); len(lists) != 1 || !strings.Contains(lists[0], "javo.ends-with-workload%3Dtrue") {
+		t.Errorf("volume list = %v", lists)
+	}
+	deleted := strings.Join(h.did("DELETE /volumes/"), "|")
+	if deleted != "DELETE /volumes/javo-javo-alice.notebook.scratch" {
+		t.Fatalf("deletes = %q", deleted)
+	}
+	// The removal comes before the volume is made again.
+	var order []string
+	for _, call := range h.all() {
+		if strings.HasPrefix(call, "DELETE /volumes/") || strings.HasPrefix(call, "POST /volumes/create") {
+			order = append(order, call)
+		}
+	}
+	if len(order) < 2 || order[0] != "DELETE /volumes/javo-javo-alice.notebook.scratch" || !strings.HasPrefix(order[1], "POST /volumes/create") {
+		t.Errorf("order = %q", order)
+	}
+}
+
 func TestPrepareRefusesStorageThatIsNotJavos(t *testing.T) {
 	h := &host{foreign: map[string]bool{"home-alice": true}}
 	c := fake(t, h.ServeHTTP)

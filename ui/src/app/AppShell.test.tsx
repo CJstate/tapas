@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
-import { applyBrand } from '../lib/brand'
 import { AppShell } from './AppShell'
 import { makeQueryClient } from '../lib/queries'
 import { mockApi } from '../test/api'
@@ -45,7 +44,7 @@ describe('AppShell', () => {
     expect(screen.getByText('New app placeholder')).toBeTruthy()
   })
 
-  it('shows a slim header on Home, the chat: New chat and the profile menu, no palette or New app', () => {
+  it('shows a slim header on Home, the chat: New chat, no New app or theme switch', () => {
     setup('/')
     expect(screen.getByRole('link', { name: 'New chat' }).getAttribute('href')).toBe('/')
     expect(screen.queryByRole('button', { name: 'New app' })).toBeNull()
@@ -126,12 +125,6 @@ describe('AppShell', () => {
     expect(version.getAttribute('href')).toBe(`https://github.com/nebari-dev/tapas/commit/${sha}`)
   })
 
-  it('goes home from the logo and product name', async () => {
-    setup('/apps')
-    await userEvent.click(screen.getByRole('link', { name: 'Tapas home' }))
-    expect(screen.getByText('Home placeholder')).toBeTruthy()
-  })
-
   it('opens the navigation from the menu button on small screens and closes it after a choice', async () => {
     setup('/')
     const menu = screen.getByRole('button', { name: 'Open menu' })
@@ -162,21 +155,33 @@ describe('AppShell', () => {
     expect(screen.queryByRole('link', { name: 'Storage' })).toBeNull()
   })
 
-  it('shows the Tapas name and mark without branding', () => {
-    setup()
-    const home = screen.getByRole('link', { name: 'Tapas home' })
-    expect(within(home).getByText('Tapas')).toBeTruthy()
-    expect(home.querySelector('svg.brand-mark')).toBeTruthy()
-    expect(home.querySelector('img')).toBeNull()
+  it('shows the person at the top of the sidebar, with their username under the name', async () => {
+    setup('/apps')
+    const account = await screen.findByRole('button', { name: 'Account: Alice' })
+    expect(screen.getByRole('complementary').contains(account)).toBe(true)
+    expect(account.textContent).toContain('alice')
+    expect(screen.getByRole('banner').contains(account)).toBe(false)
   })
 
-  it('shows the configured name and logo in the sidebar', () => {
-    applyBrand({ name: 'Acme Lab', logoLight: '/branding/logo-light?v=1', logoDark: 'https://cdn.example.com/dark.svg' })
-    setup()
-    const home = screen.getByRole('link', { name: 'Acme Lab home' })
-    expect(within(home).getByText('Acme Lab')).toBeTruthy()
-    expect(home.querySelector('svg.brand-mark')).toBeNull()
-    const srcs = [...home.querySelectorAll('img')].map((i) => i.getAttribute('src'))
-    expect(srcs).toEqual(['/branding/logo-light?v=1', 'https://cdn.example.com/dark.svg'])
+  it('puts Home and Search first, then a divider, then the section links', () => {
+    setup('/apps')
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    const order = [...nav.querySelectorAll('a, button, hr')].map((el) => el.getAttribute('aria-label') ?? el.tagName)
+    expect(order.slice(0, 4)).toEqual(['Home', 'Search', 'HR', 'Apps'])
+  })
+
+  it('opens the search palette from the sidebar and shows its shortcut', async () => {
+    setup('/apps')
+    const search = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('button', { name: 'Search' })
+    expect(search.getAttribute('aria-keyshortcuts')).toBe('Meta+K Control+K')
+    await userEvent.click(search)
+    expect(await screen.findByRole('dialog', { name: 'Search and commands' })).toBeTruthy()
+  })
+
+  it('keeps the account and Search reachable by name when collapsed', async () => {
+    setup('/apps')
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    expect(await screen.findByRole('button', { name: 'Account: Alice' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy()
   })
 })

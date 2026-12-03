@@ -120,6 +120,28 @@ require_approval contains rego.metadata.rule() if {
 
 Tapas applies a plan only for the person it was proposed for, after they approve it in the browser, so `input.approval.by` is always `input.who.person`.
 
+### How a rule shows in Settings
+
+Platform admins see every loaded rule under **Settings > Policies**: its title, description, connectors, effect ("Needs approval" or "Blocked") and file. A rule's page shows its checks as a flow, one step per line of the rule's body, then what the rule does, with the rule's Rego below.
+
+Tapas puts the usual checks in words: the connector, tool, tool mode, person or agent compared to a value; the connector or tool in a set (a set written in the rule or a constant of the package, such as `send` above); the person in a group or not; and whether the call is approved. Any other line shows as its Rego. To word a rule's checks yourself, list them under `custom.when` in its METADATA; they take the place of the steps Tapas reads off the body:
+
+```rego
+# METADATA
+# title: Large Drive uploads need approval
+# description: Big files leave the company, so a person approves each one.
+# custom:
+#   when:
+#     - The connector is Google Drive
+#     - The file is over 10 MB
+require_approval contains rego.metadata.rule() if {
+	input.where.connector == "drive"
+	input.what.arguments.size > 10000000
+}
+```
+
+**Try a call**, on a rule's page under its flow, asks the loaded rules about a call (a connector, a tool, its mode, the person's groups, and whether it is approved). The flow traces the call through the rule: each check that held lights up, the first that did not takes its "no" branch, and the checks after it fade. Below it are what all the loaded rules decide for the call and the rules that decided it, since another rule can block a call this one would hold. Nothing is sent to the connector and nothing is recorded. The page also says when no rules have loaded, or when a newer version of the files did not load and the older rules still apply, with the error.
+
 ## Testing rules
 
 Test the rules with the OPA CLI, pinned to the version Tapas embeds, **v1.22.4**, so both read the rules the same way. Put tests in files ending in `_test.rego` next to the rules: Tapas skips those files when it loads the rules.

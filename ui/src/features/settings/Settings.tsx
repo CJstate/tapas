@@ -313,6 +313,7 @@ const ADMIN: { to: string; label: string; icon: Part }[] = [
   { to: 'ai', label: 'AI', icon: 'ai' },
   { to: 'agents', label: 'Agents', icon: 'trust' },
   { to: 'connectors', label: 'Connectors', icon: 'connectors' },
+  { to: 'policies', label: 'Policies', icon: 'policies' },
 ]
 
 /** Settings: API tokens and secrets, and for platform admins the admin pages beside them. */

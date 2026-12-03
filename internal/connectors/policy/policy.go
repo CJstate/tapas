@@ -93,11 +93,13 @@ type Approval struct {
 
 // Decision is a checker's answer. Reason is shown to the person on a deny.
 // Rules are the titles of the rules that decided it, and Revision the rule
-// set's, for the audit log.
+// set's, for the audit log. RuleIDs are the same rules' ids in the
+// Describer's RuleSet, in the same order, when the checker has them.
 type Decision struct {
 	Effect   Effect
 	Reason   string
 	Rules    []string
+	RuleIDs  []string
 	Revision string
 }
 

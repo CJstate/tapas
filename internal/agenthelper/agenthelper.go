@@ -4,10 +4,11 @@
 // agent calls the helper without credentials (javo-api on a unix socket, the
 // agent's model client on a local TCP address); the helper drops whatever
 // credentials the request carries and adds its own. It reaches only the
-// Tapas API (paths under /api/), the gateway's Frames endpoint (exactly
-// FramesPath, sent to frames.Route with the API token) and the model's base
-// URL (under ModelPrefix), nothing else, so it is no open proxy. It logs each
-// request's method and path, never a header or a body.
+// Tapas API (paths under /api/, and MCPPath, where the agent finds its
+// owner's connectors), the gateway's Frames endpoint (exactly FramesPath,
+// sent to frames.Route with the API token) and the model's base URL (under
+// ModelPrefix), nothing else, so it is no open proxy. It logs each request's
+// method and path, never a header or a body.
 package agenthelper
 
 import (
@@ -35,6 +36,9 @@ const ModelPrefix = "/model"
 const FramesPath = "/frames"
 
 const apiPrefix = "/api/"
+
+// MCPPath is the gateway's MCP endpoint, served with the app's token.
+const MCPPath = "/mcp"
 
 // Config is what the helper forwards to and with which credentials.
 type Config struct {
@@ -122,7 +126,7 @@ func (c Config) routeOf(p string) (route, bool) {
 		}
 	}
 	switch {
-	case c.Token != "" && strings.HasPrefix(p, apiPrefix):
+	case c.Token != "" && (strings.HasPrefix(p, apiPrefix) || p == MCPPath):
 		return route{target: origin(c.API), key: c.Token, path: p}, true
 	case c.Token != "" && p == FramesPath:
 		return route{target: origin(c.API), key: c.Token, path: frames.Route}, true

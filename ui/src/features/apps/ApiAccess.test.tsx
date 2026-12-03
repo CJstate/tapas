@@ -2,11 +2,12 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { location, mockApi, renderApp } from '../../test/api'
+import { DEFAULT_BRAND } from '../../lib/brand'
 import { agentTemplate, allReady, me, stepsAt, templates, ws } from '../../test/fixtures'
 
 afterEach(() => vi.unstubAllGlobals())
 
-const HELP = 'Gives the app JAVO_URL and JAVO_TOKEN so it can call the Tapas API as you.'
+const HELP = `Gives the app JAVO_URL and JAVO_TOKEN so it can call the ${DEFAULT_BRAND.name} API as you.`
 const ACTS = 'This app can call the API as you. Anyone you share it with can make it act as you.'
 
 describe('New app API access', () => {

@@ -4586,6 +4586,56 @@ export type ListChatConversationsResponses = {
 
 export type ListChatConversationsResponse = ListChatConversationsResponses[keyof ListChatConversationsResponses];
 
+export type DeleteChatConversationData = {
+    body?: never;
+    path: {
+        /**
+         * The conversation's id: a UUID in lower case. A new id starts a new conversation.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/chat/conversations/{id}';
+};
+
+export type DeleteChatConversationErrors = {
+    /**
+     * Forbidden
+     */
+    403: ErrorModel;
+    /**
+     * Not Found
+     */
+    404: ErrorModel;
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+    /**
+     * Bad Gateway
+     */
+    502: ErrorModel;
+};
+
+export type DeleteChatConversationError = DeleteChatConversationErrors[keyof DeleteChatConversationErrors];
+
+export type DeleteChatConversationResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteChatConversationResponse = DeleteChatConversationResponses[keyof DeleteChatConversationResponses];
+
 export type GetChatConversationData = {
     body?: never;
     path: {

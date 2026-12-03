@@ -24,6 +24,8 @@
   --hero-greet:#abc4fe; --hero-text:#ffffff;
   --hero-shade:linear-gradient(to top right,rgba(0,0,0,.55),rgba(0,0,0,.18) 45%,transparent 70%);
   --tile-border:#e3e7f1;
+  /* The icons of the chat's prompt suggestions. */
+  --tone-blue:#4d75fe; --tone-amber:#faa944; --tone-green:#34d399; --tone-navy:#022791;
   --starter-violet:#e9e7ff; --starter-violet-soft:#f7f6ff; --starter-violet-ink:#5c4fc5; --starter-violet-line:#b7b1dc;
   --starter-green:#e0f1ea; --starter-green-ink:#28725f; --starter-green-line:#a0ccba;
   /* Ink fills primary controls (bg/brand). It follows the accent, so a runtime accent from /api/branding recolors them too. */
@@ -62,6 +64,7 @@
   --hero-greet:#abc4fe; --hero-text:#ffffff;
   --hero-shade:linear-gradient(to top right,rgba(0,0,0,.55),rgba(0,0,0,.18) 45%,transparent 70%);
   --tile-border:var(--border);
+  --tone-blue:#4d75fe; --tone-amber:#faa944; --tone-green:#34d399; --tone-navy:#9db3ff;
   --starter-violet:#211c47; --starter-violet-soft:#2b255c; --starter-violet-ink:#b3abff; --starter-violet-line:#5c4fc5;
   --starter-green:#0f2a22; --starter-green-ink:#7fd8b8; --starter-green-line:#2e6b58;
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#04060c; --key-hi:rgba(255,255,255,.05);
@@ -84,6 +87,7 @@
   --hero-greet:#abc4fe; --hero-text:#ffffff;
   --hero-shade:linear-gradient(to top right,rgba(0,0,0,.55),rgba(0,0,0,.18) 45%,transparent 70%);
   --tile-border:var(--border);
+  --tone-blue:#4d75fe; --tone-amber:#faa944; --tone-green:#34d399; --tone-navy:#9db3ff;
   --starter-violet:#211c47; --starter-violet-soft:#2b255c; --starter-violet-ink:#b3abff; --starter-violet-line:#5c4fc5;
   --starter-green:#0f2a22; --starter-green-ink:#7fd8b8; --starter-green-line:#2e6b58;
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#04060c; --key-hi:rgba(255,255,255,.05);

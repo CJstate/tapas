@@ -901,3 +901,79 @@ func TestHistoryWhileReplyingToARepeatedMessage(t *testing.T) {
 	stop := post(t, base+"/stop", "")
 	stop.Body.Close()
 }
+
+func del(t *testing.T, url string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodDelete, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+// Deleting a conversation stops its pi and removes its session file: it is
+// no longer listed, and asking for it again finds nothing.
+func TestDeleteRemovesTheConversation(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir(), reply: recordedReply(t, "stopped-reply.jsonl"), messages: getMessages(t, "reopen.jsonl")}
+	_, srv := newBridge(t, f, nil)
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"Write a 600 word essay"}`)
+	_, _ = readStream(t, resp.Body)
+	resp.Body.Close()
+	if _, ok := sessionFile(f.sessions, convID); !ok {
+		t.Fatal("pi saved no session")
+	}
+
+	gone := del(t, srv.URL+"/v1/conversations/"+convID)
+	gone.Body.Close()
+	if gone.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete: status %d", gone.StatusCode)
+	}
+	if _, ok := sessionFile(f.sessions, convID); ok {
+		t.Error("the session file is still there")
+	}
+	var list ConversationList
+	if code := get(t, srv.URL+"/v1/conversations", &list); code != http.StatusOK || len(list.Items) != 0 {
+		t.Errorf("list: status %d, %+v", code, list.Items)
+	}
+	if code := get(t, srv.URL+"/v1/conversations/"+convID, nil); code != http.StatusNotFound {
+		t.Errorf("get after delete: status %d", code)
+	}
+	again := del(t, srv.URL+"/v1/conversations/"+convID)
+	if again.StatusCode != http.StatusNotFound || errorCode(t, again) != CodeNotFound {
+		t.Errorf("second delete: status %d", again.StatusCode)
+	}
+	bad := del(t, srv.URL+"/v1/conversations/not-an-id")
+	bad.Body.Close()
+	if bad.StatusCode != http.StatusNotFound {
+		t.Errorf("bad id: status %d", bad.StatusCode)
+	}
+}
+
+// A conversation pi is replying in is not deleted: the reply is stopped first.
+func TestDeleteRefusesWhileReplying(t *testing.T) {
+	f := heldPi(t)
+	_, srv := newBridge(t, f, nil)
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"Write a 600 word essay"}`)
+	defer resp.Body.Close()
+	waitFor(t, func() bool { return replyingNow(t, srv.URL) == 1 })
+	busy := del(t, srv.URL+"/v1/conversations/"+convID)
+	if busy.StatusCode != http.StatusConflict || errorCode(t, busy) != CodeBusy {
+		t.Fatalf("delete while replying: status %d", busy.StatusCode)
+	}
+	stop := post(t, srv.URL+"/v1/conversations/"+convID+"/stop", "")
+	stop.Body.Close()
+	_, _ = readStream(t, resp.Body)
+	waitFor(t, func() bool { return replyingNow(t, srv.URL) == 0 })
+	if _, ok := sessionFile(f.sessions, convID); !ok {
+		t.Fatal("pi saved no session")
+	}
+	gone := del(t, srv.URL+"/v1/conversations/"+convID)
+	gone.Body.Close()
+	if gone.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete after stop: status %d", gone.StatusCode)
+	}
+}

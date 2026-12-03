@@ -496,13 +496,14 @@ const hsts = "max-age=31536000"
 
 // gatewayHeaders are set on every answer of the gateway itself (not an
 // app's): no sniffing, no referrer to other origins, a browsing context of
-// its own, framing by the same origin only, and no powerful features.
+// its own, framing by the same origin only, and no powerful features but
+// the microphone, for the chat's voice input, on the UI's own origin only.
 var gatewayHeaders = map[string]string{
 	"X-Content-Type-Options":     "nosniff",
 	"Referrer-Policy":            "same-origin",
 	"Cross-Origin-Opener-Policy": "same-origin",
 	"X-Frame-Options":            "SAMEORIGIN",
-	"Permissions-Policy":         "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+	"Permissions-Policy":         "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

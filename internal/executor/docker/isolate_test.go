@@ -140,6 +140,39 @@ func TestANetworkThatIsNotJavosIsLeftAlone(t *testing.T) {
 	}
 }
 
+// A new gateway container is put back on the networks of the workloads an
+// earlier one left running, and on no network that is not isolated or not
+// Tapas's.
+func TestRejoinPutsANewGatewayBackOnTheNetworks(t *testing.T) {
+	isolated := func(name string, members map[string]any, labels map[string]string) map[string]any {
+		return map[string]any{
+			"Name": name, "Id": "id-" + name, "Driver": "bridge", "Internal": true, "EnableIPv6": false,
+			"Options": map[string]string{gatewayMode: "isolated"}, "Labels": labels, "Containers": members,
+		}
+	}
+	ours := map[string]string{LabelManaged: "true"}
+	d := &networks{have: map[string]map[string]any{
+		"left":    isolated("left", map[string]any{"id-app": map[string]string{"Name": "app"}}, ours),
+		"joined":  isolated("joined", map[string]any{"id-old": map[string]string{"Name": "javo-gateway"}}, ours),
+		"foreign": isolated("foreign", map[string]any{}, map[string]string{}),
+		"open": {"Name": "open", "Id": "id-open", "Driver": "bridge", "Internal": false, "Labels": ours, "Containers": map[string]any{},
+			"IPAM": map[string]any{"Config": []map[string]string{{"Subnet": "172.30.0.0/16", "Gateway": "172.30.0.1"}}}},
+	}}
+	c := fake(t, d.ServeHTTP)
+	if err := Rejoin(context.Background(), c, "javo-gateway"); err != nil {
+		t.Fatal(err)
+	}
+	var connected []string
+	for _, call := range d.all() {
+		if strings.HasSuffix(call, "/connect") {
+			connected = append(connected, call)
+		}
+	}
+	if len(connected) != 1 || !strings.Contains(connected[0], "/networks/left/connect") {
+		t.Fatalf("connected %v, want only left", connected)
+	}
+}
+
 func TestReleaseRemovesTheNetworkAndToleratesNone(t *testing.T) {
 	d := &networks{have: map[string]map[string]any{}}
 	c := fake(t, d.ServeHTTP)

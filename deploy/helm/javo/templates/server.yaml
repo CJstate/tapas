@@ -112,6 +112,9 @@ spec:
             {{- with include "javo.brandingMount" . }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- with include "javo.connectorPolicyMount" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with include "javo.bucketMounts" . }}
             {{- . | nindent 12 }}
             {{- end }}
@@ -135,6 +138,9 @@ spec:
           configMap: {name: javo-builtin-templates}
         {{- include "javo.databaseVolumes" . | nindent 8 }}
         {{- with include "javo.brandingVolume" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with include "javo.connectorPolicyVolume" . }}
         {{- . | nindent 8 }}
         {{- end }}
         {{- with include "javo.bucketVolumes" . }}

@@ -287,6 +287,17 @@ const (
 	MsgSecretsHeldOwnerOnly   MessageCode = "SecretsHeldOwnerOnly"
 	MsgWorkloadTokenReadOnly  MessageCode = "WorkloadTokenReadOnly"
 	MsgFilesNotForAppTokens   MessageCode = "FilesNotForAppTokens"
+	MsgChatNotForAppTokens    MessageCode = "ChatNotForAppTokens"
+	MsgChatOff                MessageCode = "ChatOff"
+	MsgChatNoApp              MessageCode = "ChatNoApp"
+	MsgChatNotRunning         MessageCode = "ChatNotRunning"
+	MsgChatUnavailable        MessageCode = "ChatUnavailable"
+	MsgChatAppOutdated        MessageCode = "ChatAppOutdated"
+	MsgChatNotFound           MessageCode = "ChatNotFound"
+	MsgChatBusy               MessageCode = "ChatBusy"
+	MsgChatTooMany            MessageCode = "ChatTooMany"
+	MsgChatMessageInvalid     MessageCode = "ChatMessageInvalid" // arg: the most characters a message may have
+	MsgChatAppExists          MessageCode = "ChatAppExists"      // arg: the display name of the person's chat app
 	MsgAgentNeedsPerson       MessageCode = "AgentNeedsPerson"
 	MsgAgentBrowserOnly       MessageCode = "AgentBrowserOnly"
 	MsgAgentBaseURLInvalid    MessageCode = "AgentBaseURLInvalid"
@@ -330,6 +341,36 @@ const (
 	// Agent access (agentTokens): a person turning it off, and an admin's
 	// look-up, revoke and allow, all in the browser only.
 	MsgAgentAccessSessionOnly MessageCode = "AgentAccessSessionOnly"
+	// Connectors: MCP servers an admin adds and people connect their own
+	// accounts to (internal/connectors and its routes).
+	MsgConnectorNotFound            MessageCode = "ConnectorNotFound"
+	MsgConnectorsOff                MessageCode = "ConnectorsOff"
+	MsgConnectorSlugTaken           MessageCode = "ConnectorSlugTaken" // arg: the slug
+	MsgConnectorURLNotAllowed       MessageCode = "ConnectorURLNotAllowed"
+	MsgConnectorSecretForNewAddress MessageCode = "ConnectorSecretForNewAddress"
+	MsgConnectorNotConnected        MessageCode = "ConnectorNotConnected" // args: the connector's name, where to connect it
+	MsgConnectorSignInFailed        MessageCode = "ConnectorSignInFailed" // arg: the OAuth error code the vendor answered
+	MsgConnectorSignInExpired       MessageCode = "ConnectorSignInExpired"
+	MsgConnectorNeedsOAuthClient    MessageCode = "ConnectorNeedsOAuthClient"
+	MsgConnectorServerMoved         MessageCode = "ConnectorServerMoved"
+	MsgConnectorToolNotFound        MessageCode = "ConnectorToolNotFound"
+	MsgConnectorCallChanged         MessageCode = "ConnectorCallChanged"
+	MsgConnectorForAgents           MessageCode = "ConnectorForAgents"
+	MsgConnectorDeniedByPolicy      MessageCode = "ConnectorDeniedByPolicy" // arg: the policy's reason, a sentence without its full stop
+	MsgConnectorNotForAppTokens     MessageCode = "ConnectorNotForAppTokens"
+	MsgConnectorSessionOnly         MessageCode = "ConnectorSessionOnly"
+	MsgConnectorChangeSessionOnly   MessageCode = "ConnectorChangeSessionOnly"
+	MsgConnectorChanged             MessageCode = "ConnectorChanged"
+	MsgConnectorSlugInvalid         MessageCode = "ConnectorSlugInvalid"
+	MsgConnectorNameInvalid         MessageCode = "ConnectorNameInvalid"
+	MsgConnectorScopesInvalid       MessageCode = "ConnectorScopesInvalid"
+	MsgConnectorGroupsInvalid       MessageCode = "ConnectorGroupsInvalid"
+	MsgConnectorToolModesInvalid    MessageCode = "ConnectorToolModesInvalid"
+	MsgConnectorEndpointsPaired     MessageCode = "ConnectorEndpointsPaired"
+	MsgConnectorCatalogUnknown      MessageCode = "ConnectorCatalogUnknown"
+	MsgConnectorArgumentsInvalid    MessageCode = "ConnectorArgumentsInvalid"
+	MsgConnectorNoAnswer            MessageCode = "ConnectorNoAnswer"
+	MsgConnectorCallFailed          MessageCode = "ConnectorCallFailed"
 
 	// Environments picked from an environment manager (internal/ext/envsource).
 	MsgEnvironmentsOff        MessageCode = "EnvironmentsOff"
@@ -650,9 +691,49 @@ var messages = map[MessageCode]string{
 	MsgAgentPromptNotTaken:    "This kind of app takes no first prompt.",
 	MsgAgentNeedsPerson:       "A coding agent cannot do this itself: the app or job holds a secret, an API token or a Nebi token, belongs to someone else, or the change would give it one. Ask the person to do it in the browser, or propose it as a plan (POST /api/plans) for them to approve.",
 	MsgFilesNotForAppTokens:   "An app's or job's own API token cannot read or change files through the API. The app or job reads and writes its owner's home folder directly, as far as it is let into it.",
+	MsgChatNotForAppTokens:    "An app's or job's own API token cannot use chat. Chat is for the person, in the browser or with a personal API token.",
+	MsgChatOff:                "Chat is turned off on this platform.",
+	MsgChatNoApp:              "You have no chat app. Create one from the pi chat template, then try again.",
+	MsgChatNotRunning:         "Your chat app is not running. Start it, then try again.",
+	MsgChatUnavailable:        "Your chat app did not answer. Try again in a moment.",
+	MsgChatAppOutdated:        "Your chat app started before Tapas was updated and cannot do this yet. Stop and start it in Apps, then try again.",
+	MsgChatNotFound:           "There is no such conversation.",
+	MsgChatBusy:               "A reply is still streaming. Wait for it to finish, or stop it.",
+	MsgChatTooMany:            "Too many conversations are replying at once. Wait for one to finish, then try again.",
+	MsgChatMessageInvalid:     "Write a message of at most %d characters.",
+	MsgChatAppExists:          "You already have a chat app, %q. Chat uses it. To make a new one, delete it in Apps first.",
 	MsgWorkloadTokenReadOnly:  "An app's or job's own API token can read, start, stop and run, but cannot change files or create or change apps and jobs. Use the browser, or a personal token from Settings.",
 	MsgRewriteOwnerOnly:       "Only its owner can change what it runs: its command, image, port, file, engine or template. It runs in their home folder, so a change could read or rewrite their files. Ask the owner.",
 	MsgWebhookUnknown:         "This webhook was not made here. Set up the webhook again and paste the new address and secret into GitHub.",
+
+	MsgConnectorNotFound:            "No such connector, or you may not use it.",
+	MsgConnectorsOff:                "Connectors are off on this platform (connectors.enabled in the platform config).",
+	MsgConnectorSlugTaken:           "A connector called %s already exists. Pick another short name.",
+	MsgConnectorURLNotAllowed:       "Give an https address, such as https://mcp.example.org/mcp, without a user name, password or #fragment. Plain http only works for a host listed in connectors.internalHosts.",
+	MsgConnectorSecretForNewAddress: "The address, the OAuth endpoints, the client or the server's authorization server changed, so paste the client secret again. A stored secret is only sent where it was saved for.",
+	MsgConnectorNotConnected:        "You have not connected %s yet, or it needs connecting again. Connect it at %s.",
+	MsgConnectorSignInFailed:        "The sign-in at the vendor did not complete (%s). Try connecting again; if it keeps failing, ask your admin to check the connector's OAuth client.",
+	MsgConnectorSignInExpired:       "This sign-in has expired or was already used. Start connecting again.",
+	MsgConnectorNeedsOAuthClient:    "This connector needs an OAuth client: create one at the vendor with the redirect address shown here, then paste its client id and secret.",
+	MsgConnectorServerMoved:         "This connector's server now sends sign-ins to another authorization server, so nobody can connect it until an admin checks it and saves the connector again.",
+	MsgConnectorToolNotFound:        "No such tool.",
+	MsgConnectorCallChanged:         "The connector was changed after this was asked, so the call was not made. Ask again.",
+	MsgConnectorForAgents:           "Connector tools are called by agents, through Tapas's MCP endpoint, not from the browser.",
+	MsgConnectorDeniedByPolicy:      "Not allowed by the platform's policy: %s.",
+	MsgConnectorNotForAppTokens:     "An app's or job's own API token cannot use connectors, unless the app is your own coding agent. Use a personal token from Settings.",
+	MsgConnectorSessionOnly:         "Only a person signed in in the browser can connect or disconnect an account. No API token can.",
+	MsgConnectorChangeSessionOnly:   "Only a person signed in in the browser can add, change or remove a connector. No API token can.",
+	MsgConnectorChanged:             "Someone else saved this connector in the meantime. Reload it and make your change again.",
+	MsgConnectorSlugInvalid:         "Use 2 to 31 lowercase letters and digits, starting with a letter, such as slack.",
+	MsgConnectorNameInvalid:         "Name it in 1 to 100 characters.",
+	MsgConnectorScopesInvalid:       "List up to 50 scopes, each up to 200 characters without spaces.",
+	MsgConnectorGroupsInvalid:       "List up to 100 group names, or * for everyone, without empty entries.",
+	MsgConnectorToolModesInvalid:    "Set each tool to read, write or off, for up to 500 tools with names up to 128 characters.",
+	MsgConnectorEndpointsPaired:     "Give the authorize and token addresses together, or neither to discover them from the MCP server.",
+	MsgConnectorCatalogUnknown:      "There is no such entry in the catalogue.",
+	MsgConnectorArgumentsInvalid:    "Give the arguments as a JSON object of at most 64 KiB, each name once.",
+	MsgConnectorNoAnswer:            "The connector gave no answer.",
+	MsgConnectorCallFailed:          "The connector answered that the call failed.",
 
 	MsgEnvironmentsOff:        "Environments are not set up on this platform.",
 	MsgEnvironmentUnknown:     "That environment was not found: it is not yours or shared with you, or it has no version yet.",

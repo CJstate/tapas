@@ -30,10 +30,11 @@ describe('the Terminal entry', () => {
     expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0)
   })
 
-  it('is in the sidebar', async () => {
+  it('is not in the sidebar', async () => {
     mockApi({ 'GET /api/me': ME, 'GET /api/workspaces': { body: { items: [] } } })
     renderApp('/files')
-    expect(await screen.findByRole('link', { name: 'Terminal' })).toBeTruthy()
+    await screen.findByRole('navigation', { name: 'Main' })
+    expect(screen.queryByRole('link', { name: 'Terminal' })).toBeNull()
   })
 
   it('makes a terminal in the home folder the first time, then shows it', async () => {

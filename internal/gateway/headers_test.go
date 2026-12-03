@@ -26,7 +26,7 @@ func TestGatewayAnswersCarrySecurityHeaders(t *testing.T) {
 			"Referrer-Policy":            "same-origin",
 			"Cross-Origin-Opener-Policy": "same-origin",
 			"X-Frame-Options":            "SAMEORIGIN",
-			"Permissions-Policy":         "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+			"Permissions-Policy":         "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
 		} {
 			if got := w.Header().Get(k); got != want {
 				t.Errorf("%s: %s = %q, want %q", path, k, got, want)

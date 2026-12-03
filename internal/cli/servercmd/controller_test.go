@@ -5,8 +5,10 @@ import (
 	"testing"
 
 	"github.com/spf13/pflag"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/nebari-dev/javo/internal/config"
+	"github.com/nebari-dev/javo/internal/pixienv"
 )
 
 func TestPublicURLIsTheUIHostElseThePublicHost(t *testing.T) {
@@ -43,5 +45,35 @@ func TestEgressDenyDefaultsToCloudMetadataAndCanBeEmptied(t *testing.T) {
 	}
 	if got := parse("--egress-deny-cidrs="); len(got) != 0 {
 		t.Errorf("empty flag = %v, want none", got)
+	}
+}
+
+func TestEnvironmentOptionsFollowTheConfiguredLocation(t *testing.T) {
+	eight := resource.MustParse("8Gi")
+	for _, tc := range []struct {
+		name      string
+		cfg       config.EnvironmentsCfg
+		wantLimit *resource.Quantity
+		wantMir   pixienv.Mirror
+	}{
+		{"home keeps the environments in the home", config.EnvironmentsCfg{Location: config.EnvironmentsHome, Node: config.NodeEnvironments{SizeLimit: &eight}}, nil, pixienv.Mirror{}},
+		{"an unset location keeps them in the home", config.EnvironmentsCfg{}, nil, pixienv.Mirror{}},
+		{"node puts them on the node at the size limit", config.EnvironmentsCfg{Location: config.EnvironmentsNode, Node: config.NodeEnvironments{SizeLimit: &eight}}, &eight, pixienv.Mirror{}},
+		{"a mirror is passed through with its trust bundle", config.EnvironmentsCfg{Mirror: config.EnvironmentMirror{URL: "oci://m.ns.svc/x", TrustBundle: config.TrustBundle{ConfigMap: "cm", Key: "k"}}}, nil, pixienv.Mirror{URL: "oci://m.ns.svc/x", ConfigMap: "cm", Key: "k"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if m := environmentOptions(tc.cfg).Mirror; m != tc.wantMir {
+				t.Fatalf("Mirror = %+v, want %+v", m, tc.wantMir)
+			}
+			got := environmentOptions(tc.cfg).EnvsLimit
+			switch {
+			case tc.wantLimit == nil && got != nil:
+				t.Fatalf("EnvsLimit = %v, want nil", got)
+			case tc.wantLimit != nil && (got == nil || got.Cmp(*tc.wantLimit) != 0):
+				t.Fatalf("EnvsLimit = %v, want %v", got, tc.wantLimit)
+			case got != nil && got == tc.cfg.Node.SizeLimit:
+				t.Fatal("EnvsLimit shares the configured quantity, want a copy")
+			}
+		})
 	}
 }

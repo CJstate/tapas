@@ -5,7 +5,7 @@ import type { Workspace } from '../../api'
 import { problemText } from '../../lib/http'
 import { useSizes, useStartStop, useTemplateName } from '../../lib/queries'
 import { runsAt } from '../../lib/sizes'
-import { appLink, heldStep, pillStatus, problemNote, stopNote } from './status'
+import { heldStep, openLink, pillStatus, problemNote, stopNote } from './status'
 import { Button } from '../../components/Button'
 import { CardMark } from './CardThumb'
 import { EmptyState } from '../../components/EmptyState'
@@ -19,7 +19,7 @@ import { TrustBadge } from './Trust'
 /** Open, Start or Stop for one app, shared by its card and its table row. */
 export function RunActions({ ws }: { ws: Workspace }) {
   const act = useStartStop(ws.name)
-  const open = ws.phase === 'Running' ? appLink(ws.url) : undefined
+  const open = openLink(ws)
   // A restored app waits for an admin: it can neither start nor stop.
   if (heldStep(ws)) return null
   return (

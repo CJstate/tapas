@@ -1,132 +1,169 @@
-import { CircleAlert, Hourglass } from 'lucide-react'
+// Home: the person's daily brief. The date and the mark, the painting of the
+// day with a greeting, their most recently used apps, and starter ideas that
+// open the chat with a prompt to build one. "Your day" (meetings and runs) and
+// the weather come later.
 import { Link } from 'react-router'
-import { useAppsView, ViewSwitch } from '../apps/AppViews'
-import { AppsList, ShowFilter, useShowFilter } from '../apps/AppsFilter'
-import { Banner } from '../../components/Banner'
-import { Card } from '../../components/Card'
-import { More } from '../../components/More'
-import { ScrollBox } from '../../components/ScrollBox'
-import { SampleGallery } from '../templates/SampleGallery'
-import { PartTitle } from '../../components/Section'
-import { useFeatureAttention, features, type AttentionEntry } from '..'
-import { problemText } from '../../lib/http'
-import { useStorage, useTemplates, useWorkspaces } from '../../lib/queries'
-import { StorageNotices } from '../apps/StorageNotices'
-import { count } from '../../lib/plural'
-import { problemStep } from '../apps/status'
+import type { Workspace } from '../../api'
+import { BrandLogo } from '../../components/BrandLogo'
+import { KindLogo } from '../../components/KindLogo'
+import { useMe, useWorkspaces } from '../../lib/queries'
+import { usePicture } from '../apps/CardThumb'
+import { useChatStatus } from '../chat/queries'
+import { chatWithPrompt, greeting } from '../chat/shell'
+import { metPage, paintingOf } from './paintings'
+import { recentApps, usedLabel } from './recent'
+import { STARTERS, type Starter } from './starters'
 
-const SHOWN_ATTENTION = 2
-
-function AttentionItem({ item }: { item: AttentionEntry }) {
-  const Icon = item.failed ? CircleAlert : Hourglass
+/** The app's picture when it has one that loads, else its kind's logo on a quiet ground. */
+function AppPicture({ app }: { app: Workspace }) {
+  const [url, fail] = usePicture(app.thumbnail)
   return (
-    <Link to={item.to} className="attn-item">
-      <span className={`attn-ico ${item.failed ? 's-failed' : 's-pending'}`}>
-        <Icon size={17} aria-hidden="true" />
+    <div className="home-tile-pic" aria-hidden="true">
+      {url ? <img src={url} alt="" loading="lazy" decoding="async" onError={fail} /> : <KindLogo kind={app.kind} big />}
+    </div>
+  )
+}
+
+function RecentApp({ app }: { app: Workspace }) {
+  return (
+    <Link className="home-tile" to={`/apps/${encodeURIComponent(app.name)}`}>
+      <AppPicture app={app} />
+      <span className="home-tile-body">
+        <span className="home-tile-name">{app.displayName || app.name}</span>
+        <span className="home-tile-meta">{usedLabel(app.lastActiveAt)}</span>
       </span>
-      <span className="grow">
-        <span className="attn-name">{item.name}</span>
-        <span className="muted small block">{item.note}</span>
-      </span>
-      <span className="btn sm">{item.action}</span>
     </Link>
   )
 }
 
-export function Home() {
-  const apps = useWorkspaces()
-  const storage = useStorage()
-  const templates = useTemplates()
-  const { show, setShow, shared, sharedCount } = useShowFilter()
-  const list = apps.data ?? []
-  const total = (show === 'shared' ? 0 : list.length) + (show === 'mine' ? 0 : sharedCount)
-  const featureAttention = useFeatureAttention()
-  const attention: AttentionEntry[] = [
-    ...list
-      .filter((w) => problemStep(w))
-      .map((w) => ({
-        key: `app:${w.name}`,
-        to: `/apps/${encodeURIComponent(w.name)}`,
-        name: w.displayName,
-        note: problemStep(w)?.title,
-        failed: w.phase === 'Failed',
-        action: w.phase === 'Failed' ? 'See fix' : 'Details',
-      })),
-    ...featureAttention,
-  ]
-  const running = list.filter((w) => w.phase === 'Running').length
-  const [view, setView] = useAppsView()
-
+/** A starter's drawing: three board columns, or five bars of a chart. */
+function StarterPicture({ starter }: { starter: Starter }) {
   return (
-    <>
-      {/* The filter sits in the page head, above everything that comes and goes, so it never moves. */}
-      <div className="section-head page-head">
-        <h1>Home</h1>
-        <div className="right row">
-          <ShowFilter show={show} onChange={setShow} />
-          <ViewSwitch view={view} onChange={setView} />
-        </div>
-      </div>
-      <p className="sub">{apps.data ? `${running} ${running === 1 ? 'app' : 'apps'} running` : ' '}</p>
-      {apps.isError && (
-        <div className="section">
-          <Banner tone="err" title={problemText(apps.error)} />
-        </div>
-      )}
-
-      {!!storage.data?.notices?.length && (
-        <div className="section">
-          <StorageNotices notices={storage.data.notices} />
-        </div>
-      )}
-
-      {attention.length > 0 && (
-        <section className="section" aria-labelledby="attn-h">
-          <div className="section-head">
-            <PartTitle part="attention" id="attn-h">
-              Needs your attention
-            </PartTitle>
-            <span className="sub">
-              {attention.length} {attention.length === 1 ? 'item' : 'items'}
+    <div className={`home-tile-pic home-starter-pic ${starter.preview}`} aria-hidden="true">
+      <span className="home-starter-tag">{starter.tag}</span>
+      {starter.preview === 'board' ? (
+        <span className="home-board">
+          {[1, 2, 1].map((cards, i) => (
+            <span key={i} className="home-board-col">
+              {Array.from({ length: cards }, (_, j) => (
+                <span key={j} className="home-board-card" />
+              ))}
             </span>
-          </div>
-          <Card className="attn">
-            {attention.slice(0, SHOWN_ATTENTION).map((a) => (
-              <AttentionItem key={a.key} item={a} />
-            ))}
-            {attention.length > SHOWN_ATTENTION && (
-              <div className="attn-more">
-                <More closed={`Show ${count(attention.length - SHOWN_ATTENTION, 'more item')}`} open={`Hide ${count(attention.length - SHOWN_ATTENTION, 'item')}`}>
-                  {attention.slice(SHOWN_ATTENTION).map((a) => (
-                    <AttentionItem key={a.key} item={a} />
-                  ))}
-                </More>
-              </div>
-            )}
-          </Card>
-        </section>
+          ))}
+        </span>
+      ) : (
+        <span className="home-bars">
+          {[31, 45, 25, 54, 39].map((h, i) => (
+            <span key={i} className={i === 3 ? 'on' : undefined} style={{ height: h }} />
+          ))}
+        </span>
       )}
-
-      {apps.data && (
-        <section className="section" aria-labelledby="apps-h">
-          <div className="section-head">
-            <PartTitle part="apps" id="apps-h">
-              Apps
-            </PartTitle>
-            <span className="sub">{total}</span>
-          </div>
-          <ScrollBox label="All apps">
-            <AppsList mine={list} shared={shared} show={show} view={view} />
-          </ScrollBox>
-        </section>
-      )}
-
-      {features.flatMap((f) => f.homeSections ?? []).map((Section, i) => (
-        <Section key={i} />
-      ))}
-
-      <SampleGallery templates={templates.data ?? []} />
-
-    </>
+    </div>
   )
 }
+
+function StarterTile({ starter }: { starter: Starter }) {
+  return (
+    <Link className="home-tile" to={chatWithPrompt(starter.prompt)}>
+      <StarterPicture starter={starter} />
+      <span className="home-tile-body">
+        <span className="home-tile-name">{starter.title}</span>
+        <span className="home-tile-meta">Suggestion</span>
+      </span>
+    </Link>
+  )
+}
+
+function RecentApps() {
+  const apps = useWorkspaces().data
+  if (!apps) return <div className="home-recent-grid" aria-busy="true" />
+  const recent = recentApps(apps)
+  if (recent.length === 0) {
+    return (
+      <p className="home-empty">
+        No apps yet. <Link to="/apps/new">Make your first app</Link>.
+      </p>
+    )
+  }
+  return (
+    <ul className="home-recent-grid">
+      {recent.map((app) => (
+        <li key={app.name}>
+          <RecentApp app={app} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function Home() {
+  const me = useMe().data
+  // Starters open the chat: shown only to whoever has it.
+  const chat = useChatStatus().data?.enabled === true
+  const now = new Date()
+  const painting = paintingOf(now)
+  const first = me?.displayName?.split(' ')[0]
+  const weekday = now.toLocaleDateString(undefined, { weekday: 'long' })
+  const date = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+  return (
+    <div className="home">
+      <header className="home-head">
+        <span />
+        <span className="home-mark" aria-hidden="true">
+          <BrandLogo />
+        </span>
+        <time className="home-date" dateTime={now.toISOString().slice(0, 10)}>
+          {date}
+        </time>
+      </header>
+      <figure className="home-hero">
+        <div className="home-hero-art">
+          <img src={painting.src} alt="" decoding="async" />
+          <h1 className="home-hero-title">
+            <span className="home-weekday">{weekday}</span>{' '}
+            <span className="home-greet">{first ? `${greeting(now)}, ${first}` : greeting(now)}</span>
+          </h1>
+        </div>
+        <figcaption className="home-credit">
+          Today's picture: <a href={metPage(painting)} target="_blank" rel="noopener noreferrer">{painting.title}</a>
+          <br />
+          {painting.artist}, {painting.date}
+          <br />
+          The Met, Open Access
+        </figcaption>
+      </figure>
+      <section className="home-apps" aria-labelledby="home-apps-h">
+        <h2 id="home-apps-h" className="display home-sec-h">
+          Apps
+        </h2>
+        <div className={chat ? 'home-apps-cols' : 'home-apps-cols solo'}>
+          <section aria-labelledby="home-recent-h">
+            <div className="home-col-head">
+              <h3 id="home-recent-h">Your recent apps</h3>
+              <Link className="home-all" to="/apps">
+                View all
+              </Link>
+            </div>
+            <RecentApps />
+          </section>
+          {chat && (
+            <section aria-labelledby="home-build-h">
+              <div className="home-col-head">
+                <h3 id="home-build-h">Build a new app</h3>
+              </div>
+              <ul className="home-build-list">
+                {STARTERS.map((s) => (
+                  <li key={s.title}>
+                    <StarterTile starter={s} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+export default Home

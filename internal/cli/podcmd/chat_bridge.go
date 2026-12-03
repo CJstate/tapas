@@ -1,0 +1,51 @@
+package podcmd
+
+import (
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/nebari-dev/javo/internal/chatbridge"
+)
+
+// NewChatBridge serves chat with pi in a chat app's pod (internal/chatbridge):
+// it starts pi in RPC mode for each active conversation and serves the
+// gateway's /api/chat routes. Pi is found on PATH, so it runs in the
+// environment the command starts in (pod-user.sh activates the app's).
+func NewChatBridge() *cobra.Command {
+	var listen, dir, sessions, pi string
+	cmd := &cobra.Command{
+		Use:   "chat-bridge",
+		Short: "Serve chat with pi over HTTP (the chat app's server)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			if dir == "" {
+				dir = home
+			}
+			// In pi's own folder of the home, which a locked agent may write,
+			// whatever folder pi works in.
+			if sessions == "" {
+				sessions = filepath.Join(home, ".pi", "agent", "chat-sessions")
+			}
+			if err := os.MkdirAll(sessions, 0o700); err != nil {
+				return err
+			}
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			start := chatbridge.Command{Path: pi, Dir: dir, Sessions: sessions}.Start
+			return chatbridge.New(chatbridge.Config{Start: start, Sessions: sessions}).Run(ctx, listen)
+		},
+	}
+	cmd.Flags().StringVar(&listen, "listen", "0.0.0.0:7681", "address to serve on")
+	cmd.Flags().StringVar(&dir, "dir", "", "folder pi works in (default: the home folder)")
+	cmd.Flags().StringVar(&sessions, "sessions", "", "folder pi keeps the conversations in (default: ~/.pi/agent/chat-sessions)")
+	cmd.Flags().StringVar(&pi, "pi", "pi", "the pi command")
+	return cmd
+}

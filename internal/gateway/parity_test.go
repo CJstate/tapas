@@ -63,7 +63,7 @@ func TestEveryUIOperationAcceptsToken(t *testing.T) {
 					// The token routes, approving a proposed change or an
 					// agent's sign-in, and letting an agent act without
 					// asking are for a person in the browser.
-					code, ok := authn.SessionOnlyRefusal(op.path)
+					code, ok := authn.SessionOnlyRefusal(op.method, op.path)
 					if !ok {
 						t.Fatalf("%s needs a browser session; only the operations authn.SessionOnlyRefusal names may", op)
 					}

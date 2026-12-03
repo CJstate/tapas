@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/pixienv"
@@ -93,5 +94,44 @@ func TestRunsOfAJobOnATemplateWithAnEnvironmentInstallIt(t *testing.T) {
 	got := b.waitPhase(b.definition("tpl-env-no-image", nil), model.JobPhaseBlocked)
 	if condReason(got, model.ConditionValid) != string(reasons.EnvironmentUnavailable) {
 		t.Fatalf("conditions = %+v", got.Status.Conditions)
+	}
+}
+
+// Where the environments live follows the platform's setting: on the node a
+// run's pod gets the envs volume and its app sees them read-only; with the
+// setting off the pod is as it always was.
+func TestRunEnvironmentFollowsTheConfiguredLocation(t *testing.T) {
+	t.Parallel()
+	limit := resource.MustParse("8Gi")
+	for _, tc := range []struct {
+		name string
+		envs pixienv.Options
+		want bool
+	}{
+		{"home keeps them in the home", pixienv.Options{}, false},
+		{"node puts them on the node", pixienv.Options{EnvsLimit: &limit}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarnessWith(t, func(r *Reconciler) { r.PixiImage, r.Envs = "example.com/pixi:1", tc.envs })
+			h.template(nil)
+			d := h.inEnvironment("loc")
+			h.waitPhase(d, model.JobPhaseReady)
+			_, k := h.requestRun(d, nil)
+			spec := k.Spec.Template.Spec
+			hasVol := false
+			for _, v := range spec.Volumes {
+				hasVol = hasVol || v.Name == pixienv.EnvsVolume
+			}
+			mounts := false
+			for _, c := range spec.Containers {
+				for _, m := range c.VolumeMounts {
+					mounts = mounts || (m.Name == pixienv.EnvsVolume && m.ReadOnly && m.SubPath == pixienv.NodeEnvsSubPath)
+				}
+			}
+			if hasVol != tc.want || mounts != tc.want {
+				t.Fatalf("envs volume = %v, read-only mount = %v, want both %v", hasVol, mounts, tc.want)
+			}
+		})
 	}
 }

@@ -115,13 +115,14 @@ describe('Settings for platform admins', () => {
   it('shows the admin sections only to platform admins', async () => {
     mockApi({ 'GET /api/me': { body: me }, 'GET /api/info': { body: { apiDocs: false } }, 'GET /api/tokens': { body: [] } })
     renderApp('/settings')
-    await screen.findByRole('link', { name: 'API tokens', current: 'page' })
+    await screen.findByRole('link', { name: 'General', current: 'page' })
     expect(screen.queryByRole('link', { name: 'Backups' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Storage' })).toBeNull()
   })
 
   it.each([
-    ['/settings', 'API tokens', /New token/],
+    ['/settings', 'General', /Appearance/],
+    ['/settings/tokens', 'API tokens', /New token/],
     ['/settings/secrets', 'Secrets', /New secret/],
     ['/settings/ai', 'AI', /AI is off/],
     ['/settings/agents', 'Agents', /act without asking/],
@@ -183,6 +184,15 @@ describe('Settings for platform admins', () => {
     expect(within(within(table).getByRole('row', { name: /Notes/ })).queryByRole('link', { name: /Open/ })).toBeNull()
     expect(within(within(table).getByRole('row', { name: /Maps/ })).queryByRole('link', { name: /Open/ })).toBeNull()
     expect(screen.getByText(/only when it is shared with you/)).toBeTruthy()
+  })
+
+  it('offers no Open for a running chat app, whose address refuses everyone', async () => {
+    const chat: AdminApp = { ...plots, id: 'a-4', app: ws('pi-chat', 'pi chat', 'Running', allReady(), { template: 'chat', kind: 'chat', url: '/u/alice/pi-chat/' }) }
+    admin({ 'GET /api/admin/apps': { body: { items: [plots, chat] } } })
+    renderApp('/settings/apps')
+    const table = await screen.findByRole('table', { name: 'All apps' })
+    expect(within(within(table).getByRole('row', { name: /Plots/ })).getByRole('link', { name: 'Open Plots' })).toBeTruthy()
+    expect(within(within(table).getByRole('row', { name: /pi chat/ })).queryByRole('link', { name: /Open/ })).toBeNull()
   })
 
   it('says how long each running app has run, from when it last became ready', async () => {

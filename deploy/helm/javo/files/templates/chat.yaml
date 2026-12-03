@@ -1,0 +1,58 @@
+apiVersion: javo.nebari.dev/v1alpha1
+kind: WorkspaceTemplate
+metadata:
+  name: chat
+spec:
+  # Chat with pi: the same agent as the pi template, served to the browser's
+  # chat through the gateway's /api/chat routes instead of a terminal. The
+  # gateway finds a person's chat app by this kind and talks only to their
+  # own. Access control is the javo-apps NetworkPolicy (helm value
+  # networkPolicy.enabled) plus gateway authentication.
+  displayName: pi chat
+  description: Chat with pi
+  category: agents
+  kind: chat
+  # Home creates and starts a person's chat app; nobody picks this template.
+  hidden: true
+  # Pi runs code as you, with your home folder: never shared.
+  maxSharing: Private
+  # The pi template's environment (pod/files/envs/agents), so pi is the
+  # same version in both. See pi.yaml.
+  environment: agents
+  port: 7681
+  # pod-user.sh gives the pod's uid a passwd entry and activates the
+  # environment, so pi is on PATH.
+  command: ["/opt/javo/pod-user.sh"]
+  args:
+    # chat-start.sh points pi at the app's model (pi-setup.mjs), then runs
+    # the bridge (javo chat-bridge, internal/chatbridge), which starts pi in
+    # RPC mode for each conversation in use. Conversations are pi's
+    # sessions, kept in ~/.pi/agent/chat-sessions, apart from the terminal's.
+    - "/opt/javo/agents/chat-start.sh"
+    - "--listen=0.0.0.0:{{.Port}}"
+    - "--dir={{if .File}}{{.File}}{{else}}{{.Home}}{{end}}"
+  basePath: Strip
+  appLogin: Disabled
+  # The app proxy sets this on what it forwards to the app's own address,
+  # and the bridge refuses it: chat is reached only through /api/chat, as
+  # the person who owns the app.
+  proxyHeaders:
+    X-Javo-App-Proxy: "1"
+  fileExtensions: []
+  readinessPath: "/healthz"
+  # As the pi template: the agent installs packages and runs builds.
+  defaultResources: {cpu: "1", memory: 3Gi}
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  # The pi template's starter project, the folder pi works in.
+  sample:
+    path: /opt/javo/samples/pi
+    title: Starter project
+  # As the pi template: an API token of its owner, held by the helper
+  # sidecar, and the admin's agent model (or the person's own key). The key
+  # stays in the helper; pi's container has neither.
+  apiToken: true
+  apiGuidePaths: [/home/AGENTS.md]
+  agentDeploy: true
+  agentModel: true

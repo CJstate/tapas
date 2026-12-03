@@ -13,7 +13,7 @@ func TestBrandingDefaultsToTapas(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := p.Branding
-	if b.Name != "Tapas" || b.Accent != "" || b.Logo.Light.Set() || b.Logo.Dark.Set() || b.Favicon.Set() {
+	if b.Name != DefaultBrandName || b.Accent != "" || b.Logo.Light.Set() || b.Logo.Dark.Set() || b.Favicon.Set() {
 		t.Fatalf("branding = %+v", b)
 	}
 }

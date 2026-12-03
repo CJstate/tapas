@@ -12,7 +12,7 @@ import { groupTemplates } from '../templates/TemplateGroups'
 import { features } from '..'
 import { useFeaturePalette } from './featurePalette'
 import { useServerInfo, useShared, useStartStop, useTemplateCategories, useTemplates, useWorkspaces } from '../../lib/queries'
-import { appLink, pillStatus } from '../apps/status'
+import { appLink, openLink, pillStatus } from '../apps/status'
 import { setTheme, useTheme, type Theme } from '../../lib/theme'
 
 /** A line icon in the palette's icon column. */
@@ -34,13 +34,13 @@ function OpenInNewTab({ href }: { href: string }) {
   )
 }
 
-/** Open, Start or Stop, by the same rules as the app's card; Stop asks first. */
+/** Open, Start or Stop, by the same rules as the app's card (a chat app has no Open); Stop asks first. */
 function AppActions({ ws }: { ws: Workspace }) {
   const close = usePalette()
   const navigate = useNavigate()
   const act = useStartStop(ws.name)
   const [asking, setAsking] = useState(false)
-  const href = ws.phase === 'Running' ? appLink(ws.url) : undefined
+  const href = openLink(ws)
   return (
     <>
       {href && <OpenInNewTab href={href} />}
@@ -125,7 +125,7 @@ function templateItems(t: Template, go: (to: string) => void): PaletteItem[] {
 /** One Create item per template category, its first template as New app lists them, in the categories' order. */
 export function useCreateItems(): PaletteItem[] {
   const navigate = useNavigate()
-  const templates = (useTemplates().data ?? []).filter((t) => !t.jobOnly)
+  const templates = (useTemplates().data ?? []).filter((t) => !t.jobOnly && !t.hidden)
   const categories = useTemplateCategories().data ?? []
   return groupTemplates(templates, categories).map(({ templates: [t], title }) => ({
     id: `create:${t.name}`,
@@ -149,7 +149,7 @@ export function usePaletteSections(): PaletteSection[] {
   const mine = useWorkspaces().data ?? []
   const shared = useShared().data?.items ?? []
   // Job-only templates run jobs, never apps.
-  const templates = popularFirst((useTemplates().data ?? []).filter((t) => !t.jobOnly))
+  const templates = popularFirst((useTemplates().data ?? []).filter((t) => !t.jobOnly && !t.hidden))
   const apiDocs = useServerInfo().data?.apiDocs ?? false
   const theme = useTheme()
   const feature = useFeaturePalette()
@@ -175,7 +175,7 @@ export function usePaletteSections(): PaletteSection[] {
   const actions: PaletteItem[] = [
     { id: 'do:new-app', label: 'New app', keywords: ['create'], icon: glyph(Plus), run: () => go('/apps/new') },
     ...feature.actions,
-    { id: 'do:new-token', label: 'New API token', keywords: ['create', 'key'], icon: glyph(PART_ICONS.tokens), run: () => go('/settings?token=new') },
+    { id: 'do:new-token', label: 'New API token', keywords: ['create', 'key'], icon: glyph(PART_ICONS.tokens), run: () => go('/settings/tokens?token=new') },
     { id: 'do:new-secret', label: 'New secret', keywords: ['create', 'password', 'environment', 'variable'], icon: glyph(PART_ICONS.secrets), run: () => go('/settings/secrets?secret=new') },
     ...THEMES.map((t) => ({
       id: `theme:${t.value}`,

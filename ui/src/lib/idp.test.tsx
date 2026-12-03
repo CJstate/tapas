@@ -17,6 +17,7 @@ describe('sign-in service outage banner', () => {
       'GET /api/workspaces': { body: { items: [] }, headers },
       'GET /api/shared': { body: { items: [] }, headers },
       'GET /api/info': { body: { apiDocs: false, version: 'dev' }, headers },
+      'GET /api/chat/status': { body: { enabled: false }, headers },
     })
     renderApp('/')
     expect(await screen.findByText('Sign-in service unreachable. You stay signed in until 14:05 UTC.')).toBeTruthy()

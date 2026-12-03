@@ -11,7 +11,7 @@ export function SlidingNav({ className, label, children }: { className: string; 
   const shown = useRef(false)
   const move = (e: PointerEvent<HTMLElement>) => {
     const el = tint.current
-    const link = (e.target as Element).closest('a')
+    const link = (e.target as Element).closest('a, button')
     if (!el || !link || !e.currentTarget.contains(link)) return
     if (!shown.current) el.dataset.jump = ''
     el.style.transform = `translateY(${(link as HTMLElement).offsetTop}px)`

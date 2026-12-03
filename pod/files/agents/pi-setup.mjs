@@ -19,6 +19,10 @@
 // key is written, nor in pi's environment: JAVO_AGENT_BASE_URL is the local
 // address of the app's credential helper (internal/agenthelper), which adds
 // the key, and models.json holds a placeholder key that names no variable.
+// On a machine that runs apps as its own processes (javo local) there is no
+// helper: the base URL is the model's own and the key is in pi's
+// environment, so models.json names $JAVO_AGENT_KEY for pi to read at
+// request time. Nothing there is isolated from the person's account.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -46,7 +50,7 @@ function wanted(env) {
     name: 'Tapas',
     baseUrl: env.JAVO_AGENT_BASE_URL,
     api: 'openai-completions',
-    apiKey: HELPER_KEY,
+    apiKey: behindHelper(env.JAVO_AGENT_BASE_URL) || !env[KEY] ? HELPER_KEY : `$${KEY}`,
     models: [{ id: env.JAVO_AGENT_MODEL, name: env.JAVO_AGENT_MODEL, maxTokens: 16384 }],
     // Behind the helper pi cannot tell the provider from the address, so it
     // sends only what every OpenAI-compatible server takes.
@@ -61,6 +65,10 @@ function wanted(env) {
 const KEY = 'JAVO_AGENT_KEY'
 // HELPER_KEY is what pi sends as its key; the helper replaces it.
 const HELPER_KEY = 'javo-agent-helper'
+// The helper's model address (internal/agenthelper); any other base URL is
+// the model's own, reached without a helper.
+const HELPER_URL = 'http://127.0.0.1:7690/'
+const behindHelper = (baseUrl) => baseUrl.startsWith(HELPER_URL)
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 // dropKeyRefs removes, in place, every string in v that names the key ($NAME,

@@ -372,6 +372,10 @@ func TestPolicyIsAskedBeforeARead(t *testing.T) {
 	if !res.IsError || !strings.Contains(text(t, res), "Reads of fake are off today") || len(f.fake.Calls()) != 0 {
 		t.Fatalf("denied read %+v", res)
 	}
+	// Marked, so a client tells it from a failure without reading the text.
+	if m, ok := res.StructuredContent.(map[string]any); !ok || m["outcome"] != broker.DeniedOutcome || m["message"] != text(t, res) {
+		t.Fatalf("denied read's structured content %#v", res.StructuredContent)
+	}
 	want := policy.Input{
 		Checkpoint: policy.CheckpointToolCall, Phase: policy.PhaseRead,
 		Who:   policy.Who{Person: "alice", Groups: []string{"sales"}},

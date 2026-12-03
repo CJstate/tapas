@@ -87,6 +87,10 @@ func Messages(pi []json.RawMessage) []Message {
 			} else {
 				p["state"], p["output"] = "output-available", toolOutput{Content: content}
 			}
+			// Saved results keep a mark only in their details (chat-results.mjs).
+			if meta := toolMetadata(m.ToolName, m.IsError, m.Details, nil); meta != nil {
+				p["toolMetadata"] = meta
+			}
 		}
 	}
 	if out == nil {

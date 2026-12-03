@@ -25,7 +25,10 @@ function start(home, args, env = {}) {
 }
 
 test('runs the bridge from the environment with the arguments given', () => {
-  assert.equal(start(temp(), ['--listen=0.0.0.0:7681', '--dir=/home/user']), '[chat-bridge][--listen=0.0.0.0:7681][--dir=/home/user]')
+  assert.equal(
+    start(temp(), ['--listen=0.0.0.0:7681', '--dir=/home/user']),
+    '[chat-bridge][--pi-extension=/opt/javo/agents/chat-results.mjs][--listen=0.0.0.0:7681][--dir=/home/user]',
+  )
 })
 
 test("points pi at the app's model before the bridge starts pi", () => {

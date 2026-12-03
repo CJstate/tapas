@@ -91,3 +91,27 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 **Promises:** true with `location: home`: the first start installs and later starts of any app or job with the same files reuse the install. With `location: node` every start installs again, and the docs say so.
 **Errors:** none.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
+
+### Connector broker: structured content of a policy denial
+**Owner:** `internal/connectors/broker` (`deniedByPolicy`, `DeniedOutcome`) · **Consumers:** MCP clients of `/mcp`; `pod/files/agents/chat-results.mjs`; `internal/chatbridge` (`toolMetadata`) (verified: `rg -n 'denied_policy|DeniedOutcome' internal pod/files`)
+**Promises:** a connector tool call the policy denies, in any phase and including a policy that could not be asked (fail closed), is a tool error whose text is unchanged ("Not allowed by the platform's policy: ...") and whose `structuredContent` is `{"outcome": "denied_policy", "message": <that text>}`. A plan held for approval keeps its existing shape, `{"planId", "state": "awaiting_approval", "approveUrl"}`, not an error. No other result carries `outcome`.
+**Errors:** none. A client that reads only the text sees what it saw before.
+**Since:** 2026-12-03 (nebari-dev/tapas#79)
+
+### `javo chat-bridge --pi-extension` and `chat-start.sh` (implicit)
+**Owner:** `internal/cli/podcmd` (`NewChatBridge`), `internal/chatbridge` (`Command.Extensions`), `pod/files/agents/chat-start.sh` · **Consumers:** the chat template's command (verified: `rg -n 'pi-extension|chat-results' internal pod/files`)
+**Promises:** each `--pi-extension` (repeatable) is passed to every pi the bridge starts as `--extension <path>`, after its own arguments. `chat-start.sh` passes `$JAVO_FILES_DIR/agents/chat-results.mjs` (default `/opt/javo`) before the template's arguments, so the template is unchanged. A chat app started before an update keeps its old bridge, without the extension, until it restarts.
+**Errors:** pi refuses to start a conversation when the file is missing; the bridge reports that as it does any pi that failed to start.
+**Since:** 2026-12-03 (nebari-dev/tapas#79)
+
+### pi tool result `details.structuredContent` for Tapas marks (implicit)
+**Owner:** `pod/files/agents/chat-results.mjs` · **Consumers:** `internal/chatbridge` (`Messages`, `toolMetadata`) (verified: `rg -n 'structuredContent' pod/files/agents internal/chatbridge`)
+**Promises:** for a tool of the MCP server named `tapas` (pi's `details.server`), when the server's structured content is a plan waiting for approval (`state` `awaiting_approval` with a `planId`) or a policy denial (`outcome` `denied_policy` with a `message`), the saved tool result's `details` gain `structuredContent` with that object. Other results, and other servers', are left as pi made them. Pi 1.4.0 saves `content` and `details` only, so this is the one place a reloaded conversation can read the mark.
+**Errors:** none. A conversation saved without the extension shows those calls as plain results.
+**Since:** 2026-12-03 (nebari-dev/tapas#79)
+
+### Chat stream `toolMetadata.tapas` on tool outputs
+**Owner:** `internal/chatbridge` (`toolMetadata`, `MarkApproval`, `MarkDenied`) · **Consumers:** `ui/src/features/chat/ToolCall.tsx` (`markOf`) (verified: `rg -n 'toolMetadata' internal/chatbridge ui/src/features/chat`)
+**Promises:** on a `tool-output-available` chunk, and on the saved `dynamic-tool` part, of a `tapas` server tool whose result holds a plan waiting for approval, `toolMetadata` is `{"tapas": {"kind": "approval", "planId", "approveUrl"?}}`. On a `tool-output-error` chunk or saved part of a policy denial it is `{"tapas": {"kind": "denied", "message"}}`. Every other tool output has no `toolMetadata`. The output and `errorText` are unchanged. Only the `tapas` server's results are read, so another MCP server cannot claim a Tapas plan; the UI acts on `planId` through the plans API, never on `approveUrl`.
+**Errors:** a mark with a missing field is not sent.
+**Since:** 2026-12-03 (nebari-dev/tapas#79)

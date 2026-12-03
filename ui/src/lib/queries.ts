@@ -749,9 +749,10 @@ export function useEnvironments() {
 }
 
 /** The connectors the signed-in person may use, and whether each is connected. */
-export function useMyConnectors() {
+export function useMyConnectors({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: keys.myConnectors,
+    enabled,
     queryFn: async () => (await listConnectors({ throwOnError: true })).data.items ?? [],
   })
 }

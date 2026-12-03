@@ -14,7 +14,6 @@ import { getChatConversation, stopChatReply } from '../../api'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message'
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
-import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/components/ai-elements/tool'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Banner } from '../../components/Banner'
 import { Button } from '../../components/Button'
@@ -26,7 +25,7 @@ import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
-import { stepTitle } from './steps'
+import { ToolCall } from './ToolCall'
 
 /** What the composer, which Home owns, needs from the conversation. */
 export interface ChatControls {
@@ -157,20 +156,7 @@ function Parts({ message, streaming, links }: { message: UIMessage; streaming: b
               </Reasoning>
             )
           case 'dynamic-tool':
-            return (
-              <Tool key={key}>
-                <ToolHeader
-                  title={stepTitle(p.toolName, p.input, p.state === 'input-streaming' || p.state === 'input-available')}
-                  name={p.toolName}
-                  state={p.state}
-                  input={p.input}
-                />
-                <ToolContent>
-                  <ToolInput input={p.input} />
-                  <ToolOutput output={outputOf(p)} errorText={p.state === 'output-error' ? p.errorText : undefined} />
-                </ToolContent>
-              </Tool>
-            )
+            return <ToolCall key={key} part={p} output={outputOf(p)} />
           default:
             // step-start, and any part the chat does not draw yet.
             return null

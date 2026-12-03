@@ -51,6 +51,11 @@ func (b *Broker) propose(ctx context.Context, c *call) *sdk.CallToolResult {
 		if outcome == "" || outcome == outcomeProposed {
 			outcome = outcomeToolError
 		}
+		// A write the policy denied while it was planned is marked as a
+		// read the policy denied is (checkPolicy).
+		if outcome == outcomeDeniedPolicy {
+			return deniedByPolicy(c, refused.Text)
+		}
 		return errorResult(c, outcome, refused.Text)
 	case err != nil:
 		slog.Error("propose a connector call", "connector", c.conn.Slug, "err", err)

@@ -35,9 +35,13 @@ export type ToolHeaderProps = {
   /** The call's input, shown beside the step while it runs. */
   input?: unknown;
   className?: string;
+  /** Drawn in place of the wrench, such as the logo of the service called. */
+  icon?: ReactNode;
+  /** Drawn after the title, such as whether the call reads or writes. */
+  extra?: ReactNode;
 };
 
-type Phase = "working" | "done" | "error" | "waiting";
+type Phase = "working" | "done" | "error" | "denied" | "waiting";
 
 const phaseOf = (state: ToolUIPart["state"]): Phase => {
   switch (state) {
@@ -45,8 +49,9 @@ const phaseOf = (state: ToolUIPart["state"]): Phase => {
     case "input-available":
       return "working";
     case "output-error":
-    case "output-denied":
       return "error";
+    case "output-denied":
+      return "denied";
     case "approval-requested":
       return "waiting";
     default:
@@ -57,6 +62,7 @@ const phaseOf = (state: ToolUIPart["state"]): Phase => {
 const ICONS: Record<Exclude<Phase, "working">, ReactNode> = {
   done: <CheckIcon className="work-step-icon" aria-hidden="true" />,
   error: <XIcon className="work-step-icon error" aria-hidden="true" />,
+  denied: <XIcon className="work-step-icon waiting" aria-hidden="true" />,
   waiting: <ClockIcon className="work-step-icon waiting" aria-hidden="true" />,
 };
 
@@ -64,6 +70,7 @@ const SR_STATE: Record<Phase, string> = {
   working: "running",
   done: "done",
   error: "failed",
+  denied: "blocked",
   waiting: "waiting for you",
 };
 
@@ -71,7 +78,7 @@ const SR_STATE: Record<Phase, string> = {
 const previewOf = (input: unknown): string =>
   input === undefined ? "" : typeof input === "string" ? input : JSON.stringify(input, null, 2);
 
-export const ToolHeader = ({ className, title, name, state, input }: ToolHeaderProps) => {
+export const ToolHeader = ({ className, title, name, state, input, icon, extra }: ToolHeaderProps) => {
   const phase = phaseOf(state);
   return (
     <CollapsibleTrigger className={cn("work-step-head", className)} data-phase={phase}>
@@ -90,10 +97,12 @@ export const ToolHeader = ({ className, title, name, state, input }: ToolHeaderP
       ) : (
         <>
           {ICONS[phase]}
+          {icon}
           <span className="work-step-title">{title}</span>
+          {extra}
           <span className="sr-only">, {SR_STATE[phase]}</span>
           <span className="work-step-toggle" aria-hidden="true">
-            <span className="when-closed">{phase === "error" ? "Show details" : "Show code"}</span>
+            <span className="when-closed">{phase === "error" || phase === "denied" ? "Show details" : "Show code"}</span>
             <span className="when-open">Hide</span>
           </span>
         </>

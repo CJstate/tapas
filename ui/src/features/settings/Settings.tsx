@@ -304,7 +304,7 @@ export function ApiTokens() {
   )
 }
 
-/** Admin pages, for platform admins only: the AI ones first (Policies right after the Connectors they govern), then the platform's. Coding agents are part of AI, backups part of Storage. */
+/** Admin pages, for platform admins only: the AI ones first (Policies right after the Connectors they govern), then the platform's. Coding agents are part of AI. */
 const ADMIN: { to: string; label: string; icon: Part }[] = [
   { to: 'ai', label: 'AI', icon: 'ai' },
   { to: 'connectors', label: 'Connectors', icon: 'connectors' },
@@ -312,6 +312,7 @@ const ADMIN: { to: string; label: string; icon: Part }[] = [
   { to: 'apps', label: 'All apps', icon: 'apps' },
   { to: 'usage', label: 'Usage', icon: 'usage' },
   { to: 'storage', label: 'Storage', icon: 'storage' },
+  { to: 'backups', label: 'Backups', icon: 'backups' },
 ]
 
 /** Settings: your API tokens, secrets and connected accounts, for platform admins the admin pages after them, and About last. */

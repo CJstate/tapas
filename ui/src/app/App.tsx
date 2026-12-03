@@ -16,6 +16,7 @@ import { AdminAI } from '../features/settings/admin/AdminAI'
 import { AdminApps } from '../features/settings/admin/AdminApps'
 import { AdminConnectors } from '../features/settings/admin/AdminConnectors'
 import { AdminPolicies, AdminPolicy } from '../features/settings/admin/AdminPolicies'
+import { Backups } from '../features/settings/admin/Backups'
 import { Storage } from '../features/settings/admin/Storage'
 import { Usage } from '../features/settings/admin/Usage'
 import { Templates } from '../features/templates/Templates'
@@ -63,7 +64,7 @@ export function AppRoutes() {
             { path: 'apps', element: <AdminApps /> },
             { path: 'usage', element: <Usage /> },
             { path: 'storage', element: <Storage /> },
-            { path: 'backups', element: <Navigate to="/settings/storage" replace /> },
+            { path: 'backups', element: <Backups /> },
             { path: 'about', element: <About /> },
           ],
         },

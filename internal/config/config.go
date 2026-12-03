@@ -220,7 +220,36 @@ type EnvironmentsCfg struct {
 	// an environment installs it with this image. Templates with an
 	// environment run in it too.
 	PixiImage string `json:"pixiImage,omitempty"`
+	// Location is where installed environments live: home (the owner's home
+	// volume, the default) or node (a volume on the node the pod runs on).
+	// Kubernetes only.
+	Location string `json:"location,omitempty"`
+	// Node holds the settings of location node.
+	Node NodeEnvironments `json:"node,omitempty"`
+	// Mirror is the cluster's package mirror (filled in by a later change).
+	Mirror EnvironmentMirror `json:"mirror,omitempty"`
 }
+
+// Where environments live.
+const (
+	EnvironmentsHome = "home"
+	EnvironmentsNode = "node"
+)
+
+// DefaultEnvsSize is the node-local environments volume's size when
+// environments.node.sizeLimit is not set.
+const DefaultEnvsSize = "8Gi"
+
+// NodeEnvironments is the settings of environments.location node.
+type NodeEnvironments struct {
+	// SizeLimit bounds the environments volume of each pod. It counts inside
+	// storage.scratch.diskLimit. Default 8Gi, filled in only for node.
+	SizeLimit *resource.Quantity `json:"sizeLimit,omitempty"`
+}
+
+// EnvironmentMirror is the settings of the package mirror; its fields come
+// with the mirror itself.
+type EnvironmentMirror struct{}
 
 // ThumbnailsCfg configures pictures on app cards. While Enabled is false the
 // picture routes are not served, app views carry no thumbnail and the cards
@@ -878,6 +907,11 @@ func (p *Platform) applyDefaults() {
 		p.Identity.GIDRange.First, p.Identity.GIDRange.Last = 200000, 299999
 	}
 	p.Storage.applyDefaults()
+	setStr(&p.Environments.Location, EnvironmentsHome)
+	if p.Environments.Location == EnvironmentsNode && p.Environments.Node.SizeLimit == nil {
+		v := resource.MustParse(DefaultEnvsSize)
+		p.Environments.Node.SizeLimit = &v
+	}
 	p.Branding.applyDefaults()
 	p.Limits.applyDefaults()
 	if p.Backup.S3 != nil {
@@ -1098,6 +1132,23 @@ func (p Platform) Validate() error {
 	spec := p.Storage.Spec()
 	if err := spec.Validate(); err != nil {
 		errs = append(errs, err)
+	}
+	switch p.Environments.Location {
+	case EnvironmentsHome:
+	case EnvironmentsNode:
+		size := p.Environments.Node.SizeLimit
+		if size == nil || size.Sign() <= 0 {
+			bad("environments.node.sizeLimit", "must be positive")
+		} else if sc := spec.Scratch; sc.SizeLimit != nil && sc.TmpSizeLimit != nil && sc.DiskLimit != nil {
+			need := sc.SizeLimit.DeepCopy()
+			need.Add(*sc.TmpSizeLimit)
+			need.Add(*size)
+			if sc.DiskLimit.Cmp(need) < 0 {
+				bad("storage.scratch.diskLimit", "%s is less than sizeLimit plus tmpSizeLimit plus environments.node.sizeLimit (%s)", sc.DiskLimit.String(), need.String())
+			}
+		}
+	default:
+		bad("environments.location", "%q is not home or node", p.Environments.Location)
 	}
 	if d := p.Source.Previews.PollInterval.Duration; d < MinPreviewPoll {
 		bad("source.previews.pollInterval", "%s is below the minimum %s", d, MinPreviewPoll)

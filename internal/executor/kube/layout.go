@@ -7,6 +7,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/nebari-dev/javo/internal/model"
+	"github.com/nebari-dev/javo/internal/pixienv"
 	"github.com/nebari-dev/javo/internal/storage/podstorage"
 	"github.com/nebari-dev/javo/internal/workload"
 )
@@ -18,12 +19,21 @@ const LabelJobName = "batch.kubernetes.io/job-name"
 // local volumes are scratch space.
 const SafeToEvictAnnotation = "cluster-autoscaler.kubernetes.io/safe-to-evict-local-volumes"
 
-// evictable marks the pod's scratch space as safe to lose.
+// evictable marks the pod's scratch space as safe to lose, and the node's
+// environments (pixienv.EnvsVolume) too when the pod has them: they are
+// installed again with the pod.
 func evictable(pod *corev1.Pod) {
 	if pod.Annotations == nil {
 		pod.Annotations = map[string]string{}
 	}
-	pod.Annotations[SafeToEvictAnnotation] = podstorage.ScratchVolume + "," + podstorage.TmpVolume
+	volumes := podstorage.ScratchVolume + "," + podstorage.TmpVolume
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == pixienv.EnvsVolume && v.EmptyDir != nil {
+			volumes += "," + pixienv.EnvsVolume
+			break
+		}
+	}
+	pod.Annotations[SafeToEvictAnnotation] = volumes
 }
 
 // affinity keeps all of owner's pods on one node when coLocate is set.

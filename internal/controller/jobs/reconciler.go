@@ -62,6 +62,9 @@ type Reconciler struct {
 	// PixiImage installs the environment of a job that runs in one
 	// (internal/pixienv). Without it such a job is Blocked.
 	PixiImage string
+	// Envs is where and how those environments are installed (Options of
+	// internal/pixienv); the zero value installs them in the home.
+	Envs pixienv.Options
 	// Access and Now are required: SetupWithManager refuses a Reconciler
 	// without them. Now is the clock schedules are fired by.
 	Access Access
@@ -368,7 +371,7 @@ func atRunCap(l store.Limits, active, running int64) bool {
 // inputs is what renders the job's runs under verdict v.
 func (r *Reconciler) inputs(job *model.Job, v verdict) Inputs {
 	return Inputs{Job: job, Template: v.tpl, RunnerImage: r.RunnerImage, Layout: v.layout, Secrets: v.secrets, Size: v.size, API: v.api,
-		Environment: v.env, PixiImage: r.PixiImage, MaxTimeout: r.MaxTimeout, Maker: v.maker, LockAgents: r.LockAgents}
+		Environment: v.env, PixiImage: r.PixiImage, Envs: r.Envs, MaxTimeout: r.MaxTimeout, Maker: v.maker, LockAgents: r.LockAgents}
 }
 
 func invalidCode(err error) reasons.Code {

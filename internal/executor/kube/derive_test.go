@@ -426,6 +426,31 @@ func TestScratchFullIsAFailureWithTheKubeletLineAsEvidence(t *testing.T) {
 	}
 }
 
+func TestEnvsFullIsAFailureBlamedOnThePlatform(t *testing.T) {
+	p := pod(corev1.PodFailed, true, false)
+	p.Status.Reason = "Evicted"
+	p.Status.Message = `Usage of EmptyDir volume "envs" exceeds the limit "8Gi". `
+	phase, conds, ev := status.Derive(&model.App{}, status.Observed{Workload: Observe(Seen{Pod: p}), Now: now})
+	if phase != "Failed" || len(ev) != 1 || !strings.Contains(ev[0], `EmptyDir volume "envs" exceeds the limit "8Gi"`) {
+		t.Fatalf("phase %q evidence %q", phase, ev)
+	}
+	found := false
+	for _, c := range conds {
+		if c.Type == model.ConditionStarted {
+			found = true
+			if c.Status != metav1.ConditionFalse || c.Reason != string(reasons.EnvsFull) {
+				t.Errorf("Started = %+v", c)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no Started condition")
+	}
+	if r, ok := reasons.Lookup(reasons.EnvsFull); !ok || r.Blamed != reasons.PartyPlatform {
+		t.Errorf("EnvsFull entry = %+v, ok %v", r, ok)
+	}
+}
+
 func initFailed(name, message string) *corev1.Pod {
 	p := pod(corev1.PodPending, true, false)
 	p.Status.InitContainerStatuses = []corev1.ContainerStatus{{

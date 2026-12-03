@@ -795,6 +795,16 @@ config:
   #       # The lowest scope of the agent's Tapas token this service is minted
   #       # for: read, propose or read-write (the default).
   #       minTokenScope: read
+  # Frames: lets coding agents read the organization's Frames, through the
+  # gateway, as the person. Off by default. Needs agentTokens (above) with an
+  # entry for frames whose minTokenScope is read, and Keycloak set up as the
+  # admin docs say (site/src/content/docs/admin/frames.md). Running agent apps
+  # pick it up at their next start.
+  # frames:
+  #   enabled: true
+  #   url: https://nebari-frames.example.com # Frames' address, with no user name, query or fragment
+  #   timeout: 10s
+  #   service: frames # the agentTokens entry to use
 
 # The Secret holding the model API key (used only with config.ai.enabled). A
 # key a platform admin saves in Settings > AI is used in its place.

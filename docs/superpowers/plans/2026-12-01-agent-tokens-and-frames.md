@@ -87,7 +87,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 21 | The Frames MCP forwarder | tapas | #85 | Slice 20 | 14, 16, 19 |
 | 22 | Frames endpoint in the gateway | tapas | #86 | Slice 21 | 14, 16, 18, 19 |
 | 23 | Helper route and agent pod wiring | tapas | #87 | Slice 22 | 15, 17 |
-| 24 | pi and Claude Code configuration | tapas | tapas#A24 | Slice 23 | 15, 17 |
+| 24 | pi and Claude Code configuration | tapas | #88 | Slice 23 | 15, 17 |
 | 25 | Frames docs and the test cluster | tapas | tapas#A25 | Slice 24 | 1, 2, 3, 4, 7, 8, 12, 13, 14, 15, 16, 18, 19, 20 |
 
 Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR carries both specs and this plan) -> A1 -> A2 -> ... -> A25. Every slice stacks on the one before it (one linear stack), including Slice 18, which needs only Slice 7 but stays in line so the stack has one order. The switch (`agentTokens.enabled`) is safe to merge off from Slice 5 on and does nothing useful until Slice 22 (Q52). Do not turn the switch on in any install running a build that has Slice 13 but not Slice 18: until Slice 18, database backups copy stored offline tokens as they are (Slice 6 checkpoint C3).
@@ -1108,7 +1108,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 24: pi and Claude Code configuration
 **Goal:** pi and Claude Code apps start with a `frames` MCP server at the helper's address (and Claude Code runs the read tools without a prompt), keep the person's own servers, and start exactly as today with Frames off.
 **Repos / branches:** tapas: `slice/frames-24-agents` (base: `slice/frames-23-helper-pod`)
-**PRs:** tapas#A24 "Frames in pi and Claude Code"
+**PRs:** #88 "Frames in pi and Claude Code"
 **Depends on:** Slice 23
 **Contracts touched:** pi `mcp.json` entry `frames`, Claude Code start command: `claude-start.sh` with `--mcp-config`, Template setting `agentFrames`
 **Docs updated:** `docs/architecture/contracts.md` (pi `mcp.json` entry `frames`; Claude Code start command: `claude-start.sh` with `--mcp-config`), `docs/architecture/patterns.md` (Start scripts in `pod/files/agents` rewrite the agent's Tapas-owned config on every start and keep the person's own entries; each script has a `.test.mjs` beside it: `claude-start.sh`)

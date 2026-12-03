@@ -11,7 +11,7 @@ import type { ChatConversation } from '../api'
 import { Confirm } from '../components/Confirm'
 import ChatHistory from '../features/chat/ChatHistory'
 import { groupByDay, matching } from '../features/chat/history'
-import { useChatConversations, useDeleteConversation } from '../features/chat/queries'
+import { useChatConversations, useChatStatus, useDeleteConversation } from '../features/chat/queries'
 import { isChatPath } from '../features/chat/shell'
 
 /** How many conversations the sidebar lists; the sheet has them all. */
@@ -55,6 +55,13 @@ export function ChatList() {
   useEffect(() => {
     if (inChat) void refetch()
   }, [inChat, pathname, refetch])
+  // The chat app lists them only while it runs: read the list again once it does (Home starts it).
+  const running = useChatStatus().data?.app?.phase === 'Running'
+  const wasRunning = useRef(running)
+  useEffect(() => {
+    if (running && !wasRunning.current) void refetch()
+    wasRunning.current = running
+  }, [running, refetch])
 
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')

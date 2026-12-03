@@ -515,6 +515,10 @@ export type ChatStatus = {
      * Chat is on and the person may use a chat template
      */
     enabled: boolean;
+    /**
+     * Home starts your stopped chat app in the background
+     */
+    startOnHome?: boolean;
     template?: string;
 };
 

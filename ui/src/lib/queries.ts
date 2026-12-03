@@ -303,16 +303,17 @@ export function useLogout() {
   })
 }
 
+/** Create an app and put it in the cache, outside a component (the chat's own app). */
+export async function createWorkspaceFor(qc: QueryClient, body: CreateInputBody): Promise<Workspace> {
+  const ws = (await createWorkspace({ body, throwOnError: true })).data
+  qc.setQueryData(keys.workspace(ws.name), ws)
+  void qc.invalidateQueries({ queryKey: keys.workspaces, exact: true })
+  return ws
+}
+
 export function useCreateWorkspace() {
   const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async (body: CreateInputBody) =>
-      (await createWorkspace({ body, throwOnError: true })).data,
-    onSuccess: (ws) => {
-      qc.setQueryData(keys.workspace(ws.name), ws)
-      void qc.invalidateQueries({ queryKey: keys.workspaces, exact: true })
-    },
-  })
+  return useMutation({ mutationFn: (body: CreateInputBody) => createWorkspaceFor(qc, body) })
 }
 
 /** Start, stop or restart (stop, then start) an app. */

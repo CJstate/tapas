@@ -22,7 +22,87 @@ function api(items: Workspace[], chat = true) {
 
 const app = (name: string, displayName: string, over: Partial<Workspace>) => ws(name, displayName, 'Running', allReady(), over)
 
+/** A person whose chat app is in the given phase, or who has none; the start makes it run. */
+function chatApi(phase: string | undefined, startOnHome = true, agentMode = 'platform') {
+  let now = phase
+  let saved: object[] = []
+  const calls = mockApi({
+    'GET /api/me': { body: me },
+    'GET /api/ai/agent': { body: { mode: agentMode, template: 'pi', templateName: 'pi', available: agentMode !== 'login' } },
+    'GET /api/templates': { body: { items: [{ name: 'chat', displayName: 'pi chat', kind: 'chat', hidden: true, sample: { title: 'Starter project', file: '', command: '' } }] } },
+    'POST /api/workspaces': () => {
+      now = 'Starting'
+      return { status: 201, body: ws('pi-chat', 'pi chat', 'Starting', allReady(), { template: 'chat', kind: 'chat' }) }
+    },
+    'GET /api/workspaces/pi-chat': () => {
+      now = 'Running'
+      return { body: ws('pi-chat', 'pi chat', 'Running', allReady(), { template: 'chat', kind: 'chat' }) }
+    },
+    'GET /api/workspaces': { body: { items: [] } },
+    'GET /api/shared': { body: { items: [] } },
+    'GET /api/storage': { body: { notices: [] } },
+    'GET /api/chat/status': () => ({ body: { enabled: true, template: 'chat', ...(startOnHome ? { startOnHome } : {}), ...(now ? { app: { name: 'pi-chat', phase: now } } : {}) } }),
+    'POST /api/workspaces/pi-chat/start': () => {
+      now = 'Running'
+      saved = [{ id: 'c1', title: 'Plan the offsite', createdAt: hoursAgo(2), updatedAt: hoursAgo(1) }]
+      return { body: ws('pi-chat', 'pi chat', 'Starting', allReady(), { template: 'chat', kind: 'chat' }) }
+    },
+    'GET /api/chat/conversations': () =>
+      now === 'Running' ? { body: { items: saved } } : { status: 409, body: { title: 'Your chat app is not running.', reason: 'ChatNotRunning' } },
+  })
+  return calls
+}
+
 describe('Home', () => {
+  it('starts a stopped chat app in the background, and lists the conversations once it runs', async () => {
+    const calls = chatApi('Stopped')
+    renderApp('/')
+    const all = await screen.findByRole('navigation', { name: 'All' })
+    expect(await within(all).findByRole('link', { name: 'Plan the offsite' }, { timeout: 4000 })).toBeTruthy()
+    expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(1)
+  })
+
+  it('creates no chat app for a person who has none', async () => {
+    const calls = chatApi(undefined)
+    renderApp('/')
+    await screen.findByRole('region', { name: 'Your recent apps' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(calls.calls.filter((c) => c.method !== 'GET')).toEqual([])
+  })
+
+  it('offers to create the chat app for a person who has none, and follows it until it runs', async () => {
+    const calls = chatApi(undefined)
+    renderApp('/')
+    const setup = (await screen.findByText('Set up your chat with pi')).closest('.banner') as HTMLElement
+    await userEvent.click(within(setup).getByRole('button', { name: 'Create chat app' }))
+    expect(await screen.findByText('Your chat app is ready', {}, { timeout: 4000 })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Start a chat' }).getAttribute('href')).toBe('/chat')
+    expect(calls.count('POST', '/api/workspaces')).toBe(1)
+    expect(calls.calls.find((c) => c.method === 'POST' && c.path === '/api/workspaces')?.body).toEqual({ displayName: 'pi chat', template: 'chat', sample: true })
+  })
+
+  it('offers no chat app to create to a person who has one, or when pi has no model', async () => {
+    chatApi('Running')
+    const { unmount } = renderApp('/')
+    await screen.findByRole('region', { name: 'Your recent apps' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText('Set up your chat with pi')).toBeNull()
+    unmount()
+    chatApi(undefined, true, 'login')
+    renderApp('/')
+    await screen.findByRole('region', { name: 'Your recent apps' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText('Set up your chat with pi')).toBeNull()
+  })
+
+  it('starts nothing when an admin turned the start on Home off', async () => {
+    const calls = chatApi('Stopped', false)
+    renderApp('/')
+    await screen.findByRole('region', { name: 'Your recent apps' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(0)
+  })
+
   it('greets the person by first name over the painting of the day, with its credit', async () => {
     api([])
     renderApp('/')

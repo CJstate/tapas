@@ -14,6 +14,12 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 **Errors:** the controller refuses to start when `url` is not an `oci` or `https` url with a host, has a user name or password, or has whitespace, a quote (`"`, `'` or a backtick) or a control character; when `trustBundle` is set without `url`; when `trustBundle.configMap` is not a DNS-1123 subdomain; when `trustBundle.key` is empty or outside `[-._a-zA-Z0-9]`; and with executor `docker` or `process` (`misplaced()`). Each error names the key.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 
+### Chart value `config.chat.startOnHome` and `GET /api/chat/status` `startOnHome`
+**Owner:** tapas chart (`config.ChatCfg.StartOnHome`), `internal/gateway/chat` (`ChatStatus.StartOnHome`) · **Consumers:** operators' values files; `ui/src/features/chat/queries.ts` (`useStartChatInBackground`) (verified: `rg -n 'startOnHome|StartOnHome' internal deploy ui/src`)
+**Promises:** on by default. While on, the status answers `startOnHome: true` to a person who may chat, and opening Home starts their chat app in the background when it is `Stopped`. Home never creates one. Off (`false`), the status leaves the field out and Home starts nothing. With chat off or no chat template to use, the field is absent. Either way, focusing or typing in the composer starts or creates the app.
+**Errors:** none. A start that fails on Home shows nowhere; the first message starts the app again and shows why.
+**Since:** 2026-12-03 (nebari-dev/tapas#106)
+
 ### Reason `EnvsFull`
 **Owner:** `internal/reasons` (`EnvsFull`), `internal/executor/kube` (`ClassifyPod`, `isEnvsEviction`) · **Consumers:** the app and job status shown in the UI and API; admins reading the reason (verified: `rg -n 'EnvsFull' internal`)
 **Promises:** when the kubelet evicts a pod with `Usage of EmptyDir volume "envs" exceeds the limit ...`, the Started condition is False with reason `EnvsFull`, the kubelet's line as evidence, blamed on the platform. The title is "The environment is bigger than the space for environments"; the copy says restarting will not help and names `config.environments.node.sizeLimit`. The volume name is matched exactly (`pixienv.EnvsVolume`, quoted), so other emptyDir volumes still give `ScratchFull`. The line is the pod's status message, or the newest `Evicted` event's when the pod ended without one (an app that exits 0 on the eviction leaves the pod Succeeded with no reason, as on EKS 1.37); `ScratchFull` reads its line the same way.

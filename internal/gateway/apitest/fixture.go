@@ -229,6 +229,8 @@ type Options struct {
 	AppAddr func(ctx context.Context, ref workload.Ref, port int32) (string, error)
 	// ChatOff is Config.ChatOff (chat.enabled false).
 	ChatOff bool
+	// NoChatStartOnHome is chat.startOnHome false: Home starts no chat app.
+	NoChatStartOnHome bool
 	// Activity is Config.Activity: where the use of apps is recorded.
 	Activity *activity.Tracker
 }
@@ -403,7 +405,7 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		Environments: o.Environments, PublicHost: o.PublicHost, PixiImage: o.PixiImage, LockAgents: o.LockAgents,
 		TrustedAgents: !o.NoTrustedAgents, DeviceLoginOff: o.NoDeviceLogin, Connectors: conns,
 		ConnectorTokens: o.ConnectorTokens, ConnectorPolicy: checker, ConnectorHTTP: o.ConnectorHTTP, ConnectorVault: vlt, ConnectorSignIn: signInOf(signIn),
-		AppAddr: o.AppAddr, ChatOff: o.ChatOff, Activity: o.Activity,
+		AppAddr: o.AppAddr, ChatOff: o.ChatOff, ChatStartOnHome: !o.NoChatStartOnHome, Activity: o.Activity,
 	})
 	return &Fixture{AI: live, Connectors: conns, Vault: vlt, ConnectorPolicy: connPolicy, T: t, Client: c, Db: db, People: people, Store: sessions, Tokens: tokens, Srv: srv, Revalidator: rv, secure: o.Urls.SecureCookies(o.Secure)}
 }

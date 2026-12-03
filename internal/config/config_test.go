@@ -299,6 +299,23 @@ func TestChatIsOnUnlessTurnedOff(t *testing.T) {
 	}
 }
 
+// Home starts a stopped chat app unless chat.startOnHome is false.
+func TestChatStartsOnHomeUnlessTurnedOff(t *testing.T) {
+	for yaml, want := range map[string]bool{
+		"auth:\n  local:\n    enabled: true\n":                              true,
+		"auth:\n  local:\n    enabled: true\nchat:\n  startOnHome: true\n":  true,
+		"auth:\n  local:\n    enabled: true\nchat:\n  startOnHome: false\n": false,
+	} {
+		p, err := load(t, yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Chat.StartsOnHome(); got != want {
+			t.Errorf("%q: start on home %v, want %v", yaml, got, want)
+		}
+	}
+}
+
 func TestLoadReadsAPILimitsWithSafeDefaults(t *testing.T) {
 	p, err := load(t, "auth:\n  local:\n    enabled: true\napi:\n  limits:\n    streamsPerPerson: 3\n    thumbnailDecodes: 2\n    bodyReadTimeout: 15s\n    uploadBytes: 1048576\n    uploadFiles: 50\n    uploadReadTimeout: 30m\n")
 	if err != nil {

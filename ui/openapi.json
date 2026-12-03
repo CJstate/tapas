@@ -1381,6 +1381,10 @@
             "description": "Chat is on and the person may use a chat template",
             "type": "boolean"
           },
+          "startOnHome": {
+            "description": "Home starts your stopped chat app in the background",
+            "type": "boolean"
+          },
           "template": {
             "type": "string"
           }

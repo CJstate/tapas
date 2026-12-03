@@ -19,7 +19,7 @@ Everything Home used to show is on the **Apps** page: what needs your attention,
 
 ## Your chat app
 
-Chat runs in an app of your own, **pi chat**, which Home creates. Opening Home starts nothing. Your first message creates the app, or starts it when it is stopped, shows its start steps, and sends the message once it runs. That takes a minute the first time.
+Chat runs in an app of your own, **pi chat**, which Home creates. Opening Home starts your chat app in the background when it is stopped, so pi is ready sooner and your conversations list without waiting; an admin can turn that off. Home never creates the app unasked: until you have one, it shows **Set up your chat with pi** with a **Create chat app** button. Focusing or typing in the message box also creates it, or starts it when it is stopped. Your first message waits for it, showing its start steps, and is sent once it runs. That takes a minute the first time.
 
 The chat app shows in Apps like any other app, with no **Open**: it has no page of its own, and its address refuses everyone. It is never shared, and you have one: creating a second is refused, since chat would not know which to use. To start over, delete it in Apps: your conversations stay, in your home folder, and a new chat app finds them.
 

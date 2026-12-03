@@ -3,11 +3,9 @@ import type { AiSettings } from '../../../api'
 import { Banner } from '../../../components/Banner'
 import { Button } from '../../../components/Button'
 import { Card } from '../../../components/Card'
-import { PartTitle } from '../../../components/Section'
 import { Select } from '../../../components/Select'
 import { fieldErrors, problemText } from '../../../lib/http'
 import { keyNeededAgain, onAnotherServer } from '../../ai/ai'
-import { AdminAgents } from './AdminAgents'
 import { addressOf, AI_PROVIDERS, providerAt } from './aiProviders'
 import { useAISettings, useIsAdmin, useResetAISettings, useSaveAISettings } from './queries'
 
@@ -172,40 +170,25 @@ function AIForm({ s }: { s: AiSettings }) {
 /**
  * Settings, AI (platform admins): the OpenAI-compatible address, model and key every
  * AI feature and the coding agents use, in place of the platform config's.
- * A change applies at once. The key is write-only. Under it, whether coding
- * agents may act without asking.
+ * A change applies at once. The key is write-only.
  */
 export function AdminAI() {
-  return (
-    <>
-      <AIProvider />
-      <AdminAgents />
-    </>
-  )
-}
-
-/** The OpenAI-compatible address, model and key. */
-function AIProvider() {
   const admin = useIsAdmin()
   const q = useAISettings(admin)
-  const heading = useId()
   if (!admin) return null
   if (q.isError) return <Banner tone="err" title={problemText(q.error)} />
   if (!q.data) return <div className="muted">Loading</div>
   const s = q.data
   return (
-    <section className="section" aria-labelledby={heading}>
-      <PartTitle part="ai" id={heading}>
-        AI provider
-      </PartTitle>
+    <section className="section" aria-label="AI">
       {!s.enabled ? (
-        <p className="sub tight">
+        <p className="sub">
           AI is turned off for this platform. To turn it on, set <code>ai.enabled: true</code> in the Helm values and upgrade. Then you can
           choose the model and key here.
         </p>
       ) : (
         <>
-          <p className="sub tight">
+          <p className="sub">
             {where(s)} Every AI feature and the coding agents use these at once. Each change is on the audit log, never the key.
           </p>
           <div className="section-sm">

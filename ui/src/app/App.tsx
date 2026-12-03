@@ -13,6 +13,7 @@ import { Connections } from '../features/settings/Connections'
 import { Secrets } from '../features/settings/Secrets'
 import { ApiTokens, Settings } from '../features/settings/Settings'
 import { AdminAI } from '../features/settings/admin/AdminAI'
+import { AdminAgents } from '../features/settings/admin/AdminAgents'
 import { AdminApps } from '../features/settings/admin/AdminApps'
 import { AdminConnectors } from '../features/settings/admin/AdminConnectors'
 import { AdminPolicies, AdminPolicy } from '../features/settings/admin/AdminPolicies'
@@ -60,7 +61,7 @@ export function AppRoutes() {
             { path: 'connectors', element: <AdminConnectors /> },
             { path: 'policies', element: <AdminPolicies /> },
             { path: 'policies/:id', element: <AdminPolicy /> },
-            { path: 'agents', element: <Navigate to="/settings/ai" replace /> },
+            { path: 'agents', element: <AdminAgents /> },
             { path: 'apps', element: <AdminApps /> },
             { path: 'usage', element: <Usage /> },
             { path: 'storage', element: <Storage /> },

@@ -304,11 +304,12 @@ export function ApiTokens() {
   )
 }
 
-/** Admin pages, for platform admins only: the AI ones first (Policies right after the Connectors they govern), then the platform's. Coding agents are part of AI. */
+/** Admin pages, for platform admins only: the AI ones first (Policies right after the Connectors they govern), then the platform's. */
 const ADMIN: { to: string; label: string; icon: Part }[] = [
   { to: 'ai', label: 'AI', icon: 'ai' },
   { to: 'connectors', label: 'Connectors', icon: 'connectors' },
   { to: 'policies', label: 'Policies', icon: 'policies' },
+  { to: 'agents', label: 'Agents', icon: 'trust' },
   { to: 'apps', label: 'All apps', icon: 'apps' },
   { to: 'usage', label: 'Usage', icon: 'usage' },
   { to: 'storage', label: 'Storage', icon: 'storage' },

@@ -6,16 +6,14 @@ import { adminMe, me } from '../../../test/fixtures'
 
 afterEach(() => vi.unstubAllGlobals())
 
-describe('Coding agents, under Settings, AI', () => {
+describe('Agents settings', () => {
   it('turns off letting agents act without asking, which ends it where it is on', async () => {
     const api = mockApi({
       'GET /api/me': { body: adminMe },
-      'GET /api/admin/ai': { body: { enabled: false } },
       'GET /api/admin/agents': { body: { allowTrusted: true, configAllows: true } },
       'PUT /api/admin/agents': (c) => ({ body: { allowTrusted: (c.body as { allowTrusted: boolean }).allowTrusted, configAllows: true } }),
     })
-    renderApp('/settings/ai')
-    expect(await screen.findByRole('heading', { level: 2, name: 'Coding agents' })).toBeTruthy()
+    renderApp('/settings/agents')
     const toggle = await screen.findByRole('switch', { name: 'Owners may let their agents act without asking' })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     await userEvent.click(toggle)
@@ -24,12 +22,8 @@ describe('Coding agents, under Settings, AI', () => {
   })
 
   it('says when the platform config turns it off', async () => {
-    mockApi({
-      'GET /api/me': { body: adminMe },
-      'GET /api/admin/ai': { body: { enabled: false } },
-      'GET /api/admin/agents': { body: { allowTrusted: true, configAllows: false } },
-    })
-    renderApp('/settings/ai')
+    mockApi({ 'GET /api/me': { body: adminMe }, 'GET /api/admin/agents': { body: { allowTrusted: true, configAllows: false } } })
+    renderApp('/settings/agents')
     expect(await screen.findByText(/agents.allowTrusted is false in the platform config/)).toBeTruthy()
     expect(screen.queryByRole('switch')).toBeNull()
   })

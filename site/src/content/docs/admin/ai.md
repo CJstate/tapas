@@ -113,7 +113,7 @@ config:
 
 On a coding agent's app page (an agent with read-write API access), its owner can turn on **Let it act without asking** for 1 to 24 hours (8 by default). Until then the agent's own token may do whatever the owner may do with a read-write token, directly: start, stop and delete apps, attach the owner's secrets, share apps. It never acts as an admin, even for an admin, and like every token it still cannot approve or reject plans, make API tokens or change this switch. Only the owner can turn it on, signed in in the browser; no API token can. It ends by itself and the agent asks again at once; the app does not restart.
 
-The risk is the agent's: a web page, file or package that tricks it can then act as its owner. Set `allowTrusted: false` to refuse it, or switch it off in **Settings > AI** (platform admins): no one can turn it on and every agent acting without asking goes back to asking at once. Turning it on or off, its end, and every change the agent makes while it is on are on the audit log; those changes name the agent's app (`app:<app>`, via `trusted`) as the actor.
+The risk is the agent's: a web page, file or package that tricks it can then act as its owner. Set `allowTrusted: false` to refuse it, or switch it off in **Settings > Agents** (platform admins): no one can turn it on and every agent acting without asking goes back to asking at once. Turning it on or off, its end, and every change the agent makes while it is on are on the audit log; those changes name the agent's app (`app:<app>`, via `trusted`) as the actor.
 
 ## MCP for coding agents
 

@@ -86,7 +86,7 @@ Copied from both specs. The broker spec's items keep their numbers 1-11. The Fra
 | 20 | Frames config, template flag and Frames cap | tapas | #84 | Slice 19 | 17, 18 |
 | 21 | The Frames MCP forwarder | tapas | #85 | Slice 20 | 14, 16, 19 |
 | 22 | Frames endpoint in the gateway | tapas | #86 | Slice 21 | 14, 16, 18, 19 |
-| 23 | Helper route and agent pod wiring | tapas | tapas#A23 | Slice 22 | 15, 17 |
+| 23 | Helper route and agent pod wiring | tapas | #87 | Slice 22 | 15, 17 |
 | 24 | pi and Claude Code configuration | tapas | tapas#A24 | Slice 23 | 15, 17 |
 | 25 | Frames docs and the test cluster | tapas | tapas#A25 | Slice 24 | 1, 2, 3, 4, 7, 8, 12, 13, 14, 15, 16, 18, 19, 20 |
 
@@ -1057,7 +1057,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 ## Slice 23: Helper route and agent pod wiring
 **Goal:** An agent app whose template sets `agentFrames`, with Frames on, gets `JAVO_FRAMES_URL` pointing at its helper and the Frames guide, and the helper's `/frames` route forwards to the gateway with the app token so the agent holds no credential.
 **Repos / branches:** tapas: `slice/frames-23-helper-pod` (base: `slice/frames-22-mount`)
-**PRs:** tapas#A23 "Helper /frames route and agent pod wiring"
+**PRs:** #87 "Helper /frames route and agent pod wiring"
 **Depends on:** Slice 22
 **Contracts touched:** Agent helper route `/frames`, Agent variable `JAVO_FRAMES_URL`, API guide (`AGENTS.md`): the Secret holds two guides and the Pod spec picks one
 **Docs updated:** `docs/architecture/contracts.md` (Agent helper route `/frames`; Agent variable `JAVO_FRAMES_URL`; API guide (`AGENTS.md`): the Secret holds two guides and the Pod spec picks one), `docs/architecture/patterns.md` (A coding agent's credentials live in the helper sidecar; the agent gets only local helper addresses; the helper drops incoming credentials, adds its own, forwards to fixed destinations, and logs method and path only: the third route)
@@ -1116,7 +1116,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 **Validation:**
 | Step | Command / action | Expected |
 |---|---|---|
-| node | `node --test pod/files/agents/` | ok, existing tests unmodified |
+| node | `node --test "pod/**/*.test.mjs"` | ok, existing tests unmodified |
 | templates | `go test -count=1 ./internal/controller/workspace/ -run Shipped` | ok |
 | stateless | the Frames spec's first three Design Risks checks: `pi mcp list` and `claude mcp list` against `framesmcp.NewHandler` over `httptest` in the agents environment | both list `frames` with two tools; transcripts in the PR |
 
@@ -1131,7 +1131,7 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - Produces: `export function ownMcp(dir, url)`; `claude-start.sh` reads `JAVO_FRAMES_URL`.
 
 - [ ] **Step 1: Failing tests** from the "pi config" and "Claude Code start" rows, plus Review Focus 5 (`mcpServers` an array, `null`, a string: backed up and rewritten).
-- [ ] **Step 2:** `node --test pod/files/agents/`. Expected: FAIL.
+- [ ] **Step 2:** `node --test "pod/**/*.test.mjs"`. Expected: FAIL.
 - [ ] **Step 3:** Implement following `models.json` handling and `pi-start.sh`.
 - [ ] **Step 4:** Re-run. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(agents): a frames MCP server in pi and Claude Code`.
@@ -1152,6 +1152,8 @@ Merge order: the spec branch `docs/frames-and-agent-token-broker-specs` (its PR 
 - [ ] **Step 5:** Update `contracts.md` and `patterns.md`. **Commit** `feat(templates): pi and Claude Code apps get Frames`.
 
 **Checkpoint (controller, after the last task; implementers ignore):** run validation, paste evidence, open PR(s), STOP for go-ahead.
+
+**Evidence (2026-12-03, working tree on a73f51b):** `node --test "pod/**/*.test.mjs"`: 85 pass, existing tests unmodified (the plan's directory form fails on this host's Node; CI uses the glob form); `go test -count=1 ./internal/controller/workspace/` (envtest 1.37.0): ok, including `-run Shipped`; `make test-local`: exit 0. Owner decisions 2026-12-03: claude-code's layout fingerprint re-recorded (existing Claude Code apps restart once on upgrade; contracts.md says so), and `TestClaudeCodeContinuesItsLastConversation` runs the repo's `claude-start.sh` in place of the image path with its checks unchanged. Stateless check, run by hand against `framesmcp.NewHandler` with throwaway homes (the owner's own Claude Code and pi configs verified unchanged afterwards): `pi mcp list` with an `mcp.json` written by the real `ownMcp` shows `frames: connected, 2 tools` (`get_frame`, `list_frames`); Claude Code 2.1.334 (`claude mcp list` takes no `--mcp-config`, so `claude -p` with `claude-start.sh`'s `--mcp-config` and `--output-format stream-json`) lists `frames` connected with `mcp__frames__get_frame` and `mcp__frames__list_frames`. Still open for Slice 25: no approval prompt in an interactive session (Q34; `-p` cannot show one) and no per-call prompt (Q40). Task reviews: Task 35 and Task 36 approved first time; minors in the ledger.
 
 ## Slice 25: Frames docs and the test cluster
 **Goal:** An admin turns Frames on on the test cluster by following the docs alone, and a person's pi and Claude Code apps read their Frames as them, also after the browser session is long gone.

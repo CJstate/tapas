@@ -225,7 +225,7 @@ func TestAgentTemplatesStartTheSessionBeforeTtyd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, agent string }{
-		{"claude-code", "claude --continue || claude; exec bash"},
+		{"claude-code", "/opt/javo/agents/claude-start.sh"},
 		{"pi", "/opt/javo/agents/pi-start.sh"},
 	} {
 		tpl := shippedTemplate(t, tc.name)
@@ -306,6 +306,10 @@ func TestClaudeCodeContinuesItsLastConversation(t *testing.T) {
 	if len(argv) < 4 || argv[1] != "/opt/javo/agents/agent-serve.sh" {
 		t.Fatalf("argv = %q, want agent-serve.sh FOLDER COMMAND", argv)
 	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "..", "pod", "files", "agents", "claude-start.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		label        string
 		conversation bool
@@ -332,7 +336,9 @@ func TestClaudeCodeContinuesItsLastConversation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			cmd := exec.Command("/bin/sh", "-c", argv[3])
+			// The image path of the start script is the repo's copy here.
+			command := strings.ReplaceAll(argv[3], "/opt/javo/agents/claude-start.sh", script)
+			cmd := exec.Command("/bin/sh", "-c", command)
 			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%q: %v\n%s", argv[3], err, out)

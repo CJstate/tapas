@@ -82,3 +82,6 @@ spec:
   # It gets the admin's agent model (or the person's own key) and the first
   # prompt of "Build with pi" in the search bar.
   agentModel: true
+  # With Frames on (config frames.enabled) it gets the organization's Frames
+  # through a read-only MCP server at the helper's address.
+  agentFrames: true

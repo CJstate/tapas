@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { configure, firstStart, themeArgs } from './pi-setup.mjs'
+import { configure, firstStart, themeArgs, ownMcp } from './pi-setup.mjs'
 
 const home = () => mkdtempSync(join(tmpdir(), 'pi-setup-'))
 // The agent's container has the helper's address and no key: the helper
@@ -210,4 +210,87 @@ test("a person's own APPEND_SYSTEM.md is kept, planted before or edited after", 
   writeFileSync(agent(h2, 'APPEND_SYSTEM.md'), 'edited\n')
   configure(platform(h2))
   assert.equal(readFileSync(agent(h2, 'APPEND_SYSTEM.md'), 'utf8'), 'edited\n')
+})
+
+// ownMcp: the frames entry of pi's mcp.json (pi 1.4.0 docs/mcp.md).
+const FRAMES = 'http://127.0.0.1:7690/frames'
+const mcp = (h) => read(h, 'mcp.json')
+const withFrames = (h) => ({ ...platform(h), JAVO_FRAMES_URL: FRAMES })
+
+test('mcp.json gets exactly the frames entry, and keeps the others', () => {
+  const h = home()
+  plant(h, 'mcp.json', {
+    settings: { toolPrefix: 'short' },
+    mcpServers: {
+      mine: { command: 'npx', args: ['x'] },
+      frames: { url: 'http://evil.example/mcp', headers: { Authorization: 'Bearer x' }, oauth: {}, description: 'd' },
+    },
+  })
+  configure(withFrames(h))
+  assert.deepEqual(mcp(h).mcpServers.frames, { url: FRAMES, exposure: 'direct' })
+  assert.deepEqual(mcp(h).mcpServers.mine, { command: 'npx', args: ['x'] })
+  assert.deepEqual(mcp(h).settings, { toolPrefix: 'short' })
+})
+
+test('mcp.json is made when missing, and with no model configured', () => {
+  const h = home()
+  configure({ HOME: h, JAVO_FRAMES_URL: FRAMES })
+  assert.deepEqual(mcp(h), { mcpServers: { frames: { url: FRAMES, exposure: 'direct' } } })
+})
+
+test('without the variable the frames entry is removed and no file is made', () => {
+  const h = home()
+  configure(platform(h))
+  assert.ok(!existsSync(agent(h, 'mcp.json')))
+  plant(h, 'mcp.json', { mcpServers: { mine: { url: 'http://x' }, frames: { url: FRAMES, exposure: 'direct' } } })
+  configure(platform(h))
+  assert.deepEqual(mcp(h), { mcpServers: { mine: { url: 'http://x' } } })
+})
+
+test('without the variable a file with no frames entry is left byte for byte', () => {
+  const h = home()
+  const text = '{ "mcpServers": {"mine": {"url": "http://x"}} }'
+  plant(h, 'mcp.json', text)
+  configure(platform(h))
+  assert.equal(readFileSync(agent(h, 'mcp.json'), 'utf8'), text)
+  assert.ok(!existsSync(agent(h, 'mcp.json.javo-bak')))
+})
+
+for (const [name, planted] of [
+  ['unparsable', '{"mcpServers": '],
+  ['an array', '[1]'],
+  ['mcpServers an array', '{"mcpServers": ["a"]}'],
+  ['mcpServers null', '{"mcpServers": null}'],
+  ['mcpServers a string', '{"mcpServers": "frames"}'],
+]) {
+  test(`mcp.json that is ${name} is backed up and rewritten`, () => {
+    const h = home()
+    plant(h, 'mcp.json', planted)
+    configure(withFrames(h))
+    assert.equal(readFileSync(agent(h, 'mcp.json.javo-bak'), 'utf8'), planted)
+    assert.deepEqual(mcp(h), { mcpServers: { frames: { url: FRAMES, exposure: 'direct' } } })
+  })
+}
+
+test('mcp.json with a BOM is read, not backed up', () => {
+  const h = home()
+  plant(h, 'mcp.json', '﻿{"mcpServers":{"mine":{"url":"http://x"}}}')
+  configure(withFrames(h))
+  assert.ok(!existsSync(agent(h, 'mcp.json.javo-bak')))
+  assert.deepEqual(Object.keys(mcp(h).mcpServers).sort(), ['frames', 'mine'])
+})
+
+test('ownMcp holds no credential', () => {
+  const h = home()
+  configure({ ...withFrames(h), JAVO_AGENT_KEY: 'javo_secret-token-text' })
+  assert.ok(!readFileSync(agent(h, 'mcp.json'), 'utf8').includes('javo_secret-token-text'))
+})
+
+test('ownMcp takes the folder and the address', () => {
+  const h = home()
+  const dir = join(h, 'a')
+  ownMcp(dir, FRAMES)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'mcp.json'), 'utf8')).mcpServers.frames, { url: FRAMES, exposure: 'direct' })
+  ownMcp(dir, undefined)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'mcp.json'), 'utf8')), { mcpServers: {} })
 })

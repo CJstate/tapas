@@ -13,7 +13,8 @@
 // models.json is always pi-setup's: it is rewritten on every start, so code
 // that can write the home cannot point it at another server, and no other
 // provider in models.json or auth.json may name $JAVO_AGENT_KEY. Everything
-// else in those files is the person's and is kept. settings.json is written
+// else in those files is the person's and is kept. With JAVO_FRAMES_URL it
+// also makes the frames server in mcp.json (see ownMcp). settings.json is written
 // only when it is missing or still what pi-setup wrote last (its sha256 is
 // kept in .javo-managed.json), and not once pi is signed in (auth.json). No
 // key is written, nor in pi's environment: JAVO_AGENT_BASE_URL is the local
@@ -199,6 +200,39 @@ function ownAppendSystem(dir, managed) {
   return content
 }
 
+// ownMcp makes mcpServers.frames in mcp.json (pi 1.4.0 docs/mcp.md) exactly
+// {url, exposure: "direct"} when url is set, and removes it when not: the
+// frames server is Tapas's, rewritten on every start, and the person's other
+// servers and settings are kept. Without a url no file is made. A file that
+// is not JSON, not an object, or whose mcpServers is not an object (an
+// array, null, a string) is replaced, its text kept in mcp.json.javo-bak.
+export function ownMcp(dir, url) {
+  const path = join(dir, 'mcp.json')
+  const cur = readText(path)
+  if (cur === undefined && !url) return
+  let cfg
+  try {
+    cfg = cur === undefined ? {} : JSON.parse(stripBom(cur))
+  } catch {
+    cfg = undefined
+  }
+  if (!isObject(cfg) || (cfg.mcpServers !== undefined && !isObject(cfg.mcpServers))) {
+    if (!url) return
+    if (cur !== undefined) writePrivate(dir, path + '.javo-bak', cur)
+    cfg = {}
+  }
+  if (url) {
+    cfg.mcpServers ??= {}
+    cfg.mcpServers.frames = { url, exposure: 'direct' }
+  } else if (cfg.mcpServers?.frames !== undefined) {
+    delete cfg.mcpServers.frames
+  } else {
+    return
+  }
+  const content = JSON.stringify(cfg, null, 2) + '\n'
+  if (content !== cur) writePrivate(dir, path, content)
+}
+
 export function configure(env) {
   const dir = agentDir(env)
   const want = wanted(env)
@@ -221,6 +255,7 @@ export function configure(env) {
   }
   const settings = signed ? undefined : nextSettings(dir, want, managed)
   if (settings !== undefined) next['settings.json'] = sha(settings)
+  ownMcp(dir, env.JAVO_FRAMES_URL)
   const append = ownAppendSystem(dir, managed)
   if (append !== undefined) next[APPEND_SYSTEM] = sha(append)
   if (Object.keys(next).length > 0 || existsSync(join(dir, MANAGED))) {

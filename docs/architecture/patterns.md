@@ -115,7 +115,7 @@ The agent token janitor, `agenttoken.Broker.RunJanitor(ctx, first, every)`, take
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
 
 ### Start scripts in `pod/files/agents` rewrite the agent's Tapas-owned config on every start and keep the person's own entries; each script has a `.test.mjs` beside it
-`pod/files/agents/pi-setup.mjs:12-21`, `:89-115`, `pod/files/agents/pi-start.sh`, `pod/files/agents/pi-start.test.mjs`
+`pod/files/agents/pi-setup.mjs:12-21`, `:89-115`, `pod/files/agents/pi-start.sh`, `pod/files/agents/pi-start.test.mjs`, `pod/files/agents/claude-start.sh`, `pod/files/agents/claude-start.test.mjs`
 
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
 

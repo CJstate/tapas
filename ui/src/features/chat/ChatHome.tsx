@@ -17,6 +17,7 @@ import {
   usePromptInputController,
 } from '@/components/ai-elements/prompt-input'
 import { Banner } from '../../components/Banner'
+import { BrandLogo } from '../../components/BrandLogo'
 import { problemText } from '../../lib/http'
 import { useMe } from '../../lib/queries'
 import { agentLabel, useAgentStatus, useBuildWithAgent } from '../ai/ai'
@@ -142,7 +143,12 @@ export function ChatHome() {
           <ChatSession key={id} id={id} first={first?.id === id ? first.text : undefined} onControls={onControls} />
         </Suspense>
       ) : (
-        <h1 className="chat-hello">{name ? `${greeting()}, ${name}` : greeting()}</h1>
+        <div className="chat-intro">
+          <div className="chat-mark" aria-hidden="true">
+            <BrandLogo />
+          </div>
+          <h1 className="chat-hello">{name ? `${greeting()}, ${name}` : greeting()}</h1>
+        </div>
       )}
       <div className="chat-dock">
         {noModel ? (

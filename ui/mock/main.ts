@@ -941,10 +941,10 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (key === 'POST /api/auth/logout') return reply(204, null)
   // AI is on in the mock unless ?ai=off.
   if (key === 'GET /api/ai/status') return reply(200, aiParams.get('ai') === 'off' ? aiOff : aiOn)
-  // The coding agent has no model yet (Describe it says how to add one); ?agent=off has no agent at all.
+  // The coding agent has the platform's model unless ?model=off (Describe it then says how to add one); ?agent=off has no agent at all.
   if (key === 'GET /api/ai/agent')
-    return reply(200, { available: aiParams.get('agent') !== 'off', mode: aiParams.get('model') === 'on' ? 'platform' : 'login', template: 'pi', templateName: 'pi coding agent' })
-  // Home is the chat unless ?chat=off; with no model (the default) it says how to add one, ?model=on chats.
+    return reply(200, { available: aiParams.get('agent') !== 'off', mode: aiParams.get('model') === 'off' ? 'login' : 'platform', template: 'pi', templateName: 'pi coding agent' })
+  // Home is the chat unless ?chat=off; it chats, or with ?model=off says how to add a model.
   if (key === 'GET /api/chat/status')
     return reply(200, aiParams.get('chat') === 'off' ? { enabled: false } : { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
   // Past conversations, newest first.

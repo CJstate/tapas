@@ -755,6 +755,26 @@ func TestPiTemplateIsTheCodingAgent(t *testing.T) {
 	}
 }
 
+// The shipped agents that read the organization's Frames: Home chat as well
+// as the pi and Claude Code terminals. Each sets agentFrames and meets what
+// the reconciler and the template check ask of it: category agents, an API
+// token, and apps that are never shared.
+func TestShippedAgentsGetFrames(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"chat", "pi", "claude-code"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tpl := shippedTemplate(t, name)
+			if !tpl.Spec.AgentFrames {
+				t.Fatal("agentFrames is not set")
+			}
+			if tpl.Spec.Category != model.CategoryAgents || !tpl.Spec.APIToken || model.MaxSharing(tpl) != model.AccessPrivate {
+				t.Fatalf("category %q, apiToken %v, maxSharing %s", tpl.Spec.Category, tpl.Spec.APIToken, model.MaxSharing(tpl))
+			}
+		})
+	}
+}
+
 // A template that hands its agent the API guide (apiGuidePaths) gives it the
 // deploy rights the guide describes: its token may create and change the
 // owner's apps and jobs (agentDeploy), on apps that are never shared.

@@ -64,7 +64,7 @@ The entry for Frames is `audience: frames`, `scope: openid email frames-audience
 
 ### Templates
 
-A template gives its apps Frames with `agentFrames: true`. It needs `apiToken`, and its `maxSharing` must be `Private` (or empty), because an agent that reads Frames holds its owner's access. The shipped `pi` and Claude Code templates set it. A template of your own is refused with "agentFrames needs apiToken" or "agentFrames needs maxSharing Private" otherwise.
+A template gives its apps Frames with `agentFrames: true`. It needs `apiToken`, and its `maxSharing` must be `Private` (or empty), because an agent that reads Frames holds its owner's access. The shipped `pi`, Claude Code and Home chat (`chat`) templates set it. A template of your own is refused with "agentFrames needs apiToken" or "agentFrames needs maxSharing Private" otherwise.
 
 ### Reach to Frames
 

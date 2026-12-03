@@ -48,9 +48,10 @@ export const MessageContent = ({
   <div
     className={cn(
       "is-user:dark flex w-fit max-w-full min-w-0 flex-col gap-2 overflow-hidden text-sm",
-      "group-[.is-user]:ml-auto group-[.is-user]:rounded-lg group-[.is-user]:bg-secondary group-[.is-user]:px-4 group-[.is-user]:py-3 group-[.is-user]:text-foreground",
-      // A reply takes the column from its first part, so tool rows do not grow as text arrives.
-      "group-[.is-assistant]:w-full group-[.is-assistant]:text-foreground",
+      // The user's message: a muted bubble with the Hub's 18px corners.
+      "group-[.is-user]:ml-auto group-[.is-user]:rounded-2xl group-[.is-user]:bg-(--idle-soft) group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:leading-[22px] group-[.is-user]:text-foreground",
+      // A reply takes the column from its first part, so tool rows do not grow as text arrives; its parts sit 16px apart.
+      "group-[.is-assistant]:w-full group-[.is-assistant]:gap-4 group-[.is-assistant]:text-foreground",
       className
     )}
     {...props}

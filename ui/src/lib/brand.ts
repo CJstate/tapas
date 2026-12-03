@@ -8,6 +8,14 @@ export type Brand = BrandingView
 /** The built-in look: the Powershift | Intelligence Hub name, the Tapas ring mark, the favicon and the navy accent. */
 export const DEFAULT_BRAND: Brand = { name: 'Powershift | Intelligence Hub' }
 
+/**
+ * The name where there is room for one word, such as the sidebar's header:
+ * the part before " | ", so "Powershift | Intelligence Hub" shows as "Powershift".
+ */
+export function shortName(name: string): string {
+  return name.split(' | ')[0].trim() || name
+}
+
 let current: Brand = DEFAULT_BRAND
 
 /** The look in use; set once at start, before the first render. */

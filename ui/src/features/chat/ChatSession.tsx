@@ -6,6 +6,7 @@ import { useChat } from '@ai-sdk/react'
 import { useQuery } from '@tanstack/react-query'
 import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { COPIED_MS } from '../../components/CopyButton'
 import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router'
 import type { LinkSafetyConfig, LinkSafetyModalProps } from 'streamdown'
@@ -25,6 +26,7 @@ import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
+import { stepTitle } from './steps'
 
 /** What the composer, which Home owns, needs from the conversation. */
 export interface ChatControls {
@@ -157,7 +159,12 @@ function Parts({ message, streaming, links }: { message: UIMessage; streaming: b
           case 'dynamic-tool':
             return (
               <Tool key={key}>
-                <ToolHeader type={`tool-${p.toolName}`} title={p.toolName} state={p.state} />
+                <ToolHeader
+                  title={stepTitle(p.toolName, p.input, p.state === 'input-streaming' || p.state === 'input-available')}
+                  name={p.toolName}
+                  state={p.state}
+                  input={p.input}
+                />
                 <ToolContent>
                   <ToolInput input={p.input} />
                   <ToolOutput output={outputOf(p)} errorText={p.state === 'output-error' ? p.errorText : undefined} />
@@ -170,6 +177,28 @@ function Parts({ message, streaming, links }: { message: UIMessage; streaming: b
         }
       })}
     </>
+  )
+}
+
+/** Under a finished reply: Copy, which copies its text and says "Copied" for a moment. */
+function ReplyActions({ message }: { message: UIMessage }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), COPIED_MS)
+    return () => clearTimeout(t)
+  }, [copied])
+  const text = textOf(message)
+  if (!text) return null
+  return (
+    <div className="reply-actions">
+      <button type="button" className="reply-action" onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}>
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+      <span role="status" className="sr-only">
+        {copied ? 'Copied' : ''}
+      </span>
+    </div>
   )
 }
 
@@ -364,6 +393,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
                 <MessageContent>
                   <Parts message={m} streaming={streaming && m === last} links={links} />
                 </MessageContent>
+                {m.role === 'assistant' && !(streaming && m === last) && <ReplyActions message={m} />}
               </Message>
             ))}
           {app.state.phase === 'starting' && (

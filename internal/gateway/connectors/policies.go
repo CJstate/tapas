@@ -13,8 +13,11 @@ import (
 
 // PolicyCondition is one check of a rule.
 type PolicyCondition struct {
-	Text string `json:"text,omitempty" doc:"The check in words; empty when only its Rego says it"`
-	Rego string `json:"rego,omitempty" doc:"The line of the rule it came from; empty for a check the rule's METADATA custom.when wrote"`
+	Text    string   `json:"text,omitempty" doc:"The check in words; empty when only its Rego says it"`
+	Rego    string   `json:"rego,omitempty" doc:"The line of the rule it came from; empty for a check the rule's METADATA custom.when wrote"`
+	Kind    string   `json:"kind,omitempty" enum:"connector,tool,mode,person,group,agent,approval,phase" doc:"What the check is about; empty when it is not in words or custom.when wrote it"`
+	Negated bool     `json:"negated,omitempty" doc:"The check holds when that is not so (not in the group, not approved)"`
+	Values  []string `json:"values,omitempty" doc:"What the check compares with: connectors' slugs, tools, a group"`
 }
 
 // PolicyRule is one deny or require_approval rule as an admin reads it.
@@ -167,7 +170,7 @@ func policySetOf(rs policy.RuleSet) PolicySet {
 			File: r.File, Line: r.Line, Connectors: nonNil(r.Connectors), Tools: nonNil(r.Tools), Conditions: []PolicyCondition{}, Source: r.Source,
 		}
 		for _, c := range r.Conditions {
-			pr.Conditions = append(pr.Conditions, PolicyCondition{Text: c.Text, Rego: c.Rego})
+			pr.Conditions = append(pr.Conditions, PolicyCondition{Text: c.Text, Rego: c.Rego, Kind: string(c.Kind), Negated: c.Negated, Values: c.Values})
 		}
 		out.Rules = append(out.Rules, pr)
 	}

@@ -18,8 +18,8 @@ const email: PolicyRule = {
   connectors: ['gmail'],
   tools: ['send_draft', 'send_email'],
   conditions: [
-    { text: 'The connector is gmail', rego: 'input.where.connector == "gmail"' },
-    { text: 'The tool is one of send_draft, send_email', rego: 'input.where.tool in send' },
+    { kind: 'connector', values: ['gmail'], text: 'The connector is gmail', rego: 'input.where.connector == "gmail"' },
+    { kind: 'tool', values: ['send_draft', 'send_email'], text: 'The tool is one of send_draft, send_email', rego: 'input.where.tool in send' },
     { rego: 'count(input.what.arguments) > 2' },
   ],
   source: '# METADATA\n# title: Email sends need approval\nrequire_approval contains rego.metadata.rule() if {\n\tinput.where.connector == "gmail"\n}',
@@ -35,7 +35,7 @@ const greenhouse: PolicyRule = {
   line: 6,
   connectors: ['greenhouse'],
   tools: [],
-  conditions: [{ text: 'The person is not in the recruiting group', rego: 'not "recruiting" in input.who.groups' }],
+  conditions: [{ kind: 'group', negated: true, values: ['recruiting'], text: 'The person is not in the recruiting group', rego: 'not "recruiting" in input.who.groups' }],
   source: 'deny contains rego.metadata.rule() if {}',
 }
 
@@ -78,21 +78,43 @@ describe('Policies settings', () => {
   })
 
   it('shows a rule as its checks in turn, what it does, and its Rego', async () => {
-    mockApi({ 'GET /api/me': { body: adminMe }, 'GET /api/admin/connector-policies': { body: set() } })
+    mockApi({
+      'GET /api/me': { body: adminMe },
+      'GET /api/admin/connector-policies': { body: set({ files: [{ name: 'email.rego', source: 'package tapas.rules.email\n\nsend := {"send_email"}' }] }) },
+      'GET /api/admin/connectors': { body: { items: [{ id: 'c1', slug: 'gmail', name: 'Gmail', catalogId: 'gmail', tools: [] }] } },
+    })
     renderApp('/settings/policies/email.rego%3A9')
     expect(await screen.findByRole('heading', { name: 'Email sends need approval' })).toBeTruthy()
+    expect(screen.getByText('email.rego:9 · tapas.rules.email')).toBeTruthy()
     const flow = screen.getByRole('list', { name: 'How Email sends need approval decides' })
     const steps = within(flow).getAllByRole('listitem')
-    expect(steps.map((s) => s.querySelector('.policy-step-t')?.textContent)).toEqual([
-      'An agent calls a connector tool',
-      'The connector is gmail',
-      'The tool is one of send_draft, send_email',
-      'A check written in Rego',
-      'Needs approval',
+    expect(steps.map((s) => s.querySelector('.pflow-head')?.textContent)).toEqual([
+      'An agent calls a tool',
+      'The call goes to Gmail',
+      'The tool is one ofsend_draftsend_email',
+      'count(input.what.arguments) > 2',
+      'Waits for approval',
     ])
-    expect(within(steps[3]).getByText('count(input.what.arguments) > 2')).toBeTruthy()
-    expect(within(steps[1]).getByText('If not, this rule does not apply.')).toBeTruthy()
-    expect(screen.getByLabelText('Rego of Email sends need approval').textContent).toContain('require_approval contains')
+    expect(within(steps[1]).getByText('Connector')).toBeTruthy()
+    expect(within(steps[3]).getByText('Rego')).toBeTruthy()
+    expect(within(steps[1]).getByText('Not this rule')).toBeTruthy()
+    expect(screen.getByText('Every check must hold for this rule to act.')).toBeTruthy()
+    // The whole file, not only the rule.
+    expect(screen.getByLabelText('Rego of Email sends need approval').textContent).toContain('send := {"send_email"}')
+  })
+
+  it('traces a call through the checks to what the rule does', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} }))
+    mockApi({ 'GET /api/me': { body: adminMe }, 'GET /api/admin/connector-policies': { body: set() }, 'GET /api/admin/connectors': { body: { items: [] } } })
+    renderApp('/settings/policies/greenhouse.rego%3A6')
+    const flow = await screen.findByRole('list', { name: 'How Only recruiting uses Greenhouse decides' })
+    const steps = within(flow).getAllByRole('listitem')
+    expect(steps.some((s) => s.dataset.state === 'lit')).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Trace a call' }))
+    // With reduced motion every step lights at once.
+    expect(steps.every((s) => s.dataset.state === 'lit')).toBe(true)
+    expect(steps[1].querySelector('.pflow-head')?.textContent).toBe('The person is not in the grouprecruiting')
+    expect(steps[2].textContent).toContain('Blocked')
   })
 
   it('says when a rule is gone from the loaded rules', async () => {

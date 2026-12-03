@@ -91,17 +91,22 @@ func customWhen(a *ast.Annotations) []policy.Condition {
 	return out
 }
 
-// subjects names the input fields a rule may compare, as a sentence's
-// subject.
-var subjects = map[string]string{
-	"input.where.connector": "The connector",
-	"input.where.tool":      "The tool",
-	"input.where.mode":      "The tool's mode",
-	"input.who.person":      "The person",
-	"input.agent.name":      "The agent",
-	"input.agent.app":       "The agent's app",
-	"input.phase":           "The phase",
-	"input.checkpoint":      "The checkpoint",
+// subject is an input field a rule may compare: its words as a sentence's
+// subject, and what it is about.
+type subject struct {
+	words string
+	kind  policy.ConditionKind
+}
+
+var subjects = map[string]subject{
+	"input.where.connector": {"The connector", policy.KindConnector},
+	"input.where.tool":      {"The tool", policy.KindTool},
+	"input.where.mode":      {"The tool's mode", policy.KindMode},
+	"input.who.person":      {"The person", policy.KindPerson},
+	"input.agent.name":      {"The agent", policy.KindAgent},
+	"input.agent.app":       {"The agent's app", policy.KindAgent},
+	"input.phase":           {"The phase", policy.KindPhase},
+	"input.checkpoint":      {"The checkpoint", policy.KindPhase},
 }
 
 // condition is one expression of a rule's body, in words when it has one
@@ -114,11 +119,22 @@ func condition(m *ast.Module, e *ast.Expr) policy.Condition {
 	if len(e.With) > 0 {
 		return c
 	}
-	c.Text = words(m, e)
+	w := words(m, e)
+	if w.text != "" {
+		c.Text, c.Kind, c.Negated, c.Values = w.text, w.kind, w.not, w.values
+	}
 	return c
 }
 
-func words(m *ast.Module, e *ast.Expr) string {
+// worded is a check in words, and what a page needs to lay it out.
+type worded struct {
+	text   string
+	kind   policy.ConditionKind
+	not    bool
+	values []string
+}
+
+func words(m *ast.Module, e *ast.Expr) worded {
 	not := e.Negated
 	switch {
 	case isCall(e, ast.Equal) || isCall(e, ast.NotEqual):
@@ -132,36 +148,36 @@ func words(m *ast.Module, e *ast.Expr) string {
 		subj, ok := subjectOf(a)
 		v, isText := text(m, b)
 		if !ok || !isText {
-			return ""
+			return worded{}
 		}
-		return fmt.Sprintf("%s is %s%s", subj, notWord(not), v)
+		return worded{fmt.Sprintf("%s is %s%s", subj.words, notWord(not), v), subj.kind, not, []string{v}}
 	case isCall(e, ast.Member):
 		x, in := e.Operand(0), e.Operand(1)
 		if ref, ok := in.Value.(ast.Ref); ok && ref.String() == "input.who.groups" {
 			if g, ok := text(m, x); ok {
-				return fmt.Sprintf("The person is %sin the %s group", notWord(not), g)
+				return worded{fmt.Sprintf("The person is %sin the %s group", notWord(not), g), policy.KindGroup, not, []string{g}}
 			}
-			return ""
+			return worded{}
 		}
 		subj, ok := subjectOf(x)
 		vals, isSet := texts(m, in)
 		if !ok || !isSet {
-			return ""
+			return worded{}
 		}
 		if len(vals) == 1 {
-			return fmt.Sprintf("%s is %s%s", subj, notWord(not), vals[0])
+			return worded{fmt.Sprintf("%s is %s%s", subj.words, notWord(not), vals[0]), subj.kind, not, vals}
 		}
-		return fmt.Sprintf("%s is %sone of %s", subj, notWord(not), strings.Join(vals, ", "))
+		return worded{fmt.Sprintf("%s is %sone of %s", subj.words, notWord(not), strings.Join(vals, ", ")), subj.kind, not, vals}
 	}
 	if t, ok := e.Terms.(*ast.Term); ok {
 		if ref, ok := t.Value.(ast.Ref); ok && ref.String() == "input.approval" {
 			if not {
-				return "The call is not approved yet"
+				return worded{"The call is not approved yet", policy.KindApproval, true, nil}
 			}
-			return "The call is approved"
+			return worded{"The call is approved", policy.KindApproval, false, nil}
 		}
 	}
-	return ""
+	return worded{}
 }
 
 // isCall reports whether e is a call of the two-operand built-in b.
@@ -177,10 +193,10 @@ func notWord(not bool) string {
 }
 
 // subjectOf is the words for an input field the rule compares.
-func subjectOf(t *ast.Term) (string, bool) {
+func subjectOf(t *ast.Term) (subject, bool) {
 	ref, ok := t.Value.(ast.Ref)
 	if !ok {
-		return "", false
+		return subject{}, false
 	}
 	s, ok := subjects[ref.String()]
 	return s, ok

@@ -1,4 +1,4 @@
-import { ArrowLeft, Ban, CircleCheck, Hand, PlugZap } from 'lucide-react'
+import { ArrowLeft, Ban, CircleCheck, Hand, Plug } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
 import type { PolicyDecision, PolicyRule, PolicySet } from '../../../api'
@@ -6,10 +6,12 @@ import { Banner } from '../../../components/Banner'
 import { Button } from '../../../components/Button'
 import { Card } from '../../../components/Card'
 import { EmptyState } from '../../../components/EmptyState'
+import { ConnectorLogo } from '../../../components/KindLogo'
 import { PartTitle } from '../../../components/Section'
 import { Segmented } from '../../../components/Segmented'
 import { Switch } from '../../../components/Switch'
 import { problemText } from '../../../lib/http'
+import { PolicyFlow, RegoSource } from './PolicyFlow'
 import { useConnectorPolicies, useConnectors, useIsAdmin, useTryConnectorPolicy } from './queries'
 
 type Effect = PolicyDecision['effect']
@@ -19,12 +21,6 @@ export const EFFECT_LABELS: Record<Effect, string> = {
   deny: 'Blocked',
   require_approval: 'Needs approval',
   allow: 'Allowed',
-}
-
-/** What happens to the call once a rule applies. */
-const EFFECT_OUTCOMES: Record<PolicyRule['effect'], string> = {
-  deny: 'The call does not run. The agent is told why.',
-  require_approval: 'The call waits as a plan until a person approves it on the Approvals page or in chat.',
 }
 
 const policyPath = (id: string) => `/settings/policies/${encodeURIComponent(id)}`
@@ -131,6 +127,7 @@ export function AdminPolicy() {
   const admin = useIsAdmin()
   const { id = '' } = useParams()
   const q = useConnectorPolicies(admin)
+  const conns = useConnectors(admin).data ?? []
   if (!admin) return null
   if (q.isError) return <Banner tone="err" title={problemText(q.error)} />
   if (!q.data) return <div className="muted">Loading</div>
@@ -150,85 +147,37 @@ export function AdminPolicy() {
       </section>
     )
   }
-  const tools = rule.tools ?? []
+  const connectors = rule.connectors ?? []
+  const known = (slug: string) => conns.find((c) => c.slug === slug)
+  const logo = connectors.length === 1 ? known(connectors[0])?.catalogId : undefined
+  const file = q.data.files?.find((f) => f.name === rule.file)
   return (
     <section className="section policy" aria-labelledby="policy-title">
       {back}
       <div className="policy-head">
-        <h2 id="policy-title">{rule.title}</h2>
-        <EffectTag effect={rule.effect} />
+        <span className="policy-mark" aria-hidden="true">
+          {logo ? <ConnectorLogo catalogId={logo} /> : <Plug size={20} />}
+        </span>
+        <div className="policy-head-text">
+          <div className="policy-head-row">
+            <h2 id="policy-title">{rule.title}</h2>
+            <EffectTag effect={rule.effect} />
+          </div>
+          <p className="sub">{rule.description}</p>
+          <p className="mono faint small policy-where">
+            {rule.file}:{rule.line} · {rule.package}
+          </p>
+        </div>
       </div>
-      <p className="sub">{rule.description}</p>
-      <dl className="policy-facts">
-        <div>
-          <dt>Connectors</dt>
-          <dd>{rule.connectors?.length ? <span className="mono">{rule.connectors.join(', ')}</span> : 'Any'}</dd>
-        </div>
-        <div>
-          <dt>Tools</dt>
-          <dd>{tools.length ? <span className="mono">{tools.join(', ')}</span> : 'Any'}</dd>
-        </div>
-        <div>
-          <dt>File</dt>
-          <dd className="mono">
-            {rule.file}:{rule.line}
-          </dd>
-        </div>
-        <div>
-          <dt>Package</dt>
-          <dd className="mono">{rule.package}</dd>
-        </div>
-      </dl>
       <Card className="pad section-sm">
-        <PartTitle part="policies" as="h3" className="card-h">
-          How the rule decides
-        </PartTitle>
-        <Flow rule={rule} />
+        <h3 className="card-h">How it decides</h3>
+        <PolicyFlow rule={rule} connectorName={(slug) => known(slug)?.name ?? slug} />
       </Card>
       <Card className="pad section-sm">
-        <PartTitle part="code" as="h3" className="card-h">
-          Rego
-        </PartTitle>
-        <pre className="policy-src" tabIndex={0} aria-label={`Rego of ${rule.title}`}>
-          <code>{rule.source}</code>
-        </pre>
+        <h3 className="card-h">Rego</h3>
+        <RegoSource source={file?.source ?? rule.source} label={`Rego of ${rule.title}`} />
       </Card>
     </section>
-  )
-}
-
-/** The rule's checks in turn, from the agent's call to what the rule does. */
-export function Flow({ rule }: { rule: PolicyRule }) {
-  const checks = rule.conditions ?? []
-  const Outcome = rule.effect === 'deny' ? Ban : Hand
-  return (
-    <ol className="policy-flow" aria-label={`How ${rule.title} decides`}>
-      <li className="policy-step start">
-        <PlugZap size={16} aria-hidden="true" className="policy-step-ico" />
-        <div>
-          <div className="policy-step-t">An agent calls a connector tool</div>
-        </div>
-      </li>
-      {checks.map((c, i) => (
-        <li key={i} className="policy-step check">
-          <span className="policy-step-n" aria-hidden="true">
-            {i + 1}
-          </span>
-          <div>
-            <div className="policy-step-t">{c.text || 'A check written in Rego'}</div>
-            {c.rego && <code className="policy-step-rego">{c.rego}</code>}
-            <div className="policy-step-else faint small">If not, this rule does not apply.</div>
-          </div>
-        </li>
-      ))}
-      <li className={`policy-step end ${rule.effect}`}>
-        <Outcome size={16} aria-hidden="true" className="policy-step-ico" />
-        <div>
-          <div className="policy-step-t">{EFFECT_LABELS[rule.effect]}</div>
-          <div className="small">{EFFECT_OUTCOMES[rule.effect]}</div>
-        </div>
-      </li>
-    </ol>
   )
 }
 

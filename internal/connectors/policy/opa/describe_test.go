@@ -135,3 +135,40 @@ func TestRulesSayWhatDidNotLoad(t *testing.T) {
 		t.Errorf("after a failed reload = %+v", rs)
 	}
 }
+
+func TestChecksSayWhatTheyAreAbout(t *testing.T) {
+	rs := rulesOf(t, map[string]string{"r.rego": `package tapas.rules.frames
+
+write := {"create_frame", "update_frame"}
+
+# METADATA
+# title: Frames changes need approval
+# description: A person approves each change.
+require_approval contains rego.metadata.rule() if {
+	input.where.connector == "frames"
+	input.where.tool in write
+	not "editors" in input.who.groups
+	not input.approval
+	count(input.what.arguments) > 0
+}
+`})
+	type layout struct {
+		Kind    policy.ConditionKind
+		Negated bool
+		Values  []string
+	}
+	var got []layout
+	for _, c := range rs.Rules[0].Conditions {
+		got = append(got, layout{c.Kind, c.Negated, c.Values})
+	}
+	want := []layout{
+		{policy.KindConnector, false, []string{"frames"}},
+		{policy.KindTool, false, []string{"create_frame", "update_frame"}},
+		{policy.KindGroup, true, []string{"editors"}},
+		{policy.KindApproval, true, nil},
+		{"", false, nil},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("layout = %+v", got)
+	}
+}

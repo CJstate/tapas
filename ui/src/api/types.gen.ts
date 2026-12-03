@@ -1592,6 +1592,14 @@ export type PodRun = {
 
 export type PolicyCondition = {
     /**
+     * What the check is about; empty when it is not in words or custom.when wrote it
+     */
+    kind?: 'connector' | 'tool' | 'mode' | 'person' | 'group' | 'agent' | 'approval' | 'phase';
+    /**
+     * The check holds when that is not so (not in the group, not approved)
+     */
+    negated?: boolean;
+    /**
      * The line of the rule it came from; empty for a check the rule's METADATA custom.when wrote
      */
     rego?: string;
@@ -1599,6 +1607,10 @@ export type PolicyCondition = {
      * The check in words; empty when only its Rego says it
      */
     text?: string;
+    /**
+     * What the check compares with: connectors' slugs, tools, a group
+     */
+    values?: Array<string> | null;
 };
 
 export type PolicyDecision = {

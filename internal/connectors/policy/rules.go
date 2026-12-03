@@ -52,11 +52,31 @@ type Rule struct {
 
 // Condition is one check of a rule. Text is it in words, "" when it could
 // not be put in words; Rego is the line of the rule it came from, "" for
-// a condition written in custom.when.
+// a condition written in custom.when. Kind is what the check is about,
+// Negated whether it holds when that is not so, and Values what it
+// compares with, so a page can lay the check out; all three are left
+// empty when Text is.
 type Condition struct {
-	Text string
-	Rego string
+	Text    string
+	Rego    string
+	Kind    ConditionKind
+	Negated bool
+	Values  []string
 }
+
+// ConditionKind is what a check is about.
+type ConditionKind string
+
+const (
+	KindConnector ConditionKind = "connector"
+	KindTool      ConditionKind = "tool"
+	KindMode      ConditionKind = "mode"
+	KindPerson    ConditionKind = "person"
+	KindGroup     ConditionKind = "group"
+	KindAgent     ConditionKind = "agent"
+	KindApproval  ConditionKind = "approval"
+	KindPhase     ConditionKind = "phase"
+)
 
 // Describer is a checker that can say what rules it has loaded.
 type Describer interface {

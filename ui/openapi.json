@@ -4191,6 +4191,24 @@
       "PolicyCondition": {
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "description": "What the check is about; empty when it is not in words or custom.when wrote it",
+            "enum": [
+              "connector",
+              "tool",
+              "mode",
+              "person",
+              "group",
+              "agent",
+              "approval",
+              "phase"
+            ],
+            "type": "string"
+          },
+          "negated": {
+            "description": "The check holds when that is not so (not in the group, not approved)",
+            "type": "boolean"
+          },
           "rego": {
             "description": "The line of the rule it came from; empty for a check the rule's METADATA custom.when wrote",
             "type": "string"
@@ -4198,6 +4216,16 @@
           "text": {
             "description": "The check in words; empty when only its Rego says it",
             "type": "string"
+          },
+          "values": {
+            "description": "What the check compares with: connectors' slugs, tools, a group",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"

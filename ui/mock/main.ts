@@ -622,7 +622,7 @@ const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)),
 // Connector policy (Settings, Policies): the example rules of deploy/policy/examples as the gateway describes them, with
 // one more check on Greenhouse that has no words, to show a check only its Rego says.
 // ?policies=broken answers as if a newer version of the files did not load.
-const exampleRule = (id: string, effect: 'deny' | 'require_approval', title: string, description: string, connector: string, tools: string[], conditions: { text?: string; rego?: string }[], body: string) => {
+const exampleRule = (id: string, effect: 'deny' | 'require_approval', title: string, description: string, connector: string, tools: string[], conditions: { kind?: 'connector' | 'tool' | 'group' | 'approval'; negated?: boolean; values?: string[]; text?: string; rego?: string }[], body: string) => {
   const [file, line] = id.split(':')
   const source = `# METADATA\n# title: ${title}\n# description: ${description}\n${effect} contains rego.metadata.rule() if {\n${body}\n}`
   return { id, package: `tapas.rules.${file.replace('.rego', '')}`, effect, title, description, file, line: Number(line), connectors: [connector], tools, conditions, source }
@@ -636,9 +636,9 @@ const policyRules = [
     'gmail',
     ['send_draft', 'send_email', 'send_message'],
     [
-      { text: 'The connector is gmail', rego: 'input.where.connector == "gmail"' },
-      { text: 'The tool is one of send_draft, send_email, send_message', rego: 'input.where.tool in send' },
-      { text: 'The call is not approved yet', rego: 'not input.approval' },
+      { kind: 'connector', values: ['gmail'], text: 'The connector is gmail', rego: 'input.where.connector == "gmail"' },
+      { kind: 'tool', values: ['send_draft', 'send_email', 'send_message'], text: 'The tool is one of send_draft, send_email, send_message', rego: 'input.where.tool in send' },
+      { kind: 'approval', negated: true, text: 'The call is not approved yet', rego: 'not input.approval' },
     ],
     '\tinput.where.connector == "gmail"\n\tinput.where.tool in send\n\tnot input.approval',
   ),
@@ -650,9 +650,9 @@ const policyRules = [
     'frames',
     ['create_frame', 'update_frame'],
     [
-      { text: 'The connector is frames', rego: 'input.where.connector == "frames"' },
-      { text: 'The tool is one of create_frame, update_frame', rego: 'input.where.tool in write' },
-      { text: 'The call is not approved yet', rego: 'not input.approval' },
+      { kind: 'connector', values: ['frames'], text: 'The connector is frames', rego: 'input.where.connector == "frames"' },
+      { kind: 'tool', values: ['create_frame', 'update_frame'], text: 'The tool is one of create_frame, update_frame', rego: 'input.where.tool in write' },
+      { kind: 'approval', negated: true, text: 'The call is not approved yet', rego: 'not input.approval' },
     ],
     '\tinput.where.connector == "frames"\n\tinput.where.tool in write\n\tnot input.approval',
   ),
@@ -664,8 +664,8 @@ const policyRules = [
     'greenhouse',
     [],
     [
-      { text: 'The connector is greenhouse', rego: 'input.where.connector == "greenhouse"' },
-      { text: 'The person is not in the recruiting group', rego: 'not "recruiting" in input.who.groups' },
+      { kind: 'connector', values: ['greenhouse'], text: 'The connector is greenhouse', rego: 'input.where.connector == "greenhouse"' },
+      { kind: 'group', negated: true, values: ['recruiting'], text: 'The person is not in the recruiting group', rego: 'not "recruiting" in input.who.groups' },
       { rego: 'count(input.what.arguments) < 100' },
     ],
     '\tinput.where.connector == "greenhouse"\n\tnot "recruiting" in input.who.groups\n\tcount(input.what.arguments) < 100',

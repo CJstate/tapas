@@ -316,7 +316,7 @@ const ADMIN: { to: string; label: string; icon: Part }[] = [
   { to: 'backups', label: 'Backups', icon: 'backups' },
 ]
 
-/** Settings: your connected accounts, secrets and API tokens, for platform admins the admin pages after them, and About last. */
+/** Settings: your API tokens, secrets and connected accounts, for platform admins the admin pages after them, and About last. */
 export function Settings() {
   const admin = useIsAdmin()
   const nav = useRef<HTMLElement>(null)
@@ -329,17 +329,17 @@ export function Settings() {
     <>
       <h1>Settings</h1>
       <nav ref={nav} className="tablist subnav" aria-label="Settings sections">
-        <NavLink to="/settings/connections">
-          <PartIcon part="connectors" size={16} />
-          Connected accounts
+        <NavLink to="/settings/tokens">
+          <PartIcon part="tokens" size={16} />
+          API tokens
         </NavLink>
         <NavLink to="/settings/secrets">
           <PartIcon part="secrets" size={16} />
           Secrets
         </NavLink>
-        <NavLink to="/settings/tokens">
-          <PartIcon part="tokens" size={16} />
-          API tokens
+        <NavLink to="/settings/connections">
+          <PartIcon part="connectors" size={16} />
+          Connected accounts
         </NavLink>
         {admin &&
           ADMIN.map((a) => (

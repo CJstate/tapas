@@ -52,11 +52,11 @@ export function AppRoutes() {
           element: <Settings />,
           children: [
             // Settings opens on its first section.
-            { index: true, element: <Navigate to="connections" replace /> },
+            { index: true, element: <Navigate to="tokens" replace /> },
+            { path: 'tokens', element: <ApiTokens /> },
+            { path: 'secrets', element: <Secrets /> },
             { path: 'connections', element: <Connections /> },
             { path: 'connections/callback/:slug', element: <ConnectionCallback /> },
-            { path: 'secrets', element: <Secrets /> },
-            { path: 'tokens', element: <ApiTokens /> },
             { path: 'ai', element: <AdminAI /> },
             { path: 'connectors', element: <AdminConnectors /> },
             { path: 'policies', element: <AdminPolicies /> },

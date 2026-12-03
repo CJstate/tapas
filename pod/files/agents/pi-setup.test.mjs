@@ -224,7 +224,7 @@ test("a person's own APPEND_SYSTEM.md is kept, planted before or edited after", 
   assert.equal(readFileSync(agent(h2, 'APPEND_SYSTEM.md'), 'utf8'), 'edited\n')
 })
 
-test("pi reaches its owner's connectors through the helper's /mcp, holding no token; other servers are kept", () => {
+test("pi reaches its owner's connectors through the helper's /mcp, holding no token, as tools of their own; other servers are kept", () => {
   const h = home()
   mkdirSync(join(h, '.pi/agent'), { recursive: true })
   writeFileSync(
@@ -233,7 +233,7 @@ test("pi reaches its owner's connectors through the helper's /mcp, holding no to
   )
   configure(platform(h))
   const servers = read(h, 'mcp.json').mcpServers
-  assert.deepEqual(servers.tapas, { url: 'http://127.0.0.1:7690/mcp' })
+  assert.deepEqual(servers.tapas, { url: 'http://127.0.0.1:7690/mcp', exposure: 'hidden', toolExposure: { '*__*': 'direct' } })
   assert.deepEqual(servers.docs, { url: 'https://docs.example.org/mcp' })
 })
 
@@ -241,4 +241,18 @@ test('with no helper (javo local) no MCP server is added', () => {
   const h = home()
   configure({ ...platform(h), JAVO_AGENT_BASE_URL: 'https://model.example.org/v1', JAVO_AGENT_KEY: 'k' })
   assert.ok(!existsSync(join(h, '.pi/agent/mcp.json')))
+})
+
+test('without the helper, the tapas server pi-setup wrote is taken away and a person\'s own is kept', () => {
+  const h = home()
+  configure(platform(h))
+  assert.ok(read(h, 'mcp.json').mcpServers.tapas)
+  const local = { ...platform(h), JAVO_AGENT_BASE_URL: 'https://model.example.org/v1', JAVO_AGENT_KEY: 'k' }
+  configure(local)
+  assert.deepEqual(read(h, 'mcp.json').mcpServers, {})
+
+  const own = { mcpServers: { tapas: { url: 'https://tapas.example.org/mcp' } } }
+  writeFileSync(join(h, '.pi/agent/mcp.json'), JSON.stringify(own))
+  configure(local)
+  assert.deepEqual(read(h, 'mcp.json'), own)
 })

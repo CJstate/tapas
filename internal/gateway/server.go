@@ -201,8 +201,9 @@ type Config struct {
 	AIFeatures config.AIFeatures
 	// InternalHost is the gateway's Service host inside the cluster (such as
 	// javo-gateway.javo-system.svc): pods call the API there, since the
-	// public address may not be reachable from them. It serves /api/ as the
-	// UI host does; browsers cannot reach it.
+	// public address may not be reachable from them. It serves /api/, and
+	// /mcp (coding agents' MCP client, through their helper), as the UI host
+	// does; browsers cannot reach it.
 	InternalHost string
 	// Agent is the admin's agent model ("" while off) and template.
 	Agent apps.AgentConfig
@@ -268,7 +269,7 @@ type Server struct {
 	// exp and uiHost send requests for another host to apps.
 	exp    exposure.Backend
 	uiHost string
-	// internalHost serves /api/ like uiHost (Config.InternalHost).
+	// internalHost serves /api/ and /mcp like uiHost (Config.InternalHost).
 	internalHost string
 	apps         http.Handler
 	// ui is the built UI's files (nil without one): on one host they are
@@ -528,6 +529,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.handler.ServeHTTP(w, r)
 }
 
+// mcpRoute is the MCP endpoint's path (mcp.Route), named here because a
+// binary built with the tag local has no MCP package.
+const mcpRoute = "/mcp"
+
 // forApps is true for a request that arrived on the apps' host. The UI and
 // its API never answer there, so an app cannot be handed the UI's origin. The
 // one exception is the health check: a probe sends the pod's address as Host,
@@ -537,7 +542,7 @@ func (s *Server) forApps(r *http.Request) bool {
 		return false
 	}
 	_, isApp := s.exp.Match(r)
-	if s.internalHost != "" && strings.HasPrefix(r.URL.Path, "/api/") {
+	if s.internalHost != "" && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == mcpRoute) {
 		if h, _, err := net.SplitHostPort(r.Host); (err == nil && strings.EqualFold(h, s.internalHost)) || strings.EqualFold(r.Host, s.internalHost) {
 			return false
 		}

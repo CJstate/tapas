@@ -20,10 +20,15 @@ const (
 	agentHelperAddr   = "127.0.0.1:7690"
 	// agentHelperModelURL is the model's base URL the agent is given.
 	agentHelperModelURL = "http://" + agentHelperAddr + agenthelper.ModelPrefix
-	agentHelperVolume   = "agent-helper"
+	// agentHelperMCPURL is Tapas's MCP endpoint as the agent reaches it.
+	agentHelperMCPURL = "http://" + agentHelperAddr + agenthelper.MCPRoute
+	agentHelperVolume = "agent-helper"
 
 	// envAPISocket tells javo-api to call the API through the helper.
 	envAPISocket = "JAVO_API_SOCKET"
+	// envMCPURL is where the agent reaches Tapas's MCP endpoint, and so
+	// the connectors' tools, through the helper (pi-setup.mjs reads it).
+	envMCPURL = "JAVO_MCP_URL"
 )
 
 // addAgentHelper keeps a coding agent's credentials (a template of
@@ -33,9 +38,11 @@ const (
 // image (runner), which adds them to the calls it forwards. The agent gets
 // JAVO_API_SOCKET, the helper's socket for javo-api, and the helper's local
 // address as its model's base URL; the real one goes to the helper. It runs
-// after the steps that set those variables. An agent with neither
+// after the steps that set those variables. With mcp (the platform serves
+// /mcp) and the API token held, the agent also gets JAVO_MCP_URL, the
+// helper's address for Tapas's MCP endpoint. An agent with neither
 // credential, and every other template, is left as it is.
-func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image) {
+func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image, mcp bool) {
 	if t.Spec.Category != model.CategoryAgents {
 		return
 	}
@@ -58,6 +65,9 @@ func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image) {
 	}
 	app.Env = slices.DeleteFunc(app.Env, held)
 	app.SetEnv(workload.Env{Name: envAPISocket, Value: agentHelperSocket})
+	if mcp && slices.ContainsFunc(moved, func(e workload.Env) bool { return e.Name == envToken }) {
+		app.SetEnv(workload.Env{Name: envMCPURL, Value: agentHelperMCPURL})
+	}
 	if slices.ContainsFunc(moved, isBaseURL) {
 		app.SetEnv(workload.Env{Name: envAgentBaseURL, Value: agentHelperModelURL})
 	}

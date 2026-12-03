@@ -153,6 +153,7 @@ func (o *controllerOptions) appReconciler(common *commonFlags, platform config.P
 		UIDMode: platform.Identity.UIDMode, Exposure: wiring.Exposure(platform),
 		Tokens:     &token.DBStore{Tokens: db.Tokens()},
 		APIURL:     publicURL(platform.URLs, common.publicHost),
+		MCP:        platform.MCP.Enabled,
 		CloneImage: platform.Source.CloneImage, CloneGitConfig: platform.Source.GitConfig, RunnerImage: o.platformImage(),
 		PixiImage:  platform.Environments.PixiImage,
 		Envs:       environmentOptions(platform.Environments),

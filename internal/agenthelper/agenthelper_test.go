@@ -80,6 +80,50 @@ func TestModelCallsGetTheModelKey(t *testing.T) {
 	}
 }
 
+// Tapas's MCP endpoint is reached with the app's token, and a response that
+// streams (server-sent events) reaches the agent as each event is written,
+// not when the stream ends.
+func TestMCPCallsGetTheTokenAndStream(t *testing.T) {
+	var got seen
+	h := Handler(Config{API: upstream(t, &got), Token: "app-token", Log: quiet()})
+	rec := do(t, h, "POST", MCPRoute, map[string]string{"Authorization": "Bearer javo-agent-helper", "Mcp-Session-Id": "s1"})
+	if rec.Code != 200 || got.method != "POST" || got.path != MCPRoute || got.auth != "Bearer app-token" {
+		t.Fatalf("status %d, upstream got %+v", rec.Code, got)
+	}
+
+	first := make(chan struct{})
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: one\n\n")
+		w.(http.Flusher).Flush()
+		close(first)
+		<-done
+	}))
+	t.Cleanup(srv.Close)
+	defer close(done)
+	api, _ := url.Parse(srv.URL)
+	helper := httptest.NewServer(Handler(Config{API: api, Token: "app-token", Log: quiet()}))
+	t.Cleanup(helper.Close)
+	resp, err := http.Get(helper.URL + MCPRoute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	<-first
+	line := make([]byte, len("data: one"))
+	read := make(chan error, 1)
+	go func() { _, err := io.ReadFull(resp.Body, line); read <- err }()
+	select {
+	case err := <-read:
+		if err != nil || string(line) != "data: one" {
+			t.Fatalf("read %q, %v", line, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first event did not reach the agent while the stream was open")
+	}
+}
+
 // Nothing but the API and the model goes out: no other path, no path that
 // climbs out of /api/, no other host, and no model route without a model.
 func TestOtherRequestsAreRefused(t *testing.T) {
@@ -87,7 +131,7 @@ func TestOtherRequestsAreRefused(t *testing.T) {
 	h := Handler(Config{API: upstream(t, &got), Token: "app-token", Log: quiet()})
 	for _, target := range []string{
 		"/", "/metrics", "/apix", "/api/../admin", "/api/%2e%2e/admin", "/api/x/../../admin",
-		ModelPrefix + "/chat/completions",
+		ModelPrefix + "/chat/completions", "/mcp/", "/mcpx", "/mcp/../admin", "/.well-known/oauth-protected-resource",
 	} {
 		rec := do(t, h, "GET", target, nil)
 		if rec.Code != http.StatusNotFound {
@@ -190,12 +234,15 @@ func TestRunServesOnTheSocketAndLocally(t *testing.T) {
 	}
 }
 
-// Without a token (an app with no API access) the API route is closed.
+// Without a token (an app with no API access) the API and MCP routes are
+// closed.
 func TestNoTokenNoAPI(t *testing.T) {
 	var got seen
 	h := Handler(Config{API: upstream(t, &got), Log: quiet()})
-	if rec := do(t, h, "GET", "/api/me", nil); rec.Code != http.StatusNotFound || got.path != "" {
-		t.Fatalf("status %d, upstream %+v", rec.Code, got)
+	for _, target := range []string{"/api/me", MCPRoute} {
+		if rec := do(t, h, "GET", target, nil); rec.Code != http.StatusNotFound || got.path != "" {
+			t.Fatalf("%s: status %d, upstream %+v", target, rec.Code, got)
+		}
 	}
 }
 

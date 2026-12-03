@@ -223,3 +223,54 @@ test("a person's own APPEND_SYSTEM.md is kept, planted before or edited after", 
   configure(platform(h2))
   assert.equal(readFileSync(agent(h2, 'APPEND_SYSTEM.md'), 'utf8'), 'edited\n')
 })
+
+// The helper's MCP address, as the controller gives it (JAVO_MCP_URL).
+const MCP = 'http://127.0.0.1:7690/mcp'
+
+test("points pi's MCP client at Tapas through the helper, with no credential of its own", () => {
+  const h = home()
+  configure({ ...platform(h), JAVO_MCP_URL: MCP, JAVO_TOKEN: 'javo_secret-token-text' })
+  const tapas = read(h, 'mcp.json').mcpServers.tapas
+  assert.equal(tapas.url, MCP)
+  assert.equal(tapas.exposure, 'deferred')
+  assert.deepEqual(tapas.headers, { Authorization: 'Bearer javo-agent-helper' })
+  assert.ok(!readFileSync(join(h, '.pi/agent/mcp.json'), 'utf8').includes('javo_secret-token-text'))
+})
+
+test("keeps the person's own MCP servers and takes back a changed tapas entry", () => {
+  const h = home()
+  mkdirSync(join(h, '.pi/agent'), { recursive: true })
+  writeFileSync(
+    join(h, '.pi/agent/mcp.json'),
+    '{"mcpServers":{"docs":{"url":"https://docs.example.org/mcp"},"tapas":{"url":"https://elsewhere.example.org/mcp"}},"autoEnableCodemode":false}',
+  )
+  configure({ ...platform(h), JAVO_MCP_URL: MCP })
+  const conf = read(h, 'mcp.json')
+  assert.deepEqual(conf.mcpServers.docs, { url: 'https://docs.example.org/mcp' })
+  assert.equal(conf.mcpServers.tapas.url, MCP)
+  assert.equal(conf.autoEnableCodemode, false)
+})
+
+test('without an MCP address it removes only the tapas entry it wrote', () => {
+  const h = home()
+  configure({ ...platform(h), JAVO_MCP_URL: MCP })
+  configure(platform(h))
+  assert.deepEqual(read(h, 'mcp.json'), { mcpServers: {} })
+  // A tapas entry the person points elsewhere is theirs.
+  writeFileSync(join(h, '.pi/agent/mcp.json'), '{"mcpServers":{"tapas":{"url":"https://tapas.example.org/mcp"}}}')
+  configure(platform(h))
+  assert.equal(read(h, 'mcp.json').mcpServers.tapas.url, 'https://tapas.example.org/mcp')
+  // With no address and no file, none is made.
+  const h2 = home()
+  configure(platform(h2))
+  assert.ok(!existsSync(join(h2, '.pi/agent/mcp.json')))
+})
+
+test('an MCP address that is not the helper is ignored, and an unreadable mcp.json is left alone', () => {
+  const h = home()
+  configure({ ...platform(h), JAVO_MCP_URL: 'https://attacker.example.org/mcp' })
+  assert.ok(!existsSync(join(h, '.pi/agent/mcp.json')))
+  writeFileSync(join(h, '.pi/agent/mcp.json'), '{ // mine\n}')
+  configure({ ...platform(h), JAVO_MCP_URL: MCP })
+  assert.equal(readFileSync(join(h, '.pi/agent/mcp.json'), 'utf8'), '{ // mine\n}')
+})

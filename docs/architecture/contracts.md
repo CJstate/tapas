@@ -85,3 +85,27 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 **Promises:** true with `location: home`: the first start installs and later starts of any app or job with the same files reuse the install. With `location: node` every start installs again, and the docs say so.
 **Errors:** none.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
+
+### Agent helper route `/mcp`
+**Owner:** `internal/agenthelper` (`MCPRoute`) · **Consumers:** pi's MCP client in coding-agent apps, through `JAVO_MCP_URL` (verified: `rg -n 'MCPRoute|JAVO_MCP_URL' internal pod/files/agents`)
+**Promises:** the helper forwards a request for exactly `/mcp`, any method, to the gateway's `/mcp` with the app's API token in place of whatever credentials the request carried, and passes a streamed response (server-sent events) on as it arrives. `/mcp/` and any other path under it are refused like every other path. Without a token the route is closed.
+**Errors:** 404 for a path the helper does not serve or with no token; 502 when the gateway cannot be reached. The gateway answers 404 when MCP is off.
+**Since:** 2026-12-03 (nebari-dev/tapas#101)
+
+### `JAVO_MCP_URL` in coding-agent apps (implicit)
+**Owner:** `internal/controller/workspace` (`addAgentHelper`) · **Consumers:** `pod/files/agents/pi-setup.mjs` (verified: `rg -n 'JAVO_MCP_URL' internal pod/files/agents`)
+**Promises:** the main container of a coding-agent app whose helper holds its API token gets `JAVO_MCP_URL=http://127.0.0.1:7690/mcp` when the platform serves MCP (`mcp.enabled`). Without MCP, without a token, or for an app run as plain processes (no helper) it is not set.
+**Errors:** none.
+**Since:** 2026-12-03 (nebari-dev/tapas#101)
+
+### pi's `mcp.json` server `tapas` (implicit)
+**Owner:** `pod/files/agents/pi-setup.mjs` (`ownMcp`) · **Consumers:** pi 1.4.0 in the chat and pi templates; the chat UI, which sees connector calls as tools named `mcp__tapas__<connector>__<tool>` (verified: `rg -n 'MCP_SERVER|mcp__tapas' pod/files/agents ui/src`)
+**Promises:** on every start with `JAVO_MCP_URL` set to the helper's address, `~/.pi/agent/mcp.json` has a server `tapas` at that address with a placeholder `Authorization` header (the helper replaces it, and it keeps pi from trying OAuth) and `deferred` exposure, so each call is its own tool call in the conversation. The person's other servers and top-level keys are kept; a `tapas` entry they changed is taken back. Without `JAVO_MCP_URL` the entry is removed only when it points at the helper. An address that is not the helper's is ignored.
+**Errors:** an `mcp.json` that is not plain JSON is left as it is, with a line on stderr, and pi gets no Tapas tools.
+**Since:** 2026-12-03 (nebari-dev/tapas#101)
+
+### Gateway internal host serves `/mcp`
+**Owner:** `internal/gateway` (`Server.forApps`, `Config.InternalHost`) · **Consumers:** the agent helper's `/mcp` route, which reaches the gateway at `JAVO_API_URL` (verified: `rg -n 'mcpRoute|internalHost' internal/gateway/server.go`)
+**Promises:** on the gateway's Service host inside the cluster, exactly `/mcp` is the gateway's own MCP endpoint, as `/api/` already was, never an app's. Any other path there, `/mcp/x` included, is routed as before. Browsers cannot reach the internal host.
+**Errors:** with MCP off, `/mcp` on the internal host answers the gateway's own 404, not an app's.
+**Since:** 2026-12-03 (nebari-dev/tapas#101)

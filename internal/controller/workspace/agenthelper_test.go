@@ -37,7 +37,7 @@ func credentialPod(t *testing.T, name, mode string) *corev1.Pod {
 	}
 	addAppSecrets(&s, set)
 	addAgent(&s, app, tpl, m, true)
-	addAgentHelper(&s, tpl, testImages.Runner)
+	addAgentHelper(&s, tpl, testImages.Runner, false)
 	return podOf(s)
 }
 
@@ -138,6 +138,30 @@ func TestCodingAgentsHoldNoCredentials(t *testing.T) {
 	}
 }
 
+// With the platform serving /mcp, an agent whose helper holds its API token
+// is given the helper's MCP address; without /mcp, or without a token, it
+// is not.
+func TestAgentsReachMCPThroughTheHelper(t *testing.T) {
+	t.Parallel()
+	build := func(access string, mcp bool) *corev1.Container {
+		tpl := shippedTemplate(t, "chat")
+		s := agentSpec(t, "chat")
+		addAPIToken(&s, tpl, Inputs{APIAccess: access, APIURL: "https://javo.example.com"}, containerPlaces)
+		addAgent(&s, agentApp, tpl, agentModel{mode: model.AgentModePlatform, model: "vendor/m1", baseURL: "http://gateway.javo:8080/api/ai/openai/v1"}, access != model.APIAccessNone)
+		addAgentHelper(&s, tpl, testImages.Runner, mcp)
+		return &podOf(s).Spec.Containers[0]
+	}
+	if e := envNamed(build(model.APIAccessRead, true), envMCPURL); e == nil || e.Value != "http://127.0.0.1:7690/mcp" {
+		t.Fatalf("%s = %+v, want the helper's /mcp", envMCPURL, e)
+	}
+	if e := envNamed(build(model.APIAccessRead, false), envMCPURL); e != nil {
+		t.Fatalf("without /mcp the agent got %+v", e)
+	}
+	if e := envNamed(build(model.APIAccessNone, true), envMCPURL); e != nil {
+		t.Fatalf("without a token the agent got %+v", e)
+	}
+}
+
 // An agent with no credentials (herdr without API access) gets no helper,
 // and other templates keep their token as before.
 func TestNoHelperWithoutCredentialsOrOutsideAgents(t *testing.T) {
@@ -145,7 +169,7 @@ func TestNoHelperWithoutCredentialsOrOutsideAgents(t *testing.T) {
 	herdr := shippedTemplate(t, "herdr")
 	s := agentSpec(t, "herdr")
 	addAPIToken(&s, herdr, Inputs{APIAccess: model.APIAccessNone, APIURL: "https://javo.example.com"}, containerPlaces)
-	addAgentHelper(&s, herdr, testImages.Runner)
+	addAgentHelper(&s, herdr, testImages.Runner, false)
 	pod := podOf(s)
 	if _, h := initContainer(pod, AgentHelperContainer); h != nil {
 		t.Fatal("herdr got a helper")
@@ -153,7 +177,7 @@ func TestNoHelperWithoutCredentialsOrOutsideAgents(t *testing.T) {
 	tpl := shippedTemplate(t, "jupyterlab")
 	s = workload.Spec{Main: workload.Unit{Name: workload.MainUnit}}
 	addAPIToken(&s, tpl, Inputs{APIAccess: model.APIAccessReadWrite, APIURL: "https://javo.example.com"}, containerPlaces)
-	addAgentHelper(&s, tpl, testImages.Runner)
+	addAgentHelper(&s, tpl, testImages.Runner, false)
 	pod = podOf(s)
 	if _, h := initContainer(pod, AgentHelperContainer); h != nil || envNamed(&pod.Spec.Containers[0], envToken) == nil {
 		t.Fatalf("a JupyterLab app changed: %+v", pod.Spec)

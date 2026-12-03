@@ -45,6 +45,9 @@ type Inputs struct {
 	APIAccess              string
 	HasToken               bool
 	APIURL, APIInternalURL string
+	// MCP says the gateway serves its MCP endpoint (config mcp.enabled):
+	// a coding agent is then pointed at it through its helper.
+	MCP bool
 	// GitHolder is the Name of the workload whose bundle holds the
 	// repository token (the app's own, or its parent's for a preview) and
 	// GitGen which paste of the token that is; empty when there is none.
@@ -132,7 +135,7 @@ func Plan(in Inputs) (workload.Spec, error) {
 		// A coding agent's template has the step above instead.
 		hideSSH(&s, at.home)
 	}
-	addAgentHelper(&s, t, in.Images.Runner)
+	addAgentHelper(&s, t, in.Images.Runner, in.MCP)
 	return s, nil
 }
 

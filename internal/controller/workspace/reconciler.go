@@ -84,6 +84,9 @@ type Reconciler struct {
 	// APIInternalURL is the gateway inside the cluster, given as
 	// JAVO_API_URL; the agents' model endpoint is reached there too.
 	APIInternalURL string
+	// MCP says the gateway serves /mcp (config mcp.enabled): coding agents
+	// are pointed at it through their helper.
+	MCP bool
 	// CloneImage (git-sync) and RunnerImage (the javo image) run the init
 	// containers of apps from Git. Required when any app has a source.
 	CloneImage, CloneGitConfig string
@@ -466,7 +469,7 @@ func (r *Reconciler) run(ctx context.Context, p *pass) (verdict, error) {
 		App: app, Template: tpl, Layout: p.layout, Size: size, Fingerprint: built,
 		Images:    Images{Clone: r.CloneImage, Runner: r.RunnerImage, Pixi: r.PixiImage, GitConfig: r.CloneGitConfig, AllowedRegistries: r.AllowedRegistries, LockAgents: r.LockAgents},
 		Envs:      r.Envs,
-		APIAccess: access, HasToken: hasToken, APIURL: r.APIURL, APIInternalURL: r.APIInternalURL,
+		APIAccess: access, HasToken: hasToken, APIURL: r.APIURL, APIInternalURL: r.APIInternalURL, MCP: r.MCP,
 		GitHolder: p.gitHolder, GitGen: p.gitGen, Secrets: appSecrets, Agent: agent, Maker: p.maker,
 		Port: port,
 	}

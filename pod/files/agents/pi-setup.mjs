@@ -8,8 +8,9 @@
 //                             first prompt (JAVO_AGENT_PROMPT), 1 after
 //
 // It writes pi's models.json, settings.json (pi 1.4.0, docs/models.md and
-// docs/settings.md) and APPEND_SYSTEM.md (see ownAppendSystem) in the agent
-// folder ($PI_CODING_AGENT_DIR, default ~/.pi/agent). The javo provider in
+// docs/settings.md), APPEND_SYSTEM.md (see ownAppendSystem) and the tapas
+// server of mcp.json (see ownMcp) in the agent folder ($PI_CODING_AGENT_DIR,
+// default ~/.pi/agent). The javo provider in
 // models.json is always pi-setup's: it is rewritten on every start, so code
 // that can write the home cannot point it at another server, and no other
 // provider in models.json or auth.json may name $JAVO_AGENT_KEY. Everything
@@ -207,6 +208,56 @@ function ownAppendSystem(dir, managed) {
   return content
 }
 
+// MCP_SERVER is the name pi knows Tapas's MCP endpoint by in mcp.json (pi
+// 1.4.0, docs/mcp.md): its tools are mcp__tapas__<tool>, a connector's
+// mcp__tapas__<connector>__<tool>. The agent reaches it through the helper
+// (JAVO_MCP_URL), which adds the app's token. The placeholder Authorization
+// keeps pi from trying OAuth sign-in when a call is refused; the helper
+// replaces it. Deferred exposure declares a tool once tool_search finds it,
+// so each call shows in the conversation as its own tool call, unlike
+// codemode, where calls hide inside a script.
+const MCP_SERVER = 'tapas'
+const mcpEntry = (url) => ({
+  url,
+  headers: { Authorization: `Bearer ${HELPER_KEY}` },
+  exposure: 'deferred',
+  description: "Tapas: your apps, jobs and plans, and the tools of the connectors you connected (such as Slack or GitHub). A change waits for the person's approval in the browser.",
+})
+
+// mcpURL is the helper's MCP address the controller gave (JAVO_MCP_URL), or
+// undefined: with no helper there is none.
+const mcpURL = (env) => (env.JAVO_MCP_URL && behindHelper(env.JAVO_MCP_URL) ? env.JAVO_MCP_URL : undefined)
+
+// ownMcp makes mcp.json's tapas server the helper's endpoint at url, or
+// removes the one it wrote when there is no url. The person's own servers
+// are kept. A file pi-setup cannot read as JSON is left as it is.
+function ownMcp(dir, url) {
+  const path = join(dir, 'mcp.json')
+  const cur = readText(path)
+  if (cur === undefined && !url) return
+  let conf
+  try {
+    conf = cur === undefined ? {} : JSON.parse(stripBom(cur))
+  } catch {
+    conf = undefined
+  }
+  if (!isObject(conf) || (conf.mcpServers !== undefined && !isObject(conf.mcpServers))) {
+    if (url) process.stderr.write("javo: mcp.json is not JSON pi-setup can read; Tapas's tools are not added to pi.\n")
+    return
+  }
+  const mine = conf.mcpServers?.[MCP_SERVER]
+  if (url) {
+    conf.mcpServers ??= {}
+    conf.mcpServers[MCP_SERVER] = mcpEntry(url)
+  } else if (isObject(mine) && typeof mine.url === 'string' && behindHelper(mine.url)) {
+    delete conf.mcpServers[MCP_SERVER]
+  } else {
+    return
+  }
+  const content = JSON.stringify(conf, null, 2) + '\n'
+  if (content !== cur) writePrivate(dir, path, content)
+}
+
 export function configure(env) {
   const dir = agentDir(env)
   const want = wanted(env)
@@ -229,6 +280,7 @@ export function configure(env) {
   }
   const settings = signed ? undefined : nextSettings(dir, want, managed)
   if (settings !== undefined) next['settings.json'] = sha(settings)
+  ownMcp(dir, mcpURL(env))
   const append = ownAppendSystem(dir, managed)
   if (append !== undefined) next[APPEND_SYSTEM] = sha(append)
   if (Object.keys(next).length > 0 || existsSync(join(dir, MANAGED))) {

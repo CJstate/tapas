@@ -21,7 +21,6 @@ newest release at least 14 days old as of 2026-10-30; no install scripts; `pnpm 
 | downshift | 9.4.0 | 2026-06-30 | kentcdodds, silviuaavram (unchanged across the last 3 releases) | downshift-js/downshift (tag v9.4.0, 1bb8b75) |
 | @types/react | 19.3.0 | 2026-09-09 | types | DefinitelyTyped |
 | @types/react-dom | 19.3.0 | 2026-09-09 | types | DefinitelyTyped |
-| boring-avatars | 2.0.4 | 2025-09-28 | hihayk, josepmartins, epallerols | boringdesigners/boring-avatars |
 | cronstrue | 3.32.0 | 2026-10-12 | bradymholt (sole maintainer; since 3.18.0 published by GitHub Actions trusted publishing with SLSA provenance) | bradymholt/cRonstrue (tag v3.32.0, gitHead f16e309) |
 | @shikijs/core | 4.5.0 | 2026-10-01 | antfu, orta, octref; published by GitHub Actions with provenance | shikijs/shiki (release v4.5.0) |
 | @shikijs/engine-javascript | 4.5.0 | 2026-10-01 | antfu, orta, octref; GitHub Actions with provenance | shikijs/shiki |
@@ -64,10 +63,6 @@ Notes
 - vite 8 bundles with rolldown, so esbuild is not installed and no package needs a postinstall. A scan of the lockfile finds no `requiresBuild` packages and pnpm reports no ignored build scripts.
 - OSV: all 15 direct packages empty; batch query of all 145 resolved packages (direct and transitive) returned 0 with vulnerabilities.
 - `pnpm audit --audit-level=low`: No known vulnerabilities found.
-- boring-avatars 2.0.4 (added 2026-10-30, generated user avatars): newest release, 13 months old; OSV empty; MIT; no dependencies
-  (peer react, react-dom only), no install scripts, lockfile adds no other package. 2.0.3 and 2.0.4 have no git tag; 2.0.4's
-  `gitHead` 89270f1 is a "bump version" commit on upstream master, 4 commits after tag v2.0.2 (types and version only).
-  Maintainers unchanged since epallerols began publishing 2.0.0 in 2025-07. About 680k weekly downloads; name matches the repo.
 - cronstrue 3.32.0 (added 2026-10-31, cron expression to words in the Jobs screens): 3.32.0 is the newest release at least 14 days old (3.33.0 to 3.38.0 were published 2026-10-19 to 2026-10-21 and skipped). OSV empty; MIT; no dependencies; no install scripts (installed with `--ignore-scripts`; lockfile has no `requiresBuild`); `pnpm audit --audit-level=low` clean; lockfile adds only this package. Registry history: v3.11 to v3.14 published by bradymholt, then a gap to 2026-06-18 when releases moved to GitHub Actions trusted publishing (provenance attached), then a run of releases in Oct 2026 each with a GitHub release; a single-maintainer project, so noted. Name matches the repo's package.json (cRonstrue, 1.6k stars, owner bradymholt).
 - Log syntax highlighting (added 2026-10-31): Shiki 4.5.0 (`@shikijs/core`, `@shikijs/engine-javascript`, and only the `log`
   grammar from `@shikijs/langs`) tokenizes log lines with VS Code's log grammar plus a small Tapas grammar; anser 2.3.5 turns

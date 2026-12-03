@@ -4,7 +4,7 @@ import { SearchTrigger } from './SearchTrigger'
 // The palette and its libraries load the first time it opens.
 const OpenPalette = lazy(() => import('./OpenPalette'))
 
-/** The top bar's search field and the palette it opens; Cmd+K or Ctrl+K toggles it from anywhere. */
+/** The sidebar's Search item and the palette it opens; Cmd+K or Ctrl+K toggles it from anywhere. */
 export function CommandPalette() {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)

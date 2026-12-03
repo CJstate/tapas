@@ -1,7 +1,6 @@
 import { Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
-import { brand } from '../lib/brand'
 import { CommandPalette } from '../features/palette/CommandPalette'
 import { Banner } from '../components/Banner'
 import { Button } from '../components/Button'
@@ -13,7 +12,6 @@ import { features, type NavEntry } from '../features'
 import { useAgentAccess, useLogout, useMe, useServerInfo, useWarmHome } from '../lib/queries'
 import { buildLink } from '../lib/github'
 import { SlidingNav } from './NavHover'
-import { BrandLogo, BrandName } from '../components/BrandLogo'
 import { readStored, writeStored } from '../lib/storage'
 import { useAttention } from '../features/apps/Attention'
 import { isChatPath, useChatTitle } from '../features/chat/shell'
@@ -30,7 +28,7 @@ function CountedNavLink({ to, label, icon: Icon, count, end }: Omit<NavEntry, 'u
   const name = count > 0 ? `${label}, ${count} waiting` : label
   return (
     <NavLink to={to} end={end} aria-label={name} title={name}>
-      <Icon size={17} aria-hidden="true" />
+      <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
       <span className="lbl">{label}</span>
       {count > 0 && (
         <span className="nav-count" aria-hidden="true">
@@ -61,6 +59,9 @@ export function AppShell() {
   const idpOutage = useIdpOutage()
   const info = useServerInfo().data
   const build = info?.version ? buildLink(info) : null
+  // A local account has no display name: it goes by its username, with no second line.
+  const name = me ? me.displayName || me.username : ''
+  const detail = me?.displayName && me.displayName !== me.username ? me.username : undefined
   const [collapsed, setCollapsed] = useState(() => readStored(SIDEBAR_KEY) === 'collapsed')
   const toggle = () => {
     setCollapsed(!collapsed)
@@ -88,13 +89,18 @@ export function AppShell() {
   return (
     <div className={`app${collapsed ? ' collapsed' : ''}`}>
       <aside id="side-nav" className={`side${navOpen ? ' open' : ''}`}>
-        <div className="brand">
-          <Link to="/" className="brand-home" aria-label={`${brand().name} home`} title="Home">
-            <BrandLogo />
-            <div className="brand-text">
-              <BrandName />
-            </div>
-          </Link>
+        <div className="side-head">
+          {me && (
+            <UserMenu
+              name={name}
+              detail={detail}
+              onSignOut={() => {
+                // Read now: signing out clears the cache. The org-wide switch, not the person's token.
+                const agents = agentAccess.data?.enabled === true
+                logout.mutate(undefined, { onSettled: () => navigate(agents ? '/login?signedOut=1&agents=1' : '/login?signedOut=1') })
+              }}
+            />
+          )}
           <button
             type="button"
             className="collapse-btn"
@@ -102,17 +108,19 @@ export function AppShell() {
             aria-expanded={!collapsed}
             onClick={toggle}
           >
-            <ToggleIcon size={18} strokeWidth={1.75} aria-hidden="true" />
+            <ToggleIcon size={20} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
-        <SlidingNav className="nav" label="Main">
+        <SlidingNav className="nav nav-primary" label="Main">
           <NavLink to="/" end aria-label="Home" title="Home">
-            <PART_ICONS.home size={17} aria-hidden="true" />
+            <PART_ICONS.home size={20} strokeWidth={1.75} aria-hidden="true" />
             <span className="lbl">Home</span>
           </NavLink>
+          <CommandPalette />
+          <hr className="side-divider" />
           <AppsNavLink />
           <NavLink to="/templates" aria-label="Templates" title="Templates">
-            <PART_ICONS.templates size={17} aria-hidden="true" />
+            <PART_ICONS.templates size={20} strokeWidth={1.75} aria-hidden="true" />
             <span className="lbl">Templates</span>
           </NavLink>
           {features.flatMap((f) => (f.nav ? [f.nav] : [])).map((entry) => (
@@ -126,8 +134,7 @@ export function AppShell() {
         )}
         <SlidingNav className="nav nav-foot" label="Settings and help">
           <NavLink to="/settings" aria-label="Settings" title="Settings">
-            <PART_ICONS.settings size={17} aria-hidden="true" />
-            <span className="lbl">Settings</span>
+            <PART_ICONS.settings size={16} strokeWidth={1.75} aria-hidden="true" />
           </NavLink>
         </SlidingNav>
       </aside>
@@ -144,7 +151,7 @@ export function AppShell() {
           >
             <Menu size={20} strokeWidth={1.75} aria-hidden="true" />
           </button>
-          {chat ? (
+          {chat && (
             <>
               <Link to="/" className="btn sm chat-new">
                 <SquarePen size={16} aria-hidden="true" />
@@ -155,8 +162,6 @@ export function AppShell() {
               </Suspense>
               {chatTitle && <span className="chat-title one-line">{chatTitle}</span>}
             </>
-          ) : (
-            <CommandPalette />
           )}
           <div className="top-actions">
             {!chat && (
@@ -166,17 +171,6 @@ export function AppShell() {
                   <span className="new-app-label">New app</span>
                 </Button>
               </>
-            )}
-            {me && (
-              <UserMenu
-                name={me.displayName || me.username}
-                picture={me.picture}
-                onSignOut={() => {
-                  // Read now: signing out clears the cache. The org-wide switch, not the person's token.
-                  const agents = agentAccess.data?.enabled === true
-                  logout.mutate(undefined, { onSettled: () => navigate(agents ? '/login?signedOut=1&agents=1' : '/login?signedOut=1') })
-                }}
-              />
             )}
           </div>
         </header>

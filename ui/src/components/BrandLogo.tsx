@@ -1,10 +1,10 @@
 import { brand } from '../lib/brand'
-import { JavoMark } from './JavoMark'
+import { RingMark } from './RingMark'
 
-/** The install's logo, with the dark theme's own when it has one; the Tapas mark without branding. */
+/** The install's logo, with the dark theme's own when it has one; the ring mark without branding. */
 export function BrandLogo() {
   const { logoLight, logoDark } = brand()
-  if (!logoLight) return <JavoMark />
+  if (!logoLight) return <RingMark />
   if (!logoDark) return <img className="brand-logo" src={logoLight} alt="" />
   return (
     <>

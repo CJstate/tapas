@@ -55,6 +55,9 @@ const (
 	// app sees its envs folder at NodeEnvsRoot/envs, the path the install
 	// step bakes into the activation files.
 	NodeEnvsRoot = "/opt/envs"
+	// NodeEnvsSubPath is the folder of EnvsVolume the app mounts read-only at
+	// NodeEnvsRoot/NodeEnvsSubPath.
+	NodeEnvsSubPath = "envs"
 	// PixiConfDir is pixi's system config folder, where the install step
 	// and the app see the config.toml naming Options.Mirror: the lowest
 	// layer, so a person's own ~/.pixi/config.toml still wins.
@@ -415,7 +418,7 @@ func addAt(s *workload.Spec, image string, toolsImage podspec.Image, src Source,
 	mount.ReadOnly = true
 	app.Mounts = append(app.Mounts, mount)
 	if o.EnvsLimit != nil {
-		app.Mounts = append(app.Mounts, workload.Mount{Volume: EnvsVolume, Path: path.Join(NodeEnvsRoot, "envs"), SubPath: "envs", ReadOnly: true})
+		app.Mounts = append(app.Mounts, workload.Mount{Volume: EnvsVolume, Path: path.Join(NodeEnvsRoot, NodeEnvsSubPath), SubPath: NodeEnvsSubPath, ReadOnly: true})
 	}
 	app.Mounts = append(app.Mounts, appMounts...)
 	return nil

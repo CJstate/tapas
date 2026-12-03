@@ -126,7 +126,7 @@ func TestRunEnvironmentFollowsTheConfiguredLocation(t *testing.T) {
 			mounts := false
 			for _, c := range spec.Containers {
 				for _, m := range c.VolumeMounts {
-					mounts = mounts || (m.Name == pixienv.EnvsVolume && m.ReadOnly && m.SubPath == pixienv.EnvsDir)
+					mounts = mounts || (m.Name == pixienv.EnvsVolume && m.ReadOnly && m.SubPath == pixienv.NodeEnvsSubPath)
 				}
 			}
 			if hasVol != tc.want || mounts != tc.want {

@@ -31,6 +31,8 @@ Inside the app, the environment is activated: its `bin` folder comes first on `P
 A first start needs internet access from the pod: packages come from conda.anaconda.org, and for a few packages from pypi.org, registry.npmjs.org or pkg.julialang.org.
 :::
 
+Your administrator may have set up a package mirror in the cluster, so installs can come from there instead of conda.anaconda.org. There is nothing for you to do; see [Package mirror](/admin/environments-mirror/).
+
 ## Where environments live
 
 Your administrator chooses where environments are installed (`config.environments.location`).

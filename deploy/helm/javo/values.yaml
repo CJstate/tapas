@@ -818,13 +818,18 @@ config:
     # rendered pixi config lists the mirror first and conda-forge second, so
     # when the mirror is down pixi warns and falls back to conda-forge. The
     # mirror's namespace must be in networkPolicy.egress.allowNamespaces, or
-    # pods cannot reach it. Known limit: a package the mirror does not have
+    # pods cannot reach it, and the mirror chart's callers value must list
+    # every namespace Tapas runs apps and jobs in. Known limit: a package
+    # missing upstream answers 500 and falls back to conda-forge, but a build
+    # the mirror has not copied yet (a late version of an existing package)
     # answers 404, and pixi does not fall back on a 404. The trust bundle is
-    # the ConfigMap key with the CA that vouches for the mirror (defaults
-    # shown); a pod starts without it when the ConfigMap is missing. All of
-    # it is refused with executor docker or process.
+    # the ConfigMap key with the CAs that vouch for the mirror (defaults
+    # shown). It replaces the pod's default CA list, so it must also hold the
+    # public CAs (Nebari's nebari-trust-bundle does). A pod starts without it
+    # when the ConfigMap is missing. All of it is refused with executor docker
+    # or process.
     # mirror:
-    #   url: oci://mirror.oci-mirror.svc/channel-mirrors/conda-forge
+    #   url: oci://mirror-nebari-oci-mirror.oci-mirror.svc/channel-mirrors/conda-forge
     #   trustBundle:
     #     configMap: nebari-trust-bundle
     #     key: ca-certificates.crt

@@ -187,7 +187,7 @@ func TestTheSSHAgentSeesNodeEnvironments(t *testing.T) {
 	if side == nil {
 		t.Fatalf("no %s init container in %v", SSHAgentContainer, pod.Spec.InitContainers)
 	}
-	m := mountAtPath(side, pixienv.NodeEnvsRoot+"/"+pixienv.EnvsDir)
+	m := mountAtPath(side, pixienv.NodeEnvsRoot+"/"+pixienv.NodeEnvsSubPath)
 	if m == nil || m.Name != pixienv.EnvsVolume || !m.ReadOnly {
 		t.Fatalf("envs mount = %+v in %+v", m, side.VolumeMounts)
 	}

@@ -183,7 +183,7 @@ func hasVolume(pod *corev1.Pod, name string) bool {
 func appMountsEnvs(pod *corev1.Pod) bool {
 	for _, c := range pod.Spec.Containers {
 		for _, m := range c.VolumeMounts {
-			if m.Name == pixienv.EnvsVolume && m.ReadOnly && m.SubPath == pixienv.EnvsDir {
+			if m.Name == pixienv.EnvsVolume && m.ReadOnly && m.SubPath == pixienv.NodeEnvsSubPath {
 				return true
 			}
 		}

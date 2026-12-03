@@ -787,6 +787,14 @@ func TestEnvironmentsLocation(t *testing.T) {
 			name: "a zero size is refused", yaml: localAuth + "environments:\n  location: node\n  node:\n    sizeLimit: 0\n",
 			location: "node", size: "0", wantErr: []string{"environments.node.sizeLimit"},
 		},
+		{
+			name: "node settings with no location are refused", yaml: localAuth + "environments:\n  node:\n    sizeLimit: 4Gi\n",
+			location: "home", size: "4Gi", wantErr: []string{"environments.node"},
+		},
+		{
+			name: "node settings with location home are refused", yaml: localAuth + "environments:\n  location: home\n  node:\n    sizeLimit: 4Gi\n",
+			location: "home", size: "4Gi", wantErr: []string{"environments.node"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -820,6 +828,7 @@ func TestEnvironmentsMirror(t *testing.T) {
 		yaml    string
 		want    EnvironmentMirror
 		wantErr []string
+		absent  []string // text the error must not repeat
 	}{
 		{name: "no mirror is zero", yaml: localAuth},
 		{
@@ -844,6 +853,18 @@ func TestEnvironmentsMirror(t *testing.T) {
 		{name: "a url with a quote is refused", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/a\\\"b\"\n", wantErr: []string{"environments.mirror.url"}},
 		{name: "a url with a newline is refused", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/a\\nb\"\n", wantErr: []string{"environments.mirror.url"}},
 		{name: "a url that does not parse is refused", yaml: localAuth + mirror + "    url: \"oci://%zz\"\n", wantErr: []string{"environments.mirror.url"}},
+		{
+			name: "a url with a user name and password is refused without repeating them", yaml: localAuth + mirror + "    url: https://bob:s3cret@m.example.com/x\n",
+			wantErr: []string{"environments.mirror.url"}, absent: []string{"s3cret", "bob"},
+		},
+		{
+			name: "a url with a user name only is refused", yaml: localAuth + mirror + "    url: oci://bob@m.ns.svc/x\n",
+			wantErr: []string{"environments.mirror.url"}, absent: []string{"bob"},
+		},
+		{
+			name: "a url with a space is not repeated", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/zzz b\"\n",
+			wantErr: []string{"environments.mirror.url"}, absent: []string{"zzz"},
+		},
 		{
 			name: "a trust bundle without a url is refused", yaml: localAuth + mirror + "    trustBundle:\n      configMap: x\n",
 			want: EnvironmentMirror{TrustBundle: TrustBundle{ConfigMap: "x"}}, wantErr: []string{"environments.mirror.trustBundle"},
@@ -870,6 +891,11 @@ func TestEnvironmentsMirror(t *testing.T) {
 			for _, w := range tt.wantErr {
 				if err == nil || !strings.Contains(err.Error(), w) {
 					t.Errorf("error %v does not name %s", err, w)
+				}
+			}
+			for _, a := range tt.absent {
+				if err != nil && strings.Contains(err.Error(), a) {
+					t.Errorf("error %v repeats %q", err, a)
 				}
 			}
 			if len(tt.wantErr) == 0 && p.Environments.Mirror != tt.want {

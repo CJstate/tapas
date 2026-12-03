@@ -451,6 +451,27 @@ func TestEnvsFullIsAFailureBlamedOnThePlatform(t *testing.T) {
 	}
 }
 
+// As seen on EKS 1.37: the app exits 0 on the eviction's SIGTERM, the pod
+// ends Succeeded with no status reason, and only the Evicted event says why.
+// Before the event was read, the app showed AppNotAnswering.
+func TestEnvsFullFromTheEvictedEventAlone(t *testing.T) {
+	p := pod(corev1.PodSucceeded, true, false, corev1.ContainerStatus{Name: "app", State: corev1.ContainerState{
+		Terminated: &corev1.ContainerStateTerminated{Reason: "Completed", ExitCode: 0}}})
+	evs := []corev1.Event{evAt("Evicted", `Usage of EmptyDir volume "envs" exceeds the limit "1Gi". `, now)}
+	phase, conds, ev := status.Derive(&model.App{}, status.Observed{Workload: Observe(Seen{Pod: p, Events: evs}), Now: now})
+	if phase != "Failed" || len(ev) != 1 || !strings.Contains(ev[0], `EmptyDir volume "envs" exceeds the limit "1Gi"`) {
+		t.Fatalf("phase %q evidence %q", phase, ev)
+	}
+	for _, c := range conds {
+		if c.Reason == string(reasons.AppNotAnswering) {
+			t.Errorf("%s = %+v", c.Type, c)
+		}
+		if c.Type == model.ConditionStarted && (c.Status != metav1.ConditionFalse || c.Reason != string(reasons.EnvsFull)) {
+			t.Errorf("Started = %+v", c)
+		}
+	}
+}
+
 func initFailed(name, message string) *corev1.Pod {
 	p := pod(corev1.PodPending, true, false)
 	p.Status.InitContainerStatuses = []corev1.ContainerStatus{{

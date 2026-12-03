@@ -7,9 +7,19 @@
 //
 // Only the tapas server's results are kept, and only those two marks, so a
 // connector's own structured results (a search's hits) are not saved twice.
+//
+// A held plan also gets a note for the model (HELD_NOTE): the chat shows the
+// change as a card to decide on, and tells pi what the person decided, so
+// pi should not send the approve link or ask for a reply.
 
 // SERVER is the name pi-setup.mjs gives Tapas's MCP endpoint in mcp.json.
 export const SERVER = 'tapas'
+
+// HELD_NOTE follows a held plan's result in what the model reads.
+export const HELD_NOTE =
+  'The person sees this change in the chat as a card with Approve and Decline, under your message. ' +
+  "Don't send them the approve link. Say in a sentence that it waits for their approval there. " +
+  'When they decide, you get a message saying what they decided; go on from it.'
 
 /** The mark in an MCP result's structured content, or undefined when it has none. */
 export function markOf(structured) {
@@ -20,8 +30,9 @@ export function markOf(structured) {
 }
 
 /**
- * pi's tool_result handler: details with the mark added, or undefined to
- * leave the result as it is. Pi's MCP adapter puts the server's whole result
+ * pi's tool_result handler: details with the mark added, and for a held
+ * plan the content with HELD_NOTE after it, or undefined to leave the
+ * result as it is. Pi's MCP adapter puts the server's whole result
  * ({content, structuredContent, isError}) in the event's structuredContent.
  */
 export function keepMark(event) {
@@ -29,7 +40,9 @@ export function keepMark(event) {
   if (!details || details.server !== SERVER) return undefined
   const mark = markOf(event.structuredContent?.structuredContent)
   if (!mark) return undefined
-  return { details: { ...details, structuredContent: mark } }
+  const out = { details: { ...details, structuredContent: mark } }
+  if (mark.state === 'awaiting_approval') out.content = [...(event.content ?? []), { type: 'text', text: HELD_NOTE }]
+  return out
 }
 
 export default function (pi) {

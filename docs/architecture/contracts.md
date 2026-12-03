@@ -104,9 +104,9 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 **Errors:** pi refuses to start a conversation when the file is missing; the bridge reports that as it does any pi that failed to start.
 **Since:** 2026-12-03 (nebari-dev/tapas#79)
 
-### pi tool result `details.structuredContent` for Tapas marks (implicit)
+### pi tool result `details.structuredContent` and held-plan note for Tapas marks (implicit)
 **Owner:** `pod/files/agents/chat-results.mjs` · **Consumers:** `internal/chatbridge` (`Messages`, `toolMetadata`) (verified: `rg -n 'structuredContent' pod/files/agents internal/chatbridge`)
-**Promises:** for a tool of the MCP server named `tapas` (pi's `details.server`), when the server's structured content is a plan waiting for approval (`state` `awaiting_approval` with a `planId`) or a policy denial (`outcome` `denied_policy` with a `message`), the saved tool result's `details` gain `structuredContent` with that object. Other results, and other servers', are left as pi made them. Pi 1.4.0 saves `content` and `details` only, so this is the one place a reloaded conversation can read the mark.
+**Promises:** for a tool of the MCP server named `tapas` (pi's `details.server`), when the server's structured content is a plan waiting for approval (`state` `awaiting_approval` with a `planId`) or a policy denial (`outcome` `denied_policy` with a `message`), the saved tool result's `details` gain `structuredContent` with that object. A held plan's `content`, what the model reads, also gains one text block after the server's (`HELD_NOTE`): the chat shows the change as a card and tells pi the decision, so the model is told not to send the approve link. A denial's content is unchanged. Other results, and other servers', are left as pi made them. Pi 1.4.0 saves `content` and `details` only, so this is the one place a reloaded conversation can read the mark.
 **Errors:** none. A conversation saved without the extension shows those calls as plain results.
 **Since:** 2026-12-03 (nebari-dev/tapas#79)
 

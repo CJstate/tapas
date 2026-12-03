@@ -1,0 +1,244 @@
+// The controls along the foot of the chat's composer: files from the home
+// folder, the person's connected accounts, the model pi uses, and voice
+// input. The chat API takes text only, so a file goes as its path, which pi
+// can open: it works in the same home folder.
+import { ChevronDown, FileText, Mic, Plug, Plus, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Link } from 'react-router'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { usePromptInputController } from '@/components/ai-elements/prompt-input'
+import { useMyConnectors } from '../../lib/queries'
+import { useAgentStatus } from '../ai/ai'
+
+// The file picker and its tree load the first time + is used.
+const HomePicker = lazy(() => import('../files/HomePicker').then((m) => ({ default: m.HomePicker })))
+
+/** The message with the chosen files listed after it, by their place in the home folder. */
+export function withFiles(text: string, files: string[]): string {
+  if (files.length === 0) return text
+  return `${text}\n\nFiles in my home folder:\n${files.map((f) => `- ${f}`).join('\n')}`
+}
+
+/** + : choose a file of the home folder to send with the message. */
+export function AttachButton({ onAdd }: { onAdd: (path: string) => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className="composer-icon" aria-label="Add a file from your home folder" title="Add a file" onClick={() => setOpen(true)}>
+        <Plus size={16} aria-hidden="true" />
+      </button>
+      {/* On the page's body: inside the composer its overlay would sit under the sidebar. */}
+      {open &&
+        createPortal(
+          <Suspense fallback={null}>
+            <HomePicker
+              extensions={[]}
+              acceptReason="Any file of your home folder"
+              onChoose={(p) => {
+                onAdd(p)
+                setOpen(false)
+              }}
+              onClose={() => setOpen(false)}
+            />
+          </Suspense>,
+          document.body,
+        )}
+    </>
+  )
+}
+
+/** The files going with the next message, each with a button to take it back. */
+export function Attachments({ files, onRemove }: { files: string[]; onRemove: (path: string) => void }) {
+  if (files.length === 0) return null
+  return (
+    <ul className="composer-files" aria-label="Files to send">
+      {files.map((f) => {
+        const name = f.split('/').pop() || f
+        const folder = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : 'Home folder'
+        return (
+          <li key={f} className="composer-file">
+            <span className="composer-file-icon" aria-hidden="true">
+              <FileText size={16} />
+            </span>
+            <span className="composer-file-text">
+              <span className="composer-file-name" title={f}>
+                {name}
+              </span>
+              <span className="composer-file-meta">{folder}</span>
+            </span>
+            <button type="button" className="composer-file-remove" aria-label={`Remove ${name}`} onClick={() => onRemove(f)}>
+              <X size={14} aria-hidden="true" />
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/** Connectors · n: the accounts pi can use for the person, and where to connect more. */
+export function ConnectorsChip() {
+  const all = useMyConnectors().data
+  if (!all || all.length === 0) return null
+  const connected = all.filter((c) => c.connected)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<button type="button" className="composer-chip" aria-label={`Connectors: ${connected.length} connected`} />}>
+        <Plug size={12} aria-hidden="true" />
+        Connectors · {connected.length}
+        <ChevronDown size={12} aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="composer-menu">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>{connected.length ? 'Connected' : 'Nothing connected yet'}</DropdownMenuLabel>
+          {connected.map((c) => (
+            <DropdownMenuItem key={c.id} disabled>
+              {c.name}
+              {c.status === 'needs_reauth' ? ' (connect again)' : ''}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem render={<Link to="/settings/connections" />}>Manage connected accounts</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** The model pi answers with. It is one setting per person, changed in Settings, not per message. */
+export function ModelChip() {
+  const agent = useAgentStatus().data
+  const model = agent?.model
+  if (!model) return null
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<button type="button" className="composer-chip quiet" aria-label={`Model: ${model}`} />}>
+        {model}
+        <ChevronDown size={14} aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="composer-menu">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>{agent.mode === 'own' ? 'Your model' : 'The model your admin set up'}</DropdownMenuLabel>
+          <DropdownMenuItem disabled>{model}</DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem render={<Link to="/settings/secrets" />}>Change the model in Settings</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+interface Recognition {
+  continuous: boolean
+  interimResults: boolean
+  lang: string
+  start(): void
+  stop(): void
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null
+  onend: (() => void) | null
+  onerror: ((e: { error: string }) => void) | null
+}
+
+/** What to tell the person when speech recognition stops on an error; nothing for one that needs no word. */
+export function voiceProblem(error: string): string | undefined {
+  switch (error) {
+    case 'not-allowed':
+    case 'service-not-allowed':
+      return 'The microphone is blocked. Allow it for this site in your browser.'
+    case 'audio-capture':
+      return 'No microphone was found.'
+    case 'network':
+      return 'Speech recognition needs a network connection.'
+    case 'language-not-supported':
+      return 'Speech recognition does not support your language.'
+    default:
+      // no-speech, aborted: the person stopped, or said nothing.
+      return undefined
+  }
+}
+
+/** The browser's speech recognition, where it has one. */
+function recognizer(): (new () => Recognition) | undefined {
+  const w = window as unknown as {
+    SpeechRecognition?: new () => Recognition
+    webkitSpeechRecognition?: new () => Recognition
+  }
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition
+}
+
+/**
+ * The mic: speak, and what is heard is added to the message. It uses the
+ * browser's own speech recognition, so it shows only where the browser has
+ * one; some browsers (Chrome) send the audio to their maker's service. The
+ * gateway's Permissions-Policy allows the microphone on its own origin for
+ * this. When recognition stops on an error, a line beside it says why.
+ */
+export function VoiceButton() {
+  const { textInput } = usePromptInputController()
+  const [listening, setListening] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  const rec = useRef<Recognition | null>(null)
+  // The latest text, for the recognizer's callback.
+  const text = useRef(textInput.value)
+  text.current = textInput.value
+  useEffect(() => () => rec.current?.stop(), [])
+  const Recognizer = recognizer()
+  if (!Recognizer) return null
+  const toggle = () => {
+    if (listening) {
+      rec.current?.stop()
+      return
+    }
+    const r = new Recognizer()
+    r.continuous = true
+    r.interimResults = false
+    r.lang = navigator.language || 'en-US'
+    r.onresult = (e) => {
+      let heard = ''
+      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) heard += e.results[i][0].transcript
+      heard = heard.trim()
+      if (heard) textInput.setInput(text.current ? `${text.current} ${heard}` : heard)
+    }
+    r.onend = () => setListening(false)
+    r.onerror = (e) => {
+      setListening(false)
+      setProblem(voiceProblem(e.error))
+    }
+    rec.current = r
+    setProblem(undefined)
+    try {
+      r.start()
+      setListening(true)
+    } catch {
+      setProblem('Speech recognition could not start.')
+    }
+  }
+  return (
+    <>
+      {problem && (
+        <span className="composer-voice-problem" role="status">
+          {problem}
+        </span>
+      )}
+      <button
+        type="button"
+        className={listening ? 'composer-icon on' : 'composer-icon'}
+        aria-label={listening ? 'Stop listening' : 'Speak your message'}
+        aria-pressed={listening}
+        title={listening ? 'Stop listening' : 'Speak'}
+        onClick={toggle}
+      >
+        <Mic size={16} aria-hidden="true" />
+      </button>
+    </>
+  )
+}

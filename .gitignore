@@ -3,6 +3,9 @@ bin/
 ui/node_modules/
 ui/dist/
 ui/tools/gen-api/node_modules/
+ui/tools/pages-deploy/node_modules/
+# The mock UI build of .github/workflows/ui-preview.yml.
+ui/preview/
 /bin
 # Local secrets and tool state; never committed.
 /.env

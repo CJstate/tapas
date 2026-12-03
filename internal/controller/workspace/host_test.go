@@ -72,7 +72,7 @@ func shippedNames(t *testing.T) []string {
 // processes of testHost, a Mac; "" for one whose apps can.
 var asProcesses = map[string]string{
 	"backend-go": "", "backend-node": "", "bokeh": "", "claude-code": "", "custom": "", "dash": "",
-	"fastapi": "", "gradio": "", "herdr": "", "jupyterlab": "", "marimo": "", "panel": "", "pi": "",
+	"fastapi": "", "gradio": "", "herdr": "", "jupyterlab": "", "marimo": "", "panel": "", "pi": "", "chat": "",
 	"streamlit": "", "terminal": "", "voila": "", "vscode": "", "whybook": "",
 
 	"pluto": "locked for Linux only",
@@ -329,6 +329,28 @@ func TestTheTerminalProgramListensOnLoopbackOnAHost(t *testing.T) {
 			if i := slices.Index(argv, "ttyd"); i < 0 || !slices.Contains(argv[i:], want) {
 				t.Errorf("%s runs %q, want ttyd with %s", name, argv, want)
 			}
+		}
+	}
+}
+
+// The chat bridge listens on every address in a container and on loopback
+// alone on a host, as the terminal programs do.
+func TestTheChatBridgeListensOnLoopbackOnAHost(t *testing.T) {
+	t.Parallel()
+	in := hostInputs(t, "chat")
+	onHost, err := Plan(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Host, in.Port, in.Layout = nil, 0, testLayout(FixedUID)
+	inContainer, err := Plan(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, s := range map[string]workload.Spec{"--listen=127.0.0.1:": onHost, "--listen=0.0.0.0:": inContainer} {
+		argv := slices.Concat(s.Main.Command, s.Main.Args)
+		if !slices.ContainsFunc(argv, func(a string) bool { return strings.HasPrefix(a, want) }) {
+			t.Errorf("the chat app runs %q, want %s<port>", argv, want)
 		}
 	}
 }

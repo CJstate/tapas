@@ -66,7 +66,7 @@ func addEnvironment(s *workload.Spec, ws *model.App, t *model.Template, in Input
 	if at.host != nil {
 		return pixienv.AddAt(s, "", in.Images.Runner, src, at.environment())
 	}
-	return pixienv.Add(s, in.Images.Pixi, in.Images.Runner, src)
+	return pixienv.AddWith(s, in.Images.Pixi, in.Images.Runner, src, in.Envs)
 }
 
 // environmentFiles are the files of the environment picked for app, nil

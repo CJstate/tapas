@@ -58,12 +58,40 @@ func Isolate(ctx context.Context, c *Client, ref workload.Ref, gateway string, p
 		}
 		return fmt.Errorf("docker: network %q is not isolated from the host (internal %v, options %v, addresses %v); it was removed", name, n.Internal, n.Options, n.IPAM.Config)
 	}
-	for id, member := range n.Containers {
-		if id == gateway || member.Name == gateway {
-			return nil
-		}
+	if n.has(gateway) {
+		return nil
 	}
 	return c.NetworkConnect(ctx, name, gateway)
+}
+
+// Rejoin puts the gateway back on each of Tapas's networks it is not on. A
+// new gateway container (an upgrade, or docker compose up --build) is on
+// none of the networks of the workloads an earlier one left running, and
+// could not reach them. A network that is not isolated is not joined. Every
+// network is tried; the error names each one the gateway is not on.
+func Rejoin(ctx context.Context, c *Client, gateway string) error {
+	all, err := c.NetworkList(ctx, c.mine(Managed)...)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, listed := range all {
+		n, err := c.NetworkInspect(ctx, listed.Name)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !Ours(n.Labels) || !n.isolated() || n.has(gateway) {
+			continue
+		}
+		if err := c.NetworkConnect(ctx, n.Name, gateway); err != nil {
+			errs = append(errs, fmt.Errorf("put the gateway on network %q: %w", n.Name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Release takes the gateway off the workload's network and removes the

@@ -5,12 +5,13 @@ import { Avatar } from '../components/Avatar'
 
 interface UserMenuProps {
   name: string
-  picture?: string
+  /** A second line under the name, such as the username. */
+  detail?: string
   onSignOut: () => void
 }
 
-/** The avatar button at the top right and its account menu (name, Settings, Sign out). */
-export function UserMenu({ name, picture, onSignOut }: UserMenuProps) {
+/** The person at the top of the sidebar (initial, name and detail) and their account menu (Settings, Sign out). */
+export function UserMenu({ name, detail, onSignOut }: UserMenuProps) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -40,19 +41,26 @@ export function UserMenu({ name, picture, onSignOut }: UserMenuProps) {
       <button
         ref={trigger}
         type="button"
-        className="avatar-btn"
+        className="side-account"
         aria-label={`Account: ${name}`}
+        title={name}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <Avatar name={name} picture={picture} />
+        <span className="side-avatar" aria-hidden="true">
+          <Avatar name={name} />
+        </span>
+        <span className="side-who" aria-hidden="true">
+          <span className="side-name">{name}</span>
+          {detail && <span className="side-detail">{detail}</span>}
+        </span>
       </button>
       {open && (
         <div className="menu" role="menu" aria-label="Account">
           <div className="menu-head" role="presentation">
             <span className="menu-avatar" aria-hidden="true">
-              <Avatar name={name} picture={picture} />
+              <Avatar name={name} />
             </span>
             <span className="menu-name">{name}</span>
           </div>

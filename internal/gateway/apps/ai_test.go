@@ -149,7 +149,9 @@ func TestFeedbackIsAccepted(t *testing.T) {
 func TestDraftFillsTheFormAndCreatesNothing(t *testing.T) {
 	t.Parallel()
 	p := aitest.New(aitest.Reply{JSON: `{"displayName":"Sales","template":"streamlit","file":"e2e/hello.py"}`})
-	f := apitest.New(t, apitest.Options{Ai: apitest.AiService(p)}, gatewaytest.Template("streamlit", "streamlit"), gatewaytest.Template("secret", "streamlit", "admins-only"))
+	hidden := gatewaytest.Template("pichat", "chat")
+	hidden.Spec.Hidden = true
+	f := apitest.New(t, apitest.Options{Ai: apitest.AiService(p)}, gatewaytest.Template("streamlit", "streamlit"), gatewaytest.Template("secret", "streamlit", "admins-only"), hidden)
 	w := f.Do("POST", "/api/ai/draft", `{"text":"A Streamlit app from e2e/hello.py called Sales","kind":"app"}`, f.Session(apitest.PlanOwner))
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -163,6 +165,9 @@ func TestDraftFillsTheFormAndCreatesNothing(t *testing.T) {
 	}
 	if strings.Contains(p.Requests[0].Untrusted, "template/secret") {
 		t.Fatal("the model was offered a template the person may not use")
+	}
+	if !strings.Contains(p.Requests[0].Untrusted, "template/streamlit") || strings.Contains(p.Requests[0].Untrusted, "template/pichat") {
+		t.Fatal("the model was offered a hidden template, or not the one the person may use")
 	}
 }
 

@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { render } from '@testing-library/react'
-import type { ReactNode } from 'react'
-import { MemoryRouter, useLocation } from 'react-router'
+import { StrictMode, type ReactNode } from 'react'
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router'
 import { vi } from 'vitest'
 import { AppRoutes } from '../app/App'
 import { makeQueryClient } from '../lib/queries'
@@ -82,20 +82,32 @@ function json(r: Reply): Response {
   return new Response(body, { status, headers: { 'Content-Type': type, ...r.headers } })
 }
 
+let navigateFn: NavigateFunction | undefined
+
 function LocationProbe() {
   const loc = useLocation()
+  navigateFn = useNavigate()
   return <output data-testid="location">{loc.pathname + loc.search}</output>
 }
 
-export function renderApp(path: string) {
-  return render(
+/** Renders the whole app at path; strict renders it in StrictMode, as main.tsx does, so effects run twice. */
+export function renderApp(path: string, { strict = false }: { strict?: boolean } = {}) {
+  const app = (
     <QueryClientProvider client={makeQueryClient()}>
       <MemoryRouter initialEntries={[path]}>
         <AppRoutes />
         <LocationProbe />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+  return render(strict ? <StrictMode>{app}</StrictMode> : app)
+}
+
+/** Moves the rendered app as the browser would: a path, or -1 for Back. */
+export function go(to: string | number) {
+  if (!navigateFn) throw new Error('no app rendered')
+  if (typeof to === 'number') void navigateFn(to)
+  else void navigateFn(to)
 }
 
 export function location(): string {

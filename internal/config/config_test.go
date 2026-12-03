@@ -142,6 +142,37 @@ func TestLoadKeepsExplicitMemoryValues(t *testing.T) {
 	}
 }
 
+func TestMemoryRecallTimeoutDefaultsAndMustBePositive(t *testing.T) {
+	cases := []struct {
+		name    string
+		extra   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{"unset defaults to 2s", "", 2 * time.Second, false},
+		{"explicit value is kept", "  recallTimeout: 500ms\n", 500 * time.Millisecond, false},
+		{"explicit zero means the default", "  recallTimeout: 0s\n", 2 * time.Second, false},
+		{"negative is rejected", "  recallTimeout: -1s\n", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := load(t, "auth:\n  local:\n    enabled: true\nexecutor: kubernetes\n"+memoryOn+tc.extra)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "memory.recallTimeout") {
+					t.Fatalf("err = %v, want it to name memory.recallTimeout", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.Memory.RecallTimeout.Duration; got != tc.want {
+				t.Fatalf("recallTimeout = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMemoryIsOffByDefault(t *testing.T) {
 	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
 	if err != nil {
@@ -248,6 +279,23 @@ func TestLoadReadsAPITokensAndDocs(t *testing.T) {
 	}
 	if _, err := load(t, "auth:\n  local:\n    enabled: true\napi:\n  tokens:\n    maxLifetime: -1h\n"); err == nil || !strings.Contains(err.Error(), "api.tokens.maxLifetime") {
 		t.Fatalf("negative maxLifetime: %v", err)
+	}
+}
+
+// Chat is on unless chat.enabled is false.
+func TestChatIsOnUnlessTurnedOff(t *testing.T) {
+	for yaml, want := range map[string]bool{
+		"auth:\n  local:\n    enabled: true\n":                          true,
+		"auth:\n  local:\n    enabled: true\nchat:\n  enabled: true\n":  true,
+		"auth:\n  local:\n    enabled: true\nchat:\n  enabled: false\n": false,
+	} {
+		p, err := load(t, yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Chat.IsEnabled(); got != want {
+			t.Errorf("%q: chat enabled %v, want %v", yaml, got, want)
+		}
 	}
 }
 
@@ -859,6 +907,187 @@ func TestLoadRejectsBadFramesConfig(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), "hunter2") {
 				t.Fatalf("err = %v, must not echo a secret from the config", err)
+			}
+		})
+	}
+}
+
+func TestConnectorsAreOffByDefaultAndNeedAPublicURLAndMCP(t *testing.T) {
+	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Connectors.Enabled || len(p.Connectors.InternalHosts) != 0 {
+		t.Fatalf("connectors = %+v", p.Connectors)
+	}
+	p, err = load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nmcp:\n  enabled: true\nconnectors:\n  enabled: true\n  internalHosts: [mcp-slack.tapas.svc]\n  policy:\n    rulesDir: /etc/javo-policy\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Connectors.Enabled || p.Connectors.InternalHosts[0] != "mcp-slack.tapas.svc" || p.Connectors.Policy.RulesDir != "/etc/javo-policy" {
+		t.Fatalf("connectors = %+v", p.Connectors)
+	}
+	// The OAuth redirect address is built from the public URL, never from a
+	// request's Host header.
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "mcp.publicURL") {
+		t.Fatalf("connectors without a public URL: %v", err)
+	}
+	// Agents reach connectors only through the MCP endpoint.
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nconnectors:\n  enabled: true\n"); err == nil || !strings.Contains(err.Error(), "mcp.enabled") {
+		t.Fatalf("connectors without the MCP endpoint: %v", err)
+	}
+	// Every connector call is checked against the rules: there are none to
+	// check against without a directory to read them from.
+	base := "auth:\n  local:\n    enabled: true\nurls:\n  uiHost: tapas.example.org\nmcp:\n  enabled: true\nconnectors:\n  enabled: true\n"
+	for _, policy := range []string{"", "  policy:\n    rulesDir: relative/rules\n"} {
+		if _, err := load(t, base+policy); err == nil || !strings.Contains(err.Error(), "connectors.policy.rulesDir") {
+			t.Errorf("connectors with policy %q: %v", policy, err)
+		}
+	}
+	for _, host := range []string{`""`, "http://mcp.tapas.svc", "mcp.tapas.svc:8080", "mcp.tapas.svc/mcp", `"two words"`} {
+		_, err := load(t, "auth:\n  local:\n    enabled: true\nconnectors:\n  internalHosts: ["+host+"]\n")
+		if err == nil || !strings.Contains(err.Error(), "connectors.internalHosts") {
+			t.Errorf("internal host %s: %v", host, err)
+		}
+	}
+}
+
+func TestEnvironmentsLocation(t *testing.T) {
+	tests := []struct {
+		name     string
+		yaml     string
+		location string
+		size     string // "" means Node.SizeLimit stays nil
+		wantErr  []string
+	}{
+		{name: "no environments block is home", yaml: localAuth, location: "home"},
+		{name: "node alone gets the default size", yaml: localAuth + "environments:\n  location: node\n", location: "node", size: "8Gi"},
+		{
+			name: "a size the disk limit cannot hold is refused", yaml: localAuth + "environments:\n  location: node\n  node:\n    sizeLimit: 12Gi\n",
+			location: "node", size: "12Gi", wantErr: []string{"storage.scratch.diskLimit", "environments.node.sizeLimit"},
+		},
+		{
+			name: "a raised disk limit holds it", yaml: localAuth + "environments:\n  location: node\n  node:\n    sizeLimit: 12Gi\nstorage:\n  scratch:\n    diskLimit: 34Gi\n",
+			location: "node", size: "12Gi",
+		},
+		{name: "an unknown location is refused", yaml: localAuth + "environments:\n  location: elsewhere\n", location: "elsewhere", wantErr: []string{"environments.location"}},
+		{
+			name: "a zero size is refused", yaml: localAuth + "environments:\n  location: node\n  node:\n    sizeLimit: 0\n",
+			location: "node", size: "0", wantErr: []string{"environments.node.sizeLimit"},
+		},
+		{
+			name: "node settings with no location are refused", yaml: localAuth + "environments:\n  node:\n    sizeLimit: 4Gi\n",
+			location: "home", size: "4Gi", wantErr: []string{"environments.node"},
+		},
+		{
+			name: "node settings with location home are refused", yaml: localAuth + "environments:\n  location: home\n  node:\n    sizeLimit: 4Gi\n",
+			location: "home", size: "4Gi", wantErr: []string{"environments.node"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := load(t, tt.yaml)
+			if len(tt.wantErr) == 0 && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			for _, w := range tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), w) {
+					t.Errorf("error %v does not name %s", err, w)
+				}
+			}
+			if p.Environments.Location != tt.location {
+				t.Errorf("location %q, want %q", p.Environments.Location, tt.location)
+			}
+			got := ""
+			if q := p.Environments.Node.SizeLimit; q != nil {
+				got = q.String()
+			}
+			if got != tt.size {
+				t.Errorf("node.sizeLimit %q, want %q", got, tt.size)
+			}
+		})
+	}
+}
+
+func TestEnvironmentsMirror(t *testing.T) {
+	const mirror = "environments:\n  mirror:\n"
+	tests := []struct {
+		name    string
+		yaml    string
+		want    EnvironmentMirror
+		wantErr []string
+		absent  []string // text the error must not repeat
+	}{
+		{name: "no mirror is zero", yaml: localAuth},
+		{
+			name: "an oci url gets the trust defaults", yaml: localAuth + mirror + "    url: oci://m.ns.svc/channel-mirrors/conda-forge\n",
+			want: EnvironmentMirror{URL: "oci://m.ns.svc/channel-mirrors/conda-forge", TrustBundle: TrustBundle{ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}},
+		},
+		{
+			name: "an https url is accepted", yaml: localAuth + mirror + "    url: https://m.example.com/conda-forge\n",
+			want: EnvironmentMirror{URL: "https://m.example.com/conda-forge", TrustBundle: TrustBundle{ConfigMap: "nebari-trust-bundle", Key: "ca-certificates.crt"}},
+		},
+		{
+			name: "a set trust bundle is kept", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      configMap: my-ca\n      key: ca.pem\n",
+			want: EnvironmentMirror{URL: "oci://m.ns.svc/x", TrustBundle: TrustBundle{ConfigMap: "my-ca", Key: "ca.pem"}},
+		},
+		{
+			name: "a half-set trust bundle gets the other default", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      configMap: my-ca\n",
+			want: EnvironmentMirror{URL: "oci://m.ns.svc/x", TrustBundle: TrustBundle{ConfigMap: "my-ca", Key: "ca-certificates.crt"}},
+		},
+		{name: "an http url is refused", yaml: localAuth + mirror + "    url: http://x\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url with no host is refused", yaml: localAuth + mirror + "    url: oci://\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url with a space is refused", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/a b\"\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url with a quote is refused", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/a\\\"b\"\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url with a newline is refused", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/a\\nb\"\n", wantErr: []string{"environments.mirror.url"}},
+		{name: "a url that does not parse is refused", yaml: localAuth + mirror + "    url: \"oci://%zz\"\n", wantErr: []string{"environments.mirror.url"}},
+		{
+			name: "a url with a user name and password is refused without repeating them", yaml: localAuth + mirror + "    url: https://bob:s3cret@m.example.com/x\n",
+			wantErr: []string{"environments.mirror.url"}, absent: []string{"s3cret", "bob"},
+		},
+		{
+			name: "a url with a user name only is refused", yaml: localAuth + mirror + "    url: oci://bob@m.ns.svc/x\n",
+			wantErr: []string{"environments.mirror.url"}, absent: []string{"bob"},
+		},
+		{
+			name: "a url with a space is not repeated", yaml: localAuth + mirror + "    url: \"oci://m.ns.svc/zzz b\"\n",
+			wantErr: []string{"environments.mirror.url"}, absent: []string{"zzz"},
+		},
+		{
+			name: "a trust bundle without a url is refused", yaml: localAuth + mirror + "    trustBundle:\n      configMap: x\n",
+			want: EnvironmentMirror{TrustBundle: TrustBundle{ConfigMap: "x"}}, wantErr: []string{"environments.mirror.trustBundle"},
+		},
+		{
+			name: "a configMap that is not a DNS name is refused", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      configMap: Bad_Name\n",
+			wantErr: []string{"environments.mirror.trustBundle.configMap"},
+		},
+		{
+			name: "a key with a quote is refused", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      key: 'a\"b'\n",
+			wantErr: []string{"environments.mirror.trustBundle.key"},
+		},
+		{
+			name: "a key with a slash is refused", yaml: localAuth + mirror + "    url: oci://m.ns.svc/x\n    trustBundle:\n      key: a/b\n",
+			wantErr: []string{"environments.mirror.trustBundle.key"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := load(t, tt.yaml)
+			if len(tt.wantErr) == 0 && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			for _, w := range tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), w) {
+					t.Errorf("error %v does not name %s", err, w)
+				}
+			}
+			for _, a := range tt.absent {
+				if err != nil && strings.Contains(err.Error(), a) {
+					t.Errorf("error %v repeats %q", err, a)
+				}
+			}
+			if len(tt.wantErr) == 0 && p.Environments.Mirror != tt.want {
+				t.Errorf("mirror %+v, want %+v", p.Environments.Mirror, tt.want)
 			}
 		})
 	}

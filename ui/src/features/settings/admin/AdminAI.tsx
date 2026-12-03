@@ -6,6 +6,7 @@ import { Card } from '../../../components/Card'
 import { Select } from '../../../components/Select'
 import { fieldErrors, problemText } from '../../../lib/http'
 import { keyNeededAgain, onAnotherServer } from '../../ai/ai'
+import { AdminAgents } from './AdminAgents'
 import { addressOf, AI_PROVIDERS, providerAt } from './aiProviders'
 import { useAISettings, useIsAdmin, useResetAISettings, useSaveAISettings } from './queries'
 
@@ -170,9 +171,19 @@ function AIForm({ s }: { s: AiSettings }) {
 /**
  * Settings, AI (platform admins): the OpenAI-compatible address, model and key every
  * AI feature and the coding agents use, in place of the platform config's.
- * A change applies at once. The key is write-only.
+ * A change applies at once. The key is write-only. Under it, whether coding
+ * agents may act without asking.
  */
 export function AdminAI() {
+  return (
+    <>
+      <AIProvider />
+      <AdminAgents />
+    </>
+  )
+}
+
+function AIProvider() {
   const admin = useIsAdmin()
   const q = useAISettings(admin)
   if (!admin) return null

@@ -343,7 +343,7 @@ function Volumes({ b }: { b: BucketState }) {
   )
 }
 
-/** Settings, Backups: database backups, home folder backups, restore. */
+/** The backups under Settings, Storage: database backups, home folder backups, restore. */
 export function Backups() {
   const q = useBackups()
   const now = useBackUpNow()

@@ -13,11 +13,9 @@ import { Connections } from '../features/settings/Connections'
 import { Secrets } from '../features/settings/Secrets'
 import { ApiTokens, Settings } from '../features/settings/Settings'
 import { AdminAI } from '../features/settings/admin/AdminAI'
-import { AdminAgents } from '../features/settings/admin/AdminAgents'
 import { AdminApps } from '../features/settings/admin/AdminApps'
 import { AdminConnectors } from '../features/settings/admin/AdminConnectors'
 import { AdminPolicies, AdminPolicy } from '../features/settings/admin/AdminPolicies'
-import { Backups } from '../features/settings/admin/Backups'
 import { Storage } from '../features/settings/admin/Storage'
 import { Usage } from '../features/settings/admin/Usage'
 import { Templates } from '../features/templates/Templates'
@@ -61,11 +59,11 @@ export function AppRoutes() {
             { path: 'connectors', element: <AdminConnectors /> },
             { path: 'policies', element: <AdminPolicies /> },
             { path: 'policies/:id', element: <AdminPolicy /> },
-            { path: 'agents', element: <AdminAgents /> },
+            { path: 'agents', element: <Navigate to="/settings/ai" replace /> },
             { path: 'apps', element: <AdminApps /> },
             { path: 'usage', element: <Usage /> },
             { path: 'storage', element: <Storage /> },
-            { path: 'backups', element: <Backups /> },
+            { path: 'backups', element: <Navigate to="/settings/storage" replace /> },
             { path: 'about', element: <About /> },
           ],
         },

@@ -91,7 +91,7 @@ backupTarget:
   password:
     existingSecret: ""
   # Which backups of each home folder and shared folder are kept. When
-  # backups run is the schedule of the backup job (Settings, Backups sets it
+  # backups run is the schedule of the backup job (Settings, Storage sets it
   # up; change it on the Jobs page).
   homes:
     keepDaily: 7

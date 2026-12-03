@@ -1,11 +1,13 @@
+import { useId } from 'react'
 import { Banner } from '../../../components/Banner'
 import { Card } from '../../../components/Card'
+import { PartTitle } from '../../../components/Section'
 import { Switch } from '../../../components/Switch'
 import { problemText } from '../../../lib/http'
 import { useAgentSettings, useIsAdmin, useSetAgentSettings } from './queries'
 
 /**
- * Settings, Agents (platform admins): whether owners may let their coding
+ * Settings, AI, Coding agents (platform admins): whether owners may let their coding
  * agents act without asking. Off, no one can turn it on and every agent that
  * acts without asking asks again at once.
  */
@@ -13,13 +15,17 @@ export function AdminAgents() {
   const admin = useIsAdmin()
   const q = useAgentSettings(admin)
   const set = useSetAgentSettings()
+  const heading = useId()
   if (!admin) return null
   if (q.isError) return <Banner tone="err" title={problemText(q.error)} />
   if (!q.data) return <div className="muted">Loading</div>
   const s = q.data
   return (
-    <section className="section" aria-label="Agents">
-      <p className="sub">
+    <section className="section" aria-labelledby={heading}>
+      <PartTitle part="trust" id={heading}>
+        Coding agents
+      </PartTitle>
+      <p className="sub tight">
         An owner can let their coding agent act as them without asking, for up to 24 hours. Then a web page, file or package that tricks the
         agent can act as its owner.
       </p>

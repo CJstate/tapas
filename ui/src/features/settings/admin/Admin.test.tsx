@@ -125,7 +125,7 @@ describe('Settings for platform admins', () => {
     ['/settings/tokens', 'API tokens', /New token/],
     ['/settings/secrets', 'Secrets', /New secret/],
     ['/settings/ai', 'AI', /AI is off/],
-    ['/settings/agents', 'Agents', /act without asking/],
+    ['/settings/agents', 'AI', /act without asking/],
   ])('names %s once, in its tab, not again as a heading', async (path, name, loaded) => {
     admin({
       'GET /api/secrets': { body: [] },

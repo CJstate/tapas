@@ -117,19 +117,53 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 // page.
 func serveTools(t *testing.T, pageSize int, tools ...*sdk.Tool) string {
 	t.Helper()
+	return serve(t, pageSize, nil, tools...)
+}
+
+// serveStateless is serveTools on a stateless server, which is what speaks
+// MCP 2026-07-28 and checks its request headers.
+func serveStateless(t *testing.T, pageSize int, tools ...*sdk.Tool) string {
+	t.Helper()
+	return serve(t, pageSize, &sdk.StreamableHTTPOptions{Stateless: true}, tools...)
+}
+
+func serve(t *testing.T, pageSize int, opts *sdk.StreamableHTTPOptions, tools ...*sdk.Tool) string {
+	t.Helper()
 	server := sdk.NewServer(&sdk.Implementation{Name: "fake", Version: "1"}, &sdk.ServerOptions{PageSize: pageSize})
 	for _, tl := range tools {
 		server.AddTool(tl, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 			return &sdk.CallToolResult{}, nil
 		})
 	}
-	s := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil))
+	s := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, opts))
 	t.Cleanup(s.Close)
 	return s.URL
 }
 
 func tool(name string) *sdk.Tool {
 	return &sdk.Tool{Name: name, Description: "a tool", InputSchema: map[string]any{"type": "object"}}
+}
+
+// A server on MCP 2026-07-28 refuses a call that leaves out the
+// Mcp-Param-* header of an argument its tool marks with x-mcp-header (as
+// GitHub's does for owner and repo). The call still gets through when the
+// tool is on a later page of the list.
+func TestACallSendsTheHeadersItsToolAsksFor(t *testing.T) {
+	t.Parallel()
+	pulls := tool("list_pull_requests")
+	pulls.InputSchema = map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"owner": map[string]any{"type": "string", "x-mcp-header": "owner"}},
+		"required":   []string{"owner"},
+	}
+	url := serveStateless(t, 2, tool("a"), tool("b"), pulls)
+	res, err := newClient().CallTool(ctx, client.Target{URL: url}, "tok", "list_pull_requests", json.RawMessage(`{"owner":"acme"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("result %+v", res)
+	}
 }
 
 // A tool whose description, title or whole definition is past its cap is

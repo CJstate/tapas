@@ -109,6 +109,9 @@ func (c *Client) ListTools(ctx context.Context, t Target, bearer string) ([]*sdk
 func (c *Client) CallTool(ctx context.Context, t Target, bearer, name string, args json.RawMessage) (*sdk.CallToolResult, error) {
 	var res *sdk.CallToolResult
 	err := c.session(ctx, t, bearer, or(c.CallTimeout, CallTimeout), func(ctx context.Context, cs *sdk.ClientSession) error {
+		if err := seeTool(ctx, cs, name); err != nil {
+			return err
+		}
 		p := &sdk.CallToolParams{Name: name}
 		if len(args) > 0 {
 			p.Arguments = args
@@ -131,6 +134,23 @@ func (c *Client) CallTool(ctx context.Context, t Target, bearer, name string, ar
 		return nil, err
 	}
 	return res, nil
+}
+
+// seeTool lists cs's tools until it has seen name, at most MaxTools. On MCP
+// 2026-07-28 a server may require an argument its tool marks with
+// x-mcp-header to be sent again as an Mcp-Param-* header (GitHub's does);
+// the SDK adds those headers only for a tool this session has listed.
+func seeTool(ctx context.Context, cs *sdk.ClientSession, name string) error {
+	seen := 0
+	for tl, err := range cs.Tools(ctx, nil) {
+		if err != nil {
+			return err
+		}
+		if seen++; tl.Name == name || seen >= MaxTools {
+			return nil
+		}
+	}
+	return nil
 }
 
 // fits reports whether tl, size bytes as JSON, is within the per-tool caps.

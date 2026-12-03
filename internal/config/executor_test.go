@@ -33,6 +33,7 @@ func TestSectionsOfAnotherExecutorAreRefused(t *testing.T) {
 		"process":               "process:\n  stateDir: /var/lib/javo/state\n",
 		"environments.location": "environments:\n  location: node\n",
 		"environments.node":     "environments:\n  node:\n    sizeLimit: 8Gi\n",
+		"environments.mirror":   "environments:\n  mirror:\n    url: oci://m.ns.svc/channel-mirrors/conda-forge\n",
 	} {
 		_, err := load(t, docker+section)
 		if err == nil || !strings.Contains(err.Error(), key+": ") || !strings.Contains(err.Error(), "executor docker") {
@@ -59,6 +60,8 @@ func TestEnvironmentsLocationIsRefusedOffKubernetes(t *testing.T) {
 	}{
 		{"docker location", localAuth + "executor: docker\nkeysDir: /k\ndocker:\n  gateway: javo\n", "environments:\n  location: node\n", "environments.location"},
 		{"process location", localAuth + "executor: process\nkeysDir: /h/keys\nprocess:\n  stateDir: /h/state\n  homesDir: /h/homes\n", "environments:\n  location: node\n", "environments.location"},
+		{"docker mirror", localAuth + "executor: docker\nkeysDir: /k\ndocker:\n  gateway: javo\n", "environments:\n  mirror:\n    url: oci://m.ns.svc/channel-mirrors/conda-forge\n", "environments.mirror"},
+		{"process mirror", localAuth + "executor: process\nkeysDir: /h/keys\nprocess:\n  stateDir: /h/state\n  homesDir: /h/homes\n", "environments:\n  mirror:\n    url: oci://m.ns.svc/channel-mirrors/conda-forge\n", "environments.mirror"},
 		{"docker pixiImage", localAuth + "executor: docker\nkeysDir: /k\ndocker:\n  gateway: javo\n", "environments:\n  pixiImage: example/pixi:1\n", ""},
 		{"process pixiImage", localAuth + "executor: process\nkeysDir: /h/keys\nprocess:\n  stateDir: /h/state\n  homesDir: /h/homes\n", "environments:\n  pixiImage: example/pixi:1\n", ""},
 	}

@@ -55,6 +55,18 @@ const (
 	// app sees its envs folder at NodeEnvsRoot/envs, the path the install
 	// step bakes into the activation files.
 	NodeEnvsRoot = "/opt/envs"
+	// PixiConfDir is pixi's system config folder, where the install step
+	// and the app see the config.toml naming Options.Mirror: the lowest
+	// layer, so a person's own ~/.pixi/config.toml still wins.
+	PixiConfDir = "/etc/pixi"
+	// TrustVolume is the ConfigMap volume of the mirror's trust bundle,
+	// shown at TrustDir.
+	TrustVolume = "trust-bundle"
+	// TrustDir is where the trust bundle's key is a file.
+	TrustDir = "/etc/nebari/trust"
+	// PixiConfigEnv carries PixiConfig, in standard base64, to the tools
+	// step, which writes it with "runner install --pixi-config".
+	PixiConfigEnv = "TAPAS_PIXI_CONFIG"
 
 	// MaxEncoded is the most the compressed files may take in the pod spec.
 	// They travel in the init container's environment, so the pod (and a
@@ -120,8 +132,18 @@ const installLog = "info,rattler_cache=debug,uv_installer=debug,uv_distribution=
 // goes through the same install; JAVO_TOOL env-kernels then writes its
 // kernels, and a missing kernel is a note in the termination message, not a
 // failure. What the person must read goes to the termination message.
+//
+// With a trust bundle (TAPAS_TRUST_FILE), SSL_CERT_FILE points at it, for
+// pixi install and in the per-pod activation, only when the file exists and
+// SSL_CERT_FILE was not set: a missing file would break TLS for every
+// program. The activation decides after sourcing the environment, whose own
+// activation (conda-forge's openssl) may set SSL_CERT_FILE, from what was
+// set before it.
 var script = `set -eu
 log=${JAVO_TERMINATION_LOG:-/dev/termination-log}
+if [ -n "${TAPAS_TRUST_FILE:-}" ] && [ -f "$TAPAS_TRUST_FILE" ] && [ -z "${SSL_CERT_FILE:-}" ]; then
+  export SSL_CERT_FILE="$TAPAS_TRUST_FILE"
+fi
 # install SRC WHAT: install the files in folder SRC unless they are already;
 # sets dir to their folder.
 install() {
@@ -178,7 +200,11 @@ if [ -n "${JAVO_ENV_PROGRAM:-}" ] && [ -n "$missing" ] &&
   echo "$missing" >&2
   exit ` + strconv.Itoa(ExitProgramMissing) + `
 fi
-printf '. %s/activate.sh\n' "$dir" > "$JAVO_ENV_DIR/` + ActivateFile + `"
+if [ -n "${TAPAS_TRUST_FILE:-}" ]; then
+  printf 'tapas_ssl_preset=${SSL_CERT_FILE:-}\n. %s/activate.sh\nif [ -z "$tapas_ssl_preset" ] && [ -f "%s" ]; then export SSL_CERT_FILE="%s"; fi\nunset tapas_ssl_preset\n' "$dir" "$TAPAS_TRUST_FILE" "$TAPAS_TRUST_FILE" > "$JAVO_ENV_DIR/` + ActivateFile + `"
+else
+  printf '. %s/activate.sh\n' "$dir" > "$JAVO_ENV_DIR/` + ActivateFile + `"
+fi
 if [ -n "$picked" ] && [ -n "${JAVO_ENV_BESIDE:-}" ]; then
   install "$picked" "the environment $JAVO_ENV_NAME"
   mkdir -p "$JAVO_ENV_DIR/` + EnvsDir + `"
@@ -204,13 +230,59 @@ type Options struct {
 	// EnvsLimit, when set, puts the environments and pixi's cache on an
 	// empty folder of the node (EnvsVolume) of that size, not in the home.
 	EnvsLimit *resource.Quantity
-	// Mirror is the package mirror pixi uses.
+	// Mirror is the package mirror pixi uses. With a URL, the tools step
+	// writes PixiConfig into Dir for the install step and the app to see,
+	// read-only, at PixiConfDir, both carry the URL (without a trailing
+	// slash) in TAPAS_PIXI_MIRROR, and with a
+	// ConfigMap its Key is mounted at TrustDir in both.
 	Mirror Mirror
 }
 
 // Mirror names a package mirror: its URL, and the ConfigMap and Key of
 // its trust bundle.
 type Mirror struct{ URL, ConfigMap, Key string }
+
+// condaForge is the channel the mirror stands in for, and pixi's fallback.
+const condaForge = "https://conda.anaconda.org/conda-forge"
+
+// pixiConfFolder, in Dir, holds the config.toml the tools step writes and
+// the install step and the app see at PixiConfDir.
+const pixiConfFolder = "pixi"
+
+// PixiConfig is pixi's config.toml for the mirror m: conda-forge is fetched
+// from m.URL first (without a trailing slash) and from conda-forge itself
+// second, which pixi falls back to when the mirror fails. It is "" when m
+// has no URL.
+func PixiConfig(m Mirror) string {
+	if m.URL == "" {
+		return ""
+	}
+	return fmt.Sprintf("[mirrors]\n%s = [\n  %s,\n  %s,\n]\n",
+		tomlString(condaForge), tomlString(m.url()), tomlString(condaForge))
+}
+
+// url is the mirror's URL without a trailing slash, as pixi's config and
+// TAPAS_PIXI_MIRROR both name it.
+func (m Mirror) url() string { return strings.TrimRight(m.URL, "/") }
+
+// tomlString is s as a TOML basic string.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
 
 // AddWith is Add with the options o.
 func AddWith(s *workload.Spec, image string, toolsImage podspec.Image, src Source, o Options) error {
@@ -306,12 +378,36 @@ func addAt(s *workload.Spec, image string, toolsImage podspec.Image, src Source,
 		limit := o.EnvsLimit.DeepCopy()
 		s.Volumes = append(s.Volumes, workload.Volume{Name: EnvsVolume, Limit: &limit})
 	}
-	s.Steps = append(s.Steps, workload.Unit{
+	tools := workload.Unit{
 		Name: ToolsContainer, Image: toolsImage.Ref, ReadOnlyRoot: true,
 		Command: []string{"/" + model.ProductName},
 		Args:    []string{"runner", "install", "--to", tool},
 		Mounts:  []workload.Mount{mount},
-	}, workload.Unit{
+	}
+	var appMounts []workload.Mount
+	if conf := PixiConfig(o.Mirror); conf != "" {
+		tools.Args = append(tools.Args, "--pixi-config", path.Join(at.Dir, pixiConfFolder))
+		tools.Env = []workload.Env{{Name: PixiConfigEnv, Value: base64.StdEncoding.EncodeToString([]byte(conf))}}
+		mirror := workload.Env{Name: "TAPAS_PIXI_MIRROR", Value: o.Mirror.url()}
+		env = append(env, mirror)
+		app.Env = append(app.Env, mirror)
+		// Only the tools step writes the config.
+		pixiConf := workload.Mount{Volume: Volume, Path: PixiConfDir, SubPath: pixiConfFolder, ReadOnly: true}
+		mounts = append(mounts, pixiConf)
+		appMounts = append(appMounts, pixiConf)
+		if o.Mirror.ConfigMap != "" {
+			// Optional: a namespace without the bundle still starts its
+			// pods, and the script then leaves SSL_CERT_FILE alone.
+			s.Volumes = append(s.Volumes, workload.Volume{Name: TrustVolume, ConfigMap: &workload.ConfigMapFiles{
+				Name: o.Mirror.ConfigMap, Keys: []string{o.Mirror.Key}, Optional: true,
+			}})
+			trust := workload.Mount{Volume: TrustVolume, Path: TrustDir, ReadOnly: true}
+			mounts = append(mounts, trust)
+			appMounts = append(appMounts, trust)
+			env = append(env, workload.Env{Name: "TAPAS_TRUST_FILE", Value: path.Join(TrustDir, o.Mirror.Key)})
+		}
+	}
+	s.Steps = append(s.Steps, tools, workload.Unit{
 		Name: InstallContainer, Image: image,
 		Command: []string{"sh", "-c", script}, Env: env, Mounts: mounts,
 	})
@@ -321,6 +417,7 @@ func addAt(s *workload.Spec, image string, toolsImage podspec.Image, src Source,
 	if o.EnvsLimit != nil {
 		app.Mounts = append(app.Mounts, workload.Mount{Volume: EnvsVolume, Path: path.Join(NodeEnvsRoot, "envs"), SubPath: "envs", ReadOnly: true})
 	}
+	app.Mounts = append(app.Mounts, appMounts...)
 	return nil
 }
 

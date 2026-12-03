@@ -151,7 +151,9 @@ export function AppShell() {
             <Banner tone="warn" title={idpOutage} />
           </div>
         )}
-        <main className={chat ? 'main main-chat' : 'main'}>
+        {/* Keyed by the top-level section, so moving between sections draws
+            the page fresh and motion.css fades it in. */}
+        <main key={pathname.split('/')[1]} className={chat ? 'main main-chat' : 'main'}>
           <Outlet />
         </main>
       </div>

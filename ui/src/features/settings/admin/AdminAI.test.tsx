@@ -156,7 +156,7 @@ describe('AI settings', () => {
   it('says there is nothing to set while AI is off', async () => {
     api({ enabled: false, overridden: false, keyStored: false, config: { provider: '', baseURL: '', model: '', key: false } })
     renderApp('/settings/ai')
-    expect(await screen.findByText(/AI is off in the platform config/)).toBeTruthy()
+    expect(await screen.findByText(/AI is turned off for this platform/)).toBeTruthy()
     expect(document.querySelector('input')).toBeNull()
   })
 

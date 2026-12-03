@@ -7,9 +7,9 @@ import { Login } from '../features/auth/Login'
 import { NewApp } from '../features/apps/NewApp'
 import { PlanPage } from '../features/ai/PlanPage'
 import { SessionGuard } from './SessionGuard'
+import { About } from '../features/settings/About'
 import { ConnectionCallback } from '../features/settings/ConnectionCallback'
 import { Connections } from '../features/settings/Connections'
-import { General } from '../features/settings/General'
 import { Secrets } from '../features/settings/Secrets'
 import { ApiTokens, Settings } from '../features/settings/Settings'
 import { AdminAI } from '../features/settings/admin/AdminAI'
@@ -51,20 +51,22 @@ export function AppRoutes() {
           path: 'settings',
           element: <Settings />,
           children: [
-            { index: true, element: <General /> },
+            // Settings opens on its first section.
+            { index: true, element: <Navigate to="tokens" replace /> },
             { path: 'tokens', element: <ApiTokens /> },
             { path: 'secrets', element: <Secrets /> },
             { path: 'connections', element: <Connections /> },
             { path: 'connections/callback/:slug', element: <ConnectionCallback /> },
-            { path: 'apps', element: <AdminApps /> },
-            { path: 'usage', element: <Usage /> },
-            { path: 'backups', element: <Backups /> },
-            { path: 'storage', element: <Storage /> },
             { path: 'ai', element: <AdminAI /> },
-            { path: 'agents', element: <AdminAgents /> },
             { path: 'connectors', element: <AdminConnectors /> },
             { path: 'policies', element: <AdminPolicies /> },
             { path: 'policies/:id', element: <AdminPolicy /> },
+            { path: 'agents', element: <AdminAgents /> },
+            { path: 'apps', element: <AdminApps /> },
+            { path: 'usage', element: <Usage /> },
+            { path: 'storage', element: <Storage /> },
+            { path: 'backups', element: <Backups /> },
+            { path: 'about', element: <About /> },
           ],
         },
         { path: 'plans/:id', element: <PlanPage /> },

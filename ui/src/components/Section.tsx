@@ -21,6 +21,7 @@ import {
   HardDrive,
   Home,
   Hourglass,
+  Info,
   KeyRound,
   LifeBuoy,
   Layers2,
@@ -71,7 +72,7 @@ export const PART_ICONS = {
   sharing: Users,
   private: Lock,
   // Settings and admin.
-  general: SlidersHorizontal,
+  about: Info,
   tokens: KeyRound,
   secrets: LockKeyhole,
   usage: ChartColumn,

@@ -12,6 +12,7 @@ import './styles/fonts.css'
 import './styles/theme.css'
 import './styles/components.css'
 import './styles/pages.css'
+import './styles/motion.css'
 
 applyTheme(loadTheme())
 

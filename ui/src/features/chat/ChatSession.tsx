@@ -381,13 +381,13 @@ export default function ChatSession({ id, first, onControls }: Props) {
                   <Link to={`/apps/${encodeURIComponent(app.state.ws.name)}`}>Open your chat app</Link>
                 </span>
               ) : (
-                <Link to="/">Start a new chat</Link>
+                <Link to="/chat">Start a new chat</Link>
               )}
             </Banner>
           )}
           {missing && (
             <Banner tone="err" title="There is no such conversation.">
-              <Link to="/">Start a new chat</Link>
+              <Link to="/chat">Start a new chat</Link>
             </Banner>
           )}
           {history.isError && !missing && (

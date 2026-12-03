@@ -329,6 +329,10 @@ export function Settings() {
       <h1>Settings</h1>
       <nav ref={nav} className="tablist subnav" aria-label="Settings sections">
         <NavLink to="/settings" end>
+          <PartIcon part="general" size={16} />
+          General
+        </NavLink>
+        <NavLink to="/settings/tokens">
           <PartIcon part="tokens" size={16} />
           API tokens
         </NavLink>

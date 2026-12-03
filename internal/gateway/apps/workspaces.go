@@ -130,6 +130,9 @@ type Workspace struct {
 	Run *templates.PodRun `json:"run,omitempty"`
 	// CreatedAt is when the app was created; lists are newest first.
 	CreatedAt time.Time `json:"createdAt,omitempty"`
+	// LastActiveAt is when traffic last went through the gateway to the app,
+	// to within a minute; absent before anyone opened it.
+	LastActiveAt *time.Time `json:"lastActiveAt,omitempty"`
 	// AgentPrompt is the request a coding-agent app was built on, shown
 	// like a description to whoever may see the app; absent for other apps.
 	AgentPrompt string `json:"agentPrompt,omitempty"`
@@ -896,7 +899,7 @@ func (s *Workspaces) View(ctx context.Context, app *model.App, tpls map[string]*
 	return Workspace{
 		Name: app.Name, DisplayName: app.DisplayName, Template: app.Template,
 		Kind: kind, File: app.File, FilePath: workspace.FilePath(app), Size: size, Resources: custom, Phase: phase, APIAccess: access,
-		Command: app.Command, Image: app.Image, Port: app.Port, CreatedAt: app.CreatedAt,
+		Command: app.Command, Image: app.Image, Port: app.Port, CreatedAt: app.CreatedAt, LastActiveAt: lastActive(app),
 		URL:   s.appURL(ctx, app),
 		Steps: steps(app.Status.Conditions), CanShare: canShare,
 		IdleStopMinutes: app.IdleStopMinutes, StoppedIdleAfter: app.StoppedIdleAfter,
@@ -1042,3 +1045,12 @@ func (s *Workspaces) Register(api huma.API) {
 
 // DescribeActions lists the changes an agent may propose, for MCP.
 func (s *Workspaces) DescribeActions() []actions.Info { return s.actions.Describe() }
+
+// lastActive is when the app was last used, or nil before any use.
+func lastActive(app *model.App) *time.Time {
+	if app.LastActiveAt.IsZero() {
+		return nil
+	}
+	t := app.LastActiveAt
+	return &t
+}

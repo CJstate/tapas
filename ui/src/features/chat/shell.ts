@@ -29,9 +29,20 @@ export function titleOf(text: string): string {
   return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line
 }
 
-/** Whether a path is the chat (Home or a conversation), where the shell shows the slim header. */
+/** "Good morning", "Good afternoon" or "Good evening", by the person's clock. */
+export function greeting(now = new Date()): string {
+  const h = now.getHours()
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
+}
+
+/** Whether a path is the chat (a new conversation or an open one), where the shell shows the slim header. */
 export function isChatPath(pathname: string): boolean {
-  return pathname === '/' || pathname.startsWith('/chat/')
+  return pathname === '/chat' || pathname.startsWith('/chat/')
+}
+
+/** The chat with prompt waiting in its composer, unsent: where Home's starter ideas and briefs lead. */
+export function chatWithPrompt(prompt: string): string {
+  return `/chat?prompt=${encodeURIComponent(prompt)}`
 }
 
 /**

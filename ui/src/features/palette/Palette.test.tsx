@@ -125,14 +125,13 @@ describe('Palette', () => {
     expect(await screen.findByRole('button', { name: 'Code: Home folder · Sample: Sales explorer, change' })).toBeTruthy()
   })
 
-  it('switches the theme, and the theme switch follows', async () => {
+  it('switches the theme', async () => {
     api()
     renderApp('/templates')
     const dialog = await search('dark')
     await waitFor(() => expect(within(dialog).getAllByRole('option')[0].textContent).toContain('Dark theme'))
     await userEvent.keyboard('{Enter}')
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
-    expect(screen.getByRole('button', { name: 'Appearance: Dark' })).toBeTruthy()
     document.documentElement.removeAttribute('data-theme')
   })
 
@@ -203,7 +202,7 @@ describe('Palette', () => {
     const calls = api({ 'POST /api/jobs/weekly-report/run': { status: 201, body: { id: 'run-1', outcome: 'Running' } } })
     renderApp('/templates')
     let dialog = await search('weekly')
-    const jobs = await within(dialog).findByRole('group', { name: 'Jobs' })
+    const jobs = await within(dialog).findByRole('group', { name: 'Workflows' })
     expect(within(jobs).getByRole('option', { name: /Weekly report/ })).toBeTruthy()
     await userEvent.keyboard('{Tab}')
     await userEvent.type(within(dialog).getByRole('combobox'), 'run{Enter}')

@@ -9,6 +9,7 @@ import { PlanPage } from '../features/ai/PlanPage'
 import { SessionGuard } from './SessionGuard'
 import { ConnectionCallback } from '../features/settings/ConnectionCallback'
 import { Connections } from '../features/settings/Connections'
+import { General } from '../features/settings/General'
 import { Secrets } from '../features/settings/Secrets'
 import { ApiTokens, Settings } from '../features/settings/Settings'
 import { AdminAI } from '../features/settings/admin/AdminAI'
@@ -20,7 +21,7 @@ import { Storage } from '../features/settings/admin/Storage'
 import { Usage } from '../features/settings/admin/Usage'
 import { Templates } from '../features/templates/Templates'
 
-// Home is the chat, so the Apps page is no longer the first screen: its own chunk.
+// Home is the daily brief, so the Apps page is not the first screen: its own chunk.
 const Apps = lazy(() => import('../features/apps/Apps').then((m) => ({ default: m.Apps })))
 
 export function AppRoutes() {
@@ -49,7 +50,8 @@ export function AppRoutes() {
           path: 'settings',
           element: <Settings />,
           children: [
-            { index: true, element: <ApiTokens /> },
+            { index: true, element: <General /> },
+            { path: 'tokens', element: <ApiTokens /> },
             { path: 'secrets', element: <Secrets /> },
             { path: 'connections', element: <Connections /> },
             { path: 'connections/callback/:slug', element: <ConnectionCallback /> },

@@ -115,13 +115,14 @@ describe('Settings for platform admins', () => {
   it('shows the admin sections only to platform admins', async () => {
     mockApi({ 'GET /api/me': { body: me }, 'GET /api/info': { body: { apiDocs: false } }, 'GET /api/tokens': { body: [] } })
     renderApp('/settings')
-    await screen.findByRole('link', { name: 'API tokens', current: 'page' })
+    await screen.findByRole('link', { name: 'General', current: 'page' })
     expect(screen.queryByRole('link', { name: 'Backups' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Storage' })).toBeNull()
   })
 
   it.each([
-    ['/settings', 'API tokens', /New token/],
+    ['/settings', 'General', /Appearance/],
+    ['/settings/tokens', 'API tokens', /New token/],
     ['/settings/secrets', 'Secrets', /New secret/],
     ['/settings/ai', 'AI', /AI is off/],
     ['/settings/agents', 'Agents', /act without asking/],

@@ -1,11 +1,12 @@
-// Home: a chat with pi. With no conversation open it is a greeting and the
-// composer in the middle of the screen; the first message opens
+// The chat with pi. At /chat, with no conversation open, it is a greeting
+// and the composer in the middle of the screen; the first message opens
 // /chat/{id}, and the composer moves to the bottom as the reply streams in.
 // The composer stays mounted through that move, and so does the open
-// conversation (ChatSession), which owns the stream.
+// conversation (ChatSession), which owns the stream. /chat?prompt= fills the
+// composer without sending, for Home's starter ideas.
 import { Hammer } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { Link, Navigate, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   PromptInput,
   PromptInputBody,
@@ -23,7 +24,8 @@ import { useMe } from '../../lib/queries'
 import { agentLabel, useAgentStatus, useBuildWithAgent } from '../ai/ai'
 import type { ChatControls } from './ChatSession'
 import { newConversationId, useChatStatus } from './queries'
-import { withTransition } from './shell'
+import ChatHistory from './ChatHistory'
+import { greeting, useChatTitle, withTransition } from './shell'
 
 const loadSession = () => import('./ChatSession')
 
@@ -31,20 +33,19 @@ const loadSession = () => import('./ChatSession')
 const LOADING: ChatControls = { busy: true, streaming: false, send: () => {}, stop: () => {} }
 const ChatSession = lazy(loadSession)
 
-/** "Good morning", "Good afternoon" or "Good evening", by the person's clock. */
-export function greeting(now = new Date()): string {
-  const h = now.getHours()
-  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
-}
+/** The longest prompt /chat?prompt= puts in the composer. */
+const MAX_PREFILL = 4000
 
 interface ComposerProps {
   controls?: ChatControls
+  /** Put the cursor in the composer: it holds a prompt to read over and send. */
+  focus?: boolean
   onSend: (text: string) => void
   /** In the empty Home's composer, beside Send: build an app with pi in a terminal instead. */
   build?: { label: string; onBuild: (text: string) => void; pending: boolean }
 }
 
-function Composer({ controls, onSend, build }: ComposerProps) {
+function Composer({ controls, focus, onSend, build }: ComposerProps) {
   const { textInput } = usePromptInputController()
   const busy = controls?.busy ?? false
   const empty = textInput.value.trim() === ''
@@ -63,6 +64,7 @@ function Composer({ controls, onSend, build }: ComposerProps) {
         <PromptInputTextarea
           aria-label="Message pi"
           placeholder="Ask pi to build or explain something"
+          autoFocus={focus}
           // Load the conversation's code now, so the move to it does not wait on a download.
           onFocus={() => void loadSession()}
         />
@@ -101,6 +103,20 @@ export function ChatHome() {
   const { id } = useParams()
   const navigate = useNavigate()
   const buildApp = useBuildWithAgent()
+  // A prompt handed over in the address fills the composer once, and leaves
+  // the address so a reload or Back does not bring it again.
+  const [params, setParams] = useSearchParams()
+  const [prefill] = useState(() => (params.get('prompt') ?? '').slice(0, MAX_PREFILL))
+  useEffect(() => {
+    if (!params.has('prompt')) return
+    setParams(
+      (p) => {
+        p.delete('prompt')
+        return p
+      },
+      { replace: true },
+    )
+  }, [params, setParams])
   // The first message of the conversation Home just started, sent once its chat app runs.
   const [first, setFirst] = useState<{ id: string; text: string }>()
   const [controls, setControls] = useState<ChatControls>()
@@ -111,6 +127,17 @@ export function ChatHome() {
   useEffect(() => {
     setFirst((f) => (f?.id === id ? f : undefined))
   }, [id])
+
+  // With no top bar, the open conversation's title names the browser tab.
+  const title = useChatTitle()
+  useEffect(() => {
+    if (!title) return
+    const before = document.title
+    document.title = `${title} · ${before}`
+    return () => {
+      document.title = before
+    }
+  }, [title])
 
   // Apps when chat is off, or when its status never loaded; a failed refetch keeps what is shown.
   if ((status.isError && !status.data) || status.data?.enabled === false) return <Navigate to="/apps" replace />
@@ -138,6 +165,9 @@ export function ChatHome() {
   const name = me?.displayName?.split(' ')[0]
   return (
     <div className={`chat ${id ? 'chat-open' : 'chat-empty'}`}>
+      <div className="chat-tools">
+        <ChatHistory />
+      </div>
       {id ? (
         <Suspense fallback={<div className="chat-log" />}>
           <ChatSession key={id} id={id} first={first?.id === id ? first.text : undefined} onControls={onControls} />
@@ -156,9 +186,10 @@ export function ChatHome() {
             Add your own model key in <Link to="/settings/secrets">Settings</Link>, or ask an admin to set one for everyone.
           </Banner>
         ) : (
-          <PromptInputProvider>
+          <PromptInputProvider initialInput={id ? '' : prefill}>
             <Composer
               controls={id ? (controls ?? LOADING) : undefined}
+              focus={!id && prefill !== ''}
               onSend={send}
               build={!id && pi ? { label: `Build with ${pi}`, onBuild, pending: buildApp.isPending } : undefined}
             />

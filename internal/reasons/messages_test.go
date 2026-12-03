@@ -107,3 +107,21 @@ func TestIdleStopMessages(t *testing.T) {
 		t.Fatal("MsgIdleStopOffNotAllowed is not in the catalog")
 	}
 }
+
+func TestFramesMessagesHaveText(t *testing.T) {
+	tests := []MessageCode{
+		MsgFramesWritesNeedApproval, MsgFramesSignInAgain, MsgFramesUnavailable,
+		MsgFramesNotForThisApp, MsgFramesOff, MsgFramesAnswerTooLarge,
+	}
+	for _, code := range tests {
+		t.Run(string(code), func(t *testing.T) {
+			text, ok := AllMessages()[code]
+			if !ok || strings.TrimSpace(text) == "" {
+				t.Fatalf("%s has no text", code)
+			}
+			if Msg(code) != text {
+				t.Errorf("Msg(%s) = %q, want %q", code, Msg(code), text)
+			}
+		})
+	}
+}

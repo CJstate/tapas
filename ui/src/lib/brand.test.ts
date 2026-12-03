@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mockApi } from '../test/api'
-import { applyBrand, DEFAULT_BRAND, loadBrand } from './brand'
+import { applyBrand, DEFAULT_BRAND, loadBrand, shortName } from './brand'
 
 const icons = () => [...document.head.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"]')].map((l) => l.getAttribute('href'))
 
@@ -37,5 +37,12 @@ describe('brand', () => {
     expect(document.title).toBe('Powershift | Intelligence Hub')
     expect(icons()).toEqual(['/favicon.svg'])
     expect(document.documentElement.style.getPropertyValue('--accent')).toBe('')
+  })
+})
+
+describe('shortName', () => {
+  it('keeps the part before " | ", or the whole name', () => {
+    expect(shortName('Powershift | Intelligence Hub')).toBe('Powershift')
+    expect(shortName('Acme Data')).toBe('Acme Data')
   })
 })

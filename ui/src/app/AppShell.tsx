@@ -1,8 +1,9 @@
-import { House, LayoutGrid, Menu, PanelLeft, Plus, Settings } from 'lucide-react'
+import { House, LayoutGrid, Menu, PanelLeft, Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { CommandPalette } from '../features/palette/CommandPalette'
 import { Banner } from '../components/Banner'
+import { SideBrand } from '../components/BrandLogo'
 import { useIdpOutage } from '../lib/idp'
 import { ChatList } from './ChatList'
 import { UserMenu } from './UserMenu'
@@ -88,13 +89,7 @@ export function AppShell() {
     <div className={`app${collapsed ? ' collapsed' : ''}`}>
       <aside id="side-nav" className={`side${navOpen ? ' open' : ''}`}>
         <div className="side-head">
-          {me && (
-            <UserMenu
-              name={name}
-              detail={detail}
-              onSignOut={() => logout.mutate(undefined, { onSettled: () => navigate('/login?signedOut=1') })}
-            />
-          )}
+          <SideBrand />
           <button
             type="button"
             className="collapse-btn"
@@ -102,7 +97,7 @@ export function AppShell() {
             aria-expanded={!collapsed}
             onClick={toggle}
           >
-            <PanelLeft size={20} strokeWidth={STROKE} aria-hidden="true" />
+            <PanelLeft size={16} strokeWidth={STROKE} aria-hidden="true" />
           </button>
         </div>
         <SlidingNav className="nav nav-primary" label="Main">
@@ -127,11 +122,16 @@ export function AppShell() {
           ))}
         </SlidingNav>
         {hasChat && <ChatList />}
-        <SlidingNav className="nav nav-foot" label="Settings and help">
-            <NavLink to="/settings" aria-label="Settings" title="Settings">
-              <Settings size={20} strokeWidth={STROKE} aria-hidden="true" />
-            </NavLink>
-        </SlidingNav>
+        {/* The person at the foot: their account menu holds Settings, Dark mode and Sign out. */}
+        <div className="side-foot">
+          {me && (
+            <UserMenu
+              name={name}
+              detail={detail}
+              onSignOut={() => logout.mutate(undefined, { onSettled: () => navigate('/login?signedOut=1') })}
+            />
+          )}
+        </div>
       </aside>
       {navOpen && <div className="nav-backdrop" data-testid="nav-backdrop" aria-hidden="true" onClick={() => setNavOpen(false)} />}
       <div className="app-col">

@@ -1,7 +1,15 @@
-import { LogOut, Settings } from 'lucide-react'
+import { Ellipsis, LogOut, Monitor, Moon, Settings, Sun, SunMoon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { Avatar } from '../components/Avatar'
+import { setTheme, useTheme, type Theme } from '../lib/theme'
+
+/** The appearance choices, in the order the menu shows them. */
+const THEMES: { value: Theme; label: string; icon: typeof Sun }[] = [
+  { value: 'system', label: 'System', icon: Monitor },
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+]
 
 interface UserMenuProps {
   name: string
@@ -10,12 +18,17 @@ interface UserMenuProps {
   onSignOut: () => void
 }
 
-/** The person at the top of the sidebar (initial, name and detail) and their account menu (Settings, Sign out). */
+/**
+ * The person at the foot of the sidebar (initial, name, detail and a "more"
+ * mark) and their account menu, which opens upward: Settings, Appearance
+ * (System, Light or Dark) and Sign out.
+ */
 export function UserMenu({ name, detail, onSignOut }: UserMenuProps) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const first = useRef<HTMLAnchorElement>(null)
+  const theme = useTheme()
 
   useEffect(() => {
     if (!open) return
@@ -55,6 +68,7 @@ export function UserMenu({ name, detail, onSignOut }: UserMenuProps) {
           <span className="side-name">{name}</span>
           {detail && <span className="side-detail">{detail}</span>}
         </span>
+        <Ellipsis className="side-more" size={16} aria-hidden="true" />
       </button>
       {open && (
         <div className="menu" role="menu" aria-label="Account">
@@ -68,6 +82,29 @@ export function UserMenu({ name, detail, onSignOut }: UserMenuProps) {
             <Settings size={16} aria-hidden="true" />
             Settings
           </Link>
+          {/* Appearance: three choices in one row; the menu stays open, so the change is seen in place. */}
+          <div className="menu-theme" role="group" aria-label="Appearance">
+            <SunMoon size={16} aria-hidden="true" />
+            <span className="menu-theme-label" aria-hidden="true">
+              Appearance
+            </span>
+            <span className="menu-theme-seg">
+              {THEMES.map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={theme === value}
+                  aria-label={label}
+                  title={label}
+                  className="menu-theme-option"
+                  onClick={() => setTheme(value)}
+                >
+                  <Icon size={14} aria-hidden="true" />
+                </button>
+              ))}
+            </span>
+          </div>
           <button type="button" role="menuitem" className="menu-item" onClick={onSignOut}>
             <LogOut size={16} aria-hidden="true" />
             Sign out

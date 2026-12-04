@@ -12,6 +12,10 @@ import (
 	"github.com/nebari-dev/javo/internal/netprobe"
 )
 
+// settleEvery is the wait between requests to a target that answers while
+// the dialer settles.
+const settleEvery = 2 * time.Second
+
 // NewNetprobe holds the two entrypoints of the isolation probe: the
 // controller starts a listener and a dialer from this image, as pods on
 // Kubernetes and as containers on Docker.
@@ -32,13 +36,16 @@ func NewNetprobe() *cobra.Command {
 
 	var control, target, messageFile string
 	var tcp, names []string
-	var timeout time.Duration
+	var timeout, settle time.Duration
 	dial := &cobra.Command{
 		Use:   "dial",
 		Short: "Request the control and target URLs and record which answered",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := netprobe.Dial(cmd.Context(), control, target, timeout)
+			if settle > 0 && out.Target {
+				out.Target, out.Answered = netprobe.Settle(cmd.Context(), control, target, timeout, settle, settleEvery)
+			}
 			if len(tcp) > 0 {
 				out.TCP = netprobe.Connect(cmd.Context(), tcp, timeout)
 			}
@@ -56,6 +63,7 @@ func NewNetprobe() *cobra.Command {
 	dial.Flags().StringSliceVar(&tcp, "tcp", nil, "addresses (host:port) to connect to as well, recording how each answered (the Docker probe)")
 	dial.Flags().StringSliceVar(&names, "resolve", nil, "names to look up as well, recording which resolved (the Docker probe)")
 	dial.Flags().DurationVar(&timeout, "timeout", 3*time.Second, "wait per request")
+	dial.Flags().DurationVar(&settle, "settle", 0, "while the target answers, keep requesting it for up to this long; it counts as refused only when refused twice in a row with the control answering (0: request it once)")
 	dial.Flags().StringVar(&messageFile, "message-file", "/dev/termination-log", "where the outcome is written for the controller to read")
 	_ = dial.MarkFlagRequired("control")
 	_ = dial.MarkFlagRequired("target")

@@ -86,7 +86,9 @@ func TestProbeStates(t *testing.T) {
 		evidence string
 	}{
 		{"listener reachable means NotEnforced", func() *netprobe.Outcome { return &netprobe.Outcome{Control: true, Target: true} }, netprobe.NotEnforced, podIP},
+		{"listener reachable for the whole settle period says so", func() *netprobe.Outcome { return &netprobe.Outcome{Control: true, Target: true, Answered: 22} }, netprobe.NotEnforced, "for 45s after it was ready"},
 		{"control ok and listener unreachable means Enforced", func() *netprobe.Outcome { return &netprobe.Outcome{Control: true} }, netprobe.Enforced, podIP},
+		{"listener reached at first and then refused means Enforced", func() *netprobe.Outcome { return &netprobe.Outcome{Control: true, Answered: 2} }, netprobe.Enforced, "answered its first 2 requests"},
 		{"control unreachable proves nothing", func() *netprobe.Outcome { return &netprobe.Outcome{Target: false} }, netprobe.Unknown, "gateway"},
 		{"dialer that never finishes is Unknown", func() *netprobe.Outcome { return nil }, netprobe.Unknown, "did not finish"},
 	}
@@ -259,4 +261,23 @@ func TestProbePodsPullAPrivateImageWithItsSecrets(t *testing.T) {
 			t.Errorf("pod %s: imagePullSecrets = %v, want [ghcr]", pod.Name, got)
 		}
 	}
+}
+
+// The dialer keeps requesting a listener that answers, so a policy the
+// cluster applies to the new listener a few seconds late does not read as
+// NotEnforced (nebari-dev/tapas#128).
+func TestProbeDialerSettles(t *testing.T) {
+	var pods []corev1.Pod
+	prober(fakeCluster(t, func() *netprobe.Outcome { return &netprobe.Outcome{Control: true} }, &pods)).Probe(context.Background())
+	for _, p := range pods {
+		if p.Labels[roleLabel] != roleDialer {
+			continue
+		}
+		args := strings.Join(p.Spec.Containers[0].Args, " ")
+		if !strings.Contains(args, "--settle=45s") {
+			t.Fatalf("dialer args %q do not settle for 45s", args)
+		}
+		return
+	}
+	t.Fatal("no dialer pod was created")
 }

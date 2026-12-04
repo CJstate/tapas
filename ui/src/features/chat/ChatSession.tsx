@@ -3,7 +3,7 @@
 // this view stays mounted through Home's transition, so the stream is never
 // owned by something that unmounts.
 import { useChat } from '@ai-sdk/react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COPIED_MS } from '../../components/CopyButton'
@@ -20,12 +20,16 @@ import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Confirm } from '../../components/Confirm'
 import { ApiError, problemText } from '../../lib/http'
-import { useMe } from '../../lib/queries'
+import { keys, useMe } from '../../lib/queries'
 import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
+import { MemoryNote, rememberText } from './MemoryNote'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
 import { ToolCall } from './ToolCall'
+
+/** How long after a reply the memory list is read once more: learning runs after the reply, in the background. */
+const MEMORY_LEARN_MS = 30_000
 
 /** What the composer, which Home owns, needs from the conversation. */
 export interface ChatControls {
@@ -249,10 +253,13 @@ export default function ChatSession({ id, first, onControls }: Props) {
     queryFn: async () => (await getChatConversation({ path: { id }, throwOnError: true })).data,
   })
   const [loaded, setLoaded] = useState(fresh)
+  // The messages of the saved conversation, as opposed to those sent since it opened.
+  const saved = useRef(new Set<string>())
   useEffect(() => {
     if (!history.data || loaded) return
     const old = history.data.messages as UIMessage[]
     announced.current = [...old].reverse().find((m) => m.role === 'assistant')?.id
+    saved.current = new Set(old.map((m) => m.id))
     setMessages(old)
     setLoaded(true)
   }, [history.data, loaded, setMessages])
@@ -337,6 +344,23 @@ export default function ChatSession({ id, first, onControls }: Props) {
 
   const failed = app.state.phase === 'failed'
   const streaming = status === 'submitted' || status === 'streaming'
+  // A reply can leave a new memory: the gateway learns from the turn in the
+  // background, so the list is read again when the reply ends and once more
+  // after the learning has had time to finish.
+  const qc = useQueryClient()
+  const wasStreaming = useRef(false)
+  useEffect(() => {
+    if (streaming) {
+      wasStreaming.current = true
+      return
+    }
+    if (!wasStreaming.current) return
+    wasStreaming.current = false
+    const again = () => void qc.invalidateQueries({ queryKey: keys.memories, exact: true })
+    again()
+    const late = setTimeout(again, MEMORY_LEARN_MS)
+    return () => clearTimeout(late)
+  }, [streaming, qc])
   const busy = streaming || restarting || reconnecting || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
 
   const controls = useRef<ChatControls>(null!)
@@ -395,6 +419,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
   // Waiting messages are shown as they will be.
   const shown: UIMessage[] = [...messages, ...pending.map((text, i): UIMessage => ({ id: `pending-${i}`, role: 'user', parts: [{ type: 'text', text }] }))]
   const last = shown.at(-1)
+  const lastAsked = [...shown].reverse().find((m) => m.role === 'user')
   const missing = history.error instanceof ApiError && history.error.status === 404
 
   return (
@@ -403,14 +428,18 @@ export default function ChatSession({ id, first, onControls }: Props) {
         <ConversationContent className="chat-column">
           {shown
             .filter((m) => m.role === 'user' || m.role === 'assistant')
-            .map((m) => (
-              <Message key={m.id} from={m.role as 'user' | 'assistant'}>
-                <MessageContent>
-                  <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
-                </MessageContent>
-                {m.role === 'assistant' && !(streaming && m === last) && <ReplyActions message={m} />}
-              </Message>
-            ))}
+            .map((m) => {
+              const said = m.role === 'user' ? rememberText(textOf(m)) : undefined
+              return (
+                <Message key={m.id} from={m.role as 'user' | 'assistant'}>
+                  <MessageContent>
+                    <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
+                  </MessageContent>
+                  {said && <MemoryNote said={said} live={!saved.current.has(m.id)} replied={!(m === lastAsked && (streaming || m.id.startsWith('pending-')))} />}
+                  {m.role === 'assistant' && !(streaming && m === last) && <ReplyActions message={m} />}
+                </Message>
+              )
+            })}
           {app.state.phase === 'starting' && (
             <Card className="chat-start" role="status">
               <p className="muted small">Starting your chat app. This takes a minute the first time.</p>

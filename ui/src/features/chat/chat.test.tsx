@@ -166,6 +166,42 @@ describe('The chat at /chat', () => {
     expect(screen.getByRole('menuitem', { name: 'Manage connected accounts' }).getAttribute('href')).toBe('/settings/connections')
   })
 
+  it('shows how much pi remembers, starts a "remember:" message and links to the memories', async () => {
+    api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
+      {
+        'GET /api/memories': {
+          body: [
+            { id: 'm1', text: 'Prefers Polars', createdAt: '2026-11-27T09:00:00Z', updatedAt: '2026-11-27T09:00:00Z' },
+            { id: 'm2', text: 'Works in Go', createdAt: '2026-11-20T09:00:00Z', updatedAt: '2026-11-20T09:00:00Z' },
+          ],
+        },
+      },
+    )
+    renderApp('/chat')
+    await userEvent.click(await screen.findByRole('button', { name: 'Memory: 2 remembered' }))
+    expect(await screen.findByText('Pi remembers 2 things about you')).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Manage memories' }).getAttribute('href')).toBe('/settings/memories')
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Remember something' }))
+    const box = screen.getByRole('textbox', { name: 'Message pi' }) as HTMLTextAreaElement
+    await waitFor(() => expect(box.value).toBe('remember: '))
+    await waitFor(() => expect(document.activeElement).toBe(box))
+  })
+
+  it('has no memory chip when memory is off, or when pi runs on the person\'s own key', async () => {
+    const off = { 'GET /api/memories': { status: 404, body: { title: 'Memory is off on this platform.', status: 404 } } }
+    api({ enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } }, off, { ...agent, model: 'claude-sonnet-5' })
+    const first = renderApp('/chat')
+    await screen.findByRole('button', { name: 'Model: claude-sonnet-5' })
+    expect(screen.queryByRole('button', { name: /^Memory:/ })).toBeNull()
+    first.unmount()
+
+    api({ enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } }, { 'GET /api/memories': { body: [] } }, { ...agent, mode: 'own', model: 'gpt-5' })
+    renderApp('/chat')
+    await screen.findByRole('button', { name: 'Model: gpt-5' })
+    expect(screen.queryByRole('button', { name: /^Memory:/ })).toBeNull()
+  })
+
   it('fills the composer from ?prompt= without sending it, and drops it from the address', async () => {
     const calls = api({ enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
     renderApp('/chat?prompt=Build%20me%20a%20review%20board')

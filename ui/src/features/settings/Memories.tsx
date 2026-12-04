@@ -10,7 +10,7 @@ import { ApiError, problemText } from '../../lib/http'
 import { useDeleteMemory, useMemories } from '../../lib/queries'
 import { useAgentStatus } from '../ai/ai'
 
-const HINT = 'Tell an agent "remember: ..." to add one.'
+const HINT = 'Tell an agent "remember that ..." to add one.'
 
 /** From this many memories on, the list gets a filter. */
 const FILTER_FROM = 8

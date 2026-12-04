@@ -150,7 +150,7 @@ func quote(s string) string {
 func TestRememberThatStoresTheSentenceVerbatim(t *testing.T) {
 	mem := &learnMemory{}
 	p, h := learnProxy(scripted(t, 200, "application/json", notedJSON), mem)
-	post(h, userTurn("please remember that I prefer tabs over spaces", false))
+	post(h, userTurn("remember that I prefer tabs over spaces", false))
 	agentproxy.WaitLearning(p)
 
 	adds, rems := mem.calls()
@@ -160,22 +160,6 @@ func TestRememberThatStoresTheSentenceVerbatim(t *testing.T) {
 	}
 	if len(adds) != 0 {
 		t.Fatalf("an explicit turn was also learned automatically: %+v", adds)
-	}
-}
-
-func TestRememberThatAsOrdinaryEnglishIsLearnedNotStoredVerbatim(t *testing.T) {
-	const typed = "Remember that bug we fixed yesterday? It's back, look at auth.go"
-	mem := &learnMemory{}
-	p, h := learnProxy(scripted(t, 200, "application/json", notedJSON), mem)
-	post(h, userTurn(typed, false))
-	agentproxy.WaitLearning(p)
-
-	adds, rems := mem.calls()
-	if len(rems) != 0 {
-		t.Fatalf("a message that only starts with \"Remember that\" was stored verbatim: %+v", rems)
-	}
-	if len(adds) != 1 || len(adds[0].msgs) == 0 || adds[0].msgs[0].Text != typed {
-		t.Fatalf("adds %+v, want the typed turn learned through extraction", adds)
 	}
 }
 
@@ -484,7 +468,7 @@ func TestLearnWithNoAnswerTextSendsTheTypedMessageAlone(t *testing.T) {
 func TestLearnRefusesSSNWithoutLoggingIt(t *testing.T) {
 	cases := []struct{ name, text string }{
 		{"automatic", "my ssn is 123-45-6789"},
-		{"explicit", "remember: my ssn is 123-45-6789"},
+		{"explicit", "remember that my ssn is 123-45-6789"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -553,7 +537,7 @@ func TestLearnSkipsOverlongExplicitText(t *testing.T) {
 	logs := captureLogs(t)
 	mem := &learnMemory{}
 	p, h := learnProxy(scripted(t, 200, "application/json", notedJSON), mem)
-	post(h, userTurn("remember: "+strings.Repeat("ü", 1001), false))
+	post(h, userTurn("remember that "+strings.Repeat("ü", 1001), false))
 	agentproxy.WaitLearning(p)
 
 	adds, rems := mem.calls()
@@ -568,7 +552,7 @@ func TestLearnSkipsOverlongExplicitText(t *testing.T) {
 func TestLearnSurvivesAPanicInTheMemoryService(t *testing.T) {
 	cases := []struct{ name, typed, secret string }{
 		{"automatic", "SECRET-TYPED-TEXT", "SECRET-TYPED-TEXT"},
-		{"explicit", "remember: SECRET-TYPED-TEXT", "SECRET-TYPED-TEXT"},
+		{"explicit", "remember that SECRET-TYPED-TEXT", "SECRET-TYPED-TEXT"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -633,7 +617,7 @@ func (f *searchCounter) count() int {
 func TestLearningSomethingNewClearsTheCachedRecallForThatPerson(t *testing.T) {
 	cases := []struct{ name, text string }{
 		{"an automatic add", "I use Go at work"},
-		{"an explicit remember", "remember: I use Go at work"},
+		{"an explicit remember", "remember that I use Go at work"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

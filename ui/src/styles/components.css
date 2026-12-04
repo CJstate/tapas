@@ -6,6 +6,9 @@
 /* The product's mark and name, on the sign-in page. */
 .brand{display:flex;align-items:center;gap:10px;padding:6px 10px 18px}
 .brand-mark{width:30px;height:30px;flex:none;display:block}
+/* The animated Hub mark draws past its box: its canvas is the design's 200-unit square around a 136-unit ring, centered on the box. */
+.hub-mark{position:relative;display:block;flex:none}
+.hub-mark canvas{position:absolute;top:50%;left:50%;width:calc(100% * 200 / 136);aspect-ratio:1;transform:translate(-50%,-50%);display:block;pointer-events:none}
 .brand-logo{height:30px;width:auto;max-width:140px;object-fit:contain;flex:none;display:block}
 .brand-logo-dark{display:none}
 /* The light and dark copies of the ring mark or an install's logo: only the current theme's is shown. */

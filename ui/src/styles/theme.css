@@ -5,9 +5,10 @@
   --font-meta:'DM Sans','Inter',-apple-system,BlinkMacSystemFont,sans-serif;
   --font-display:'Newsreader',Georgia,'Times New Roman',serif;
   /* Type scale: the only place font sizes are set. The kit's text styles: Caption/S and Overline 11, Caption/M and Label/S 12,
-     Body/M and Label/M 13, Body/L, Label/L and Heading/S 14, Heading/M 15, Heading/L 22, Display 26.
-     The Hub screens add 16 for row and card titles, 32 for large titles, 36 for the serif headings and 48 for the chat's serif greeting. */
-  --fs-3xs:11px; --fs-2xs:12px; --fs-xs:13px; --fs-sm:14px; --fs-md:16px; --fs-lg:22px; --fs-xl:26px; --fs-2xl:32px; --fs-display:36px; --fs-hero:48px;
+     Body/M and Label/M 13, Body/L, Label/L and Heading/S 14, Heading/M 15 (--fs-heading), Heading/L 22, Display 26.
+     The Hub screens add 16 for row and card titles, 24 for Home's serif section headings, 32 for large titles, 36 for the serif headings
+     and 64 for the serif greetings (Home's "Good morning", the chat's "How can I help?"). */
+  --fs-3xs:11px; --fs-2xs:12px; --fs-xs:13px; --fs-sm:14px; --fs-heading:15px; --fs-md:16px; --fs-lg:22px; --fs-section:24px; --fs-xl:26px; --fs-2xl:32px; --fs-display:36px; --fs-hero:64px;
   /* Button sizes: the only place they are set. The kit's Button M is 36px tall with 12px sides, S is 28px with 8px sides. */
   --btn-h:36px; --btn-px:12px; --btn-min-w:64px; --btn-h-sm:28px; --btn-px-sm:8px; --btn-min-w-sm:48px;
   --font-mono:'Fira Code',ui-monospace,Menlo,monospace;
@@ -20,14 +21,12 @@
   --greet-from:#8498f8; --greet-to:#081860;
   /* The soft blue glow behind the Hub page. */
   --bg-wash:radial-gradient(ellipse 70% 55% at 50% 30%,#eef2fd,transparent 70%);
-  /* Home: the greeting over the painting, and the drawings on the starter ideas. */
-  --hero-greet:#abc4fe; --hero-text:#ffffff;
-  --hero-shade:linear-gradient(to top right,rgba(0,0,0,.55),rgba(0,0,0,.18) 45%,transparent 70%);
-  --tile-border:#e3e7f1;
+  /* Home's app tiles: the ground behind an app's picture (bg/muted) and the thin frame round the picture (border/neutral). */
+  --tile-pic:#f4f4f6; --tile-frame:#3f3f46;
+  /* Home's "Today" card: a frosted white over the page's glow (color/bg/surface-glass). */
+  --surface-glass:rgba(255,255,255,.8);
   /* The icons of the chat's prompt suggestions. */
   --tone-blue:#4d75fe; --tone-amber:#faa944; --tone-green:#34d399; --tone-navy:#022791;
-  --starter-violet:#e9e7ff; --starter-violet-soft:#f7f6ff; --starter-violet-ink:#5c4fc5; --starter-violet-line:#b7b1dc;
-  --starter-green:#e0f1ea; --starter-green-ink:#28725f; --starter-green-line:#a0ccba;
   /* Ink fills primary controls (bg/brand). It follows the accent, so a runtime accent from /api/branding recolors them too. */
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#dfe2ea; --key-hi:rgba(255,255,255,.9);
   --accent:#022791; --accent-soft:#e7ecfc; --accent-text:#022791;
@@ -61,12 +60,9 @@
   --text:#edf1ff; --text-body:#c5cce0; --text-2:#9aa3bf; --text-3:#8c96b3; --display-text:#d3dbfc;
   --greet-from:#9db3ff; --greet-to:#edf1ff;
   --bg-wash:radial-gradient(ellipse 70% 55% at 50% 30%,#101a36,transparent 70%);
-  --hero-greet:#abc4fe; --hero-text:#ffffff;
-  --hero-shade:linear-gradient(to top right,rgba(0,0,0,.55),rgba(0,0,0,.18) 45%,transparent 70%);
-  --tile-border:var(--border);
+  --tile-pic:#0c1122; --tile-frame:#36425f;
+  --surface-glass:rgba(17,24,41,.8);
   --tone-blue:#4d75fe; --tone-amber:#faa944; --tone-green:#34d399; --tone-navy:#9db3ff;
-  --starter-violet:#211c47; --starter-violet-soft:#2b255c; --starter-violet-ink:#b3abff; --starter-violet-line:#5c4fc5;
-  --starter-green:#0f2a22; --starter-green-ink:#7fd8b8; --starter-green-line:#2e6b58;
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#04060c; --key-hi:rgba(255,255,255,.05);
   --accent:#4569e5; --accent-soft:#1b2959; --accent-text:#9db3ff;
   --hover-ink:rgba(255,255,255,.08);
@@ -84,12 +80,9 @@
   --text:#edf1ff; --text-body:#c5cce0; --text-2:#9aa3bf; --text-3:#8c96b3; --display-text:#d3dbfc;
   --greet-from:#9db3ff; --greet-to:#edf1ff;
   --bg-wash:radial-gradient(ellipse 70% 55% at 50% 30%,#101a36,transparent 70%);
-  --hero-greet:#abc4fe; --hero-text:#ffffff;
-  --hero-shade:linear-gradient(to top right,rgba(0,0,0,.55),rgba(0,0,0,.18) 45%,transparent 70%);
-  --tile-border:var(--border);
+  --tile-pic:#0c1122; --tile-frame:#36425f;
+  --surface-glass:rgba(17,24,41,.8);
   --tone-blue:#4d75fe; --tone-amber:#faa944; --tone-green:#34d399; --tone-navy:#9db3ff;
-  --starter-violet:#211c47; --starter-violet-soft:#2b255c; --starter-violet-ink:#b3abff; --starter-violet-line:#5c4fc5;
-  --starter-green:#0f2a22; --starter-green-ink:#7fd8b8; --starter-green-line:#2e6b58;
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#04060c; --key-hi:rgba(255,255,255,.05);
   --accent:#4569e5; --accent-soft:#1b2959; --accent-text:#9db3ff;
   --hover-ink:rgba(255,255,255,.08);

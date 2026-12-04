@@ -3,20 +3,21 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { Workspace } from '../../api'
 import { location, mockApi, renderApp } from '../../test/api'
-import { allReady, me, ws } from '../../test/fixtures'
+import { allReady, me, plan, stepsAt, ws } from '../../test/fixtures'
 import { greeting } from '../chat/shell'
-import { paintingOf } from './paintings'
-import { STARTERS } from './starters'
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
 
-function api(items: Workspace[], chat = true) {
+function api(items: Workspace[], chat = true, more: Record<string, unknown> = {}) {
   return mockApi({
     'GET /api/me': { body: { ...me, displayName: 'Alice Liddell' } },
+    'GET /api/jobs': { body: { items: [] } },
+    'GET /api/plans': { body: [] },
     'GET /api/workspaces': { body: { items } },
     'GET /api/shared': { body: { items: [] } },
     'GET /api/storage': { body: { notices: [] } },
     'GET /api/chat/status': { body: chat ? { enabled: true, template: 'chat' } : { enabled: false } },
+    ...(more as object),
   })
 }
 
@@ -83,7 +84,7 @@ describe('Home', () => {
   it('creates no chat app for a person who has none', async () => {
     const calls = chatApi(undefined)
     renderApp('/')
-    await screen.findByRole('region', { name: 'Your recent apps' })
+    await screen.findByRole('region', { name: 'Recent apps' })
     await new Promise((r) => setTimeout(r, 20))
     expect(calls.calls.filter((c) => c.method !== 'GET')).toEqual([])
   })
@@ -102,13 +103,13 @@ describe('Home', () => {
   it('offers no chat app to create to a person who has one, or when pi has no model', async () => {
     chatApi('Running')
     const { unmount } = renderApp('/')
-    await screen.findByRole('region', { name: 'Your recent apps' })
+    await screen.findByRole('region', { name: 'Recent apps' })
     await new Promise((r) => setTimeout(r, 20))
     expect(screen.queryByText('Set up your chat with pi')).toBeNull()
     unmount()
     chatApi(undefined, true, 'login')
     renderApp('/')
-    await screen.findByRole('region', { name: 'Your recent apps' })
+    await screen.findByRole('region', { name: 'Recent apps' })
     await new Promise((r) => setTimeout(r, 20))
     expect(screen.queryByText('Set up your chat with pi')).toBeNull()
   })
@@ -116,22 +117,78 @@ describe('Home', () => {
   it('starts nothing when an admin turned the start on Home off', async () => {
     const calls = chatApi('Stopped', false)
     renderApp('/')
-    await screen.findByRole('region', { name: 'Your recent apps' })
+    await screen.findByRole('region', { name: 'Recent apps' })
     await new Promise((r) => setTimeout(r, 20))
     expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(0)
   })
 
-  it('greets the person by first name over the painting of the day, with its credit', async () => {
+  it('greets the person by first name under the animated mark', async () => {
     api([])
     renderApp('/')
-    const weekday = new Date().toLocaleDateString(undefined, { weekday: 'long' })
-    expect(await screen.findByRole('heading', { level: 1, name: `${weekday} ${greeting()}, Alice` })).toBeTruthy()
-    const painting = paintingOf(new Date())
-    const credit = screen.getByRole('link', { name: painting.title })
-    expect(credit.getAttribute('href')).toBe(`https://www.metmuseum.org/art/collection/search/${painting.metId}`)
-    expect(credit.getAttribute('target')).toBe('_blank')
-    expect(screen.getByText(new RegExp(`${painting.artist}, ${painting.date}`))).toBeTruthy()
-    expect(document.querySelector('time.home-date')?.textContent).toContain(String(new Date().getFullYear()))
+    expect(await screen.findByRole('heading', { level: 1, name: `${greeting()} Alice` })).toBeTruthy()
+    expect(document.querySelector('.home-head .hub-mark')).toBeTruthy()
+    expect(screen.queryByRole('figure')).toBeNull()
+  })
+
+  it('lists today’s workflow runs with the date and this week, and opens the next one', async () => {
+    const hour = (h: number) => {
+      const d = new Date()
+      d.setHours(h, 0, 0, 0)
+      return d.toISOString()
+    }
+    // A run at 00:00 is over by the time any test runs; one at 23:59 is still to come, unless the clock is within a minute of midnight.
+    const later = new Date()
+    later.setHours(23, 59, 0, 0)
+    api([], true, {
+      'GET /api/jobs': {
+        body: {
+          items: [
+            { name: 'brief', displayName: 'Daily brief', engine: 'papermill', source: '', template: 't', phase: 'Ready', recent: [], nextRuns: [], schedule: { cron: '0 0 * * *', timeZone: 'UTC', concurrency: 'Forbid', paused: false }, lastRun: { id: 'r1', trigger: 'schedule', outcome: 'Succeeded', scheduledTime: hour(0), outputs: [] } },
+            { name: 'sync', displayName: 'Pipeline sync', engine: 'papermill', source: '', template: 't', phase: 'Ready', recent: [], nextRuns: [later.toISOString()], schedule: { cron: '59 23 * * *', timeZone: 'UTC', concurrency: 'Forbid', paused: false } },
+          ],
+        },
+      },
+    })
+    renderApp('/')
+    const today = await screen.findByRole('region', { name: 'Today' })
+    expect(within(today).getByText(String(new Date().getFullYear()), { exact: false })).toBeTruthy()
+    expect(within(today).getByRole('list', { name: 'This week' }).querySelector('[aria-current=date]')).toBeTruthy()
+    const runs = await within(today).findByRole('list', { name: "Today's runs" })
+    const rows = within(runs).getAllByRole('button')
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringMatching(/Daily brief.*Done/), expect.stringMatching(/Pipeline sync.*Next/)])
+    // The next run is open first, with a way to its workflow and to a chat to prepare for it.
+    expect(rows[1].getAttribute('aria-pressed')).toBe('true')
+    expect(within(today).getByRole('heading', { level: 3 }).textContent).toContain('Pipeline sync')
+    expect(within(today).getByRole('link', { name: 'Open workflow' }).getAttribute('href')).toBe('/jobs/sync')
+    expect(within(today).getByRole('link', { name: 'Prep me' }).getAttribute('href')).toMatch(/^\/chat\?prompt=/)
+    await userEvent.click(rows[0])
+    expect(within(today).getByRole('heading', { level: 3 }).textContent).toContain('Daily brief')
+    expect(within(today).getByText(/1m 35s|Finished/)).toBeTruthy()
+    expect(within(today).getByRole('link', { name: 'Summarize' }).getAttribute('href')).toMatch(/^\/chat\?prompt=/)
+  })
+
+  it('says when no workflow runs today', async () => {
+    api([])
+    renderApp('/')
+    const today = await screen.findByRole('region', { name: 'Today' })
+    expect((await within(today).findByRole('link', { name: 'See your workflows' })).getAttribute('href')).toBe('/jobs')
+  })
+
+  it('lists waiting approvals and failed apps as new updates, approvals first', async () => {
+    api([ws('broken', 'Broken app', 'Failed', stepsAt(2, 'ImagePullFailed'))], true, { 'GET /api/plans': { body: [plan()] } })
+    renderApp('/')
+    const updates = await screen.findByRole('region', { name: 'New updates' })
+    await within(updates).findByText('Broken app')
+    const links = within(updates).getAllByRole('link')
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/approvals/p1', '/apps/broken'])
+  })
+
+  it('shows no updates when nothing waits', async () => {
+    api([])
+    renderApp('/')
+    await screen.findByRole('region', { name: 'Recent apps' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByRole('region', { name: 'New updates' })).toBeNull()
   })
 
   it('shows the four most recently used apps, each with when it was used, linking to its page', async () => {
@@ -143,7 +200,7 @@ describe('Home', () => {
       app('lab', 'Lab', { lastActiveAt: hoursAgo(24 * 3) }),
     ])
     renderApp('/')
-    const recent = await screen.findByRole('region', { name: 'Your recent apps' })
+    const recent = await screen.findByRole('region', { name: 'Recent apps' })
     await within(recent).findByText('Sales dashboard')
     const links = within(recent).getAllByRole('link').filter((a) => a.classList.contains('home-tile'))
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/apps/sales', '/apps/fresh', '/apps/lab', '/apps/report'])
@@ -157,24 +214,7 @@ describe('Home', () => {
   it('points a person with no apps at making one', async () => {
     api([])
     renderApp('/')
-    const recent = await screen.findByRole('region', { name: 'Your recent apps' })
+    const recent = await screen.findByRole('region', { name: 'Recent apps' })
     expect((await within(recent).findByRole('link', { name: 'Make your first app' })).getAttribute('href')).toBe('/apps/new')
-  })
-
-  it('opens the chat with a starter’s prompt filled in', async () => {
-    api([])
-    renderApp('/')
-    const build = await screen.findByRole('region', { name: 'Build a new app' })
-    const first = within(build).getByRole('link', { name: new RegExp(STARTERS[0].title) })
-    expect(first.getAttribute('href')).toBe(`/chat?prompt=${encodeURIComponent(STARTERS[0].prompt)}`)
-    expect(within(build).getAllByRole('link')).toHaveLength(STARTERS.length)
-  })
-
-  it('shows no starter ideas to a person without the chat', async () => {
-    api([], false)
-    renderApp('/')
-    await screen.findByRole('region', { name: 'Your recent apps' })
-    await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByRole('region', { name: 'Build a new app' })).toBeNull()
   })
 })

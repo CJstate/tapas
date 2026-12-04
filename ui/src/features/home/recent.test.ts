@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Workspace } from '../../api'
 import { allReady, ws } from '../../test/fixtures'
-import { paintingOf, PAINTINGS } from './paintings'
 import { recentApps, usedLabel } from './recent'
 
 // Thursday, December 3, 2026, at 10:00 local time.
@@ -37,14 +36,5 @@ describe('recentApps', () => {
       app('last', { createdAt: at(2024, 0, 1) }),
     ]
     expect(recentApps(items).map((w) => w.name)).toEqual(['busy', 'fresh', 'mid', 'old'])
-  })
-})
-
-describe('paintingOf', () => {
-  it('keeps one painting all day and moves to the next one the next day', () => {
-    const morning = paintingOf(new Date(2026, 11, 3, 0, 5))
-    expect(paintingOf(new Date(2026, 11, 3, 23, 55))).toBe(morning)
-    const next = paintingOf(new Date(2026, 11, 4, 8))
-    expect(PAINTINGS.indexOf(next)).toBe((PAINTINGS.indexOf(morning) + 1) % PAINTINGS.length)
   })
 })

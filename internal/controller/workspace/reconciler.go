@@ -106,6 +106,10 @@ type Reconciler struct {
 	// pod build); "" while it is off, and nil is always off. Then an agent
 	// app gets its owner's own model, if they set one.
 	AgentModel func(ctx context.Context) (string, error)
+	// AgentModels is the other models the admin allows agents to ask for
+	// (ai.agent.models). An agent app on the admin's model is told them, so
+	// the chat can switch among them.
+	AgentModels []string
 	// NebiURL is Nebi's address as apps reach it, set while the platform's
 	// Nebi integration is on: apps whose template asks for it then get
 	// their owner's Nebi token (WithNebi). Empty gives no app Nebi.

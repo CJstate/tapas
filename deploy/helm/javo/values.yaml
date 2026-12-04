@@ -746,6 +746,7 @@ config:
       # The model agents get; empty means ai.model.
       model: ""
       # More models an agent may ask for; any other is replaced by model.
+      # People pick among model and these in the chat's composer.
       models: []
       # The template "Build with pi" in the search bar starts.
       template: pi

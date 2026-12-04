@@ -3,7 +3,9 @@
 // template's start script, pi-start.sh, runs it):
 //
 //   pi-setup.mjs              point pi at the app's model (JAVO_AGENT_MODE,
-//                             JAVO_AGENT_MODEL, JAVO_AGENT_BASE_URL)
+//                             JAVO_AGENT_MODEL, JAVO_AGENT_BASE_URL) and at
+//                             the other models the admin allows
+//                             (JAVO_AGENT_MODELS)
 //   pi-setup.mjs first-start  exit 0 the first time this app starts with its
 //                             first prompt (JAVO_AGENT_PROMPT), 1 after
 //
@@ -53,7 +55,7 @@ function wanted(env) {
     baseUrl: env.JAVO_AGENT_BASE_URL,
     api: 'openai-completions',
     apiKey: behindHelper(env.JAVO_AGENT_BASE_URL) || !env[KEY] ? HELPER_KEY : `$${KEY}`,
-    models: [{ id: env.JAVO_AGENT_MODEL, name: env.JAVO_AGENT_MODEL, maxTokens: 16384 }],
+    models: modelIds(env).map((id) => ({ id, name: id, maxTokens: 16384 })),
     // Behind the helper pi cannot tell the provider from the address, so it
     // sends only what every OpenAI-compatible server takes.
     compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false, maxTokensField: 'max_tokens' },
@@ -62,6 +64,24 @@ function wanted(env) {
     provider,
     'settings.json': JSON.stringify({ defaultProvider: PROVIDER, defaultModel: env.JAVO_AGENT_MODEL }, null, 2) + '\n',
   }
+}
+
+// modelIds are the models pi may use: the app's model first, which pi starts
+// on, then the other models the admin allows (JAVO_AGENT_MODELS, a JSON
+// array of names, set only on the admin's model). The chat switches among
+// them (internal/chatbridge); any other name the gateway replaces with the
+// first. A list that does not read as JSON adds nothing.
+function modelIds(env) {
+  let more = []
+  if (env.JAVO_AGENT_MODE === 'platform' && env.JAVO_AGENT_MODELS) {
+    try {
+      const v = JSON.parse(env.JAVO_AGENT_MODELS)
+      if (Array.isArray(v)) more = v.filter((m) => typeof m === 'string' && m !== '')
+    } catch {
+      more = []
+    }
+  }
+  return [...new Set([env.JAVO_AGENT_MODEL, ...more])]
 }
 
 const KEY = 'JAVO_AGENT_KEY'

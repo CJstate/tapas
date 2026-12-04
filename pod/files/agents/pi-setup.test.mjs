@@ -43,6 +43,20 @@ test('follows a changed model, while the files are still the ones it wrote', () 
   assert.deepEqual(read(h, 'models.json').providers.javo.models.map((m) => m.id), ['other/model'])
 })
 
+test('lists the other models the admin allows after the app\'s own', () => {
+  const h = home()
+  configure({ ...platform(h), JAVO_AGENT_MODELS: '["fast/model","anthropic/claude-sonnet-5.5","",7,"strong/model"]' })
+  assert.deepEqual(read(h, 'models.json').providers.javo.models.map((m) => m.id), ['anthropic/claude-sonnet-5.5', 'fast/model', 'strong/model'])
+  assert.equal(read(h, 'settings.json').defaultModel, 'anthropic/claude-sonnet-5.5')
+  // A list that is not JSON adds nothing, and the list goes when it is unset.
+  configure({ ...platform(h), JAVO_AGENT_MODELS: 'fast/model' })
+  assert.deepEqual(read(h, 'models.json').providers.javo.models.map((m) => m.id), ['anthropic/claude-sonnet-5.5'])
+  // A person's own model never gets the admin's list.
+  const own = home()
+  configure({ HOME: own, JAVO_AGENT_MODE: 'own', JAVO_AGENT_MODEL: 'm', JAVO_AGENT_BASE_URL: HELPER, JAVO_AGENT_MODELS: '["fast/model"]' })
+  assert.deepEqual(read(own, 'models.json').providers.javo.models.map((m) => m.id), ['m'])
+})
+
 test("never overwrites a person's own pi configuration", () => {
   const h = home()
   mkdirSync(join(h, '.pi/agent'), { recursive: true })

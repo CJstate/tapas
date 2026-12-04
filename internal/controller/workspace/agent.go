@@ -3,6 +3,7 @@ package workspace
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -16,8 +17,11 @@ import (
 // The variables a coding-agent app (a template with agentModel) gets, for
 // its start script to set the agent up (pod/files/agents/pi-setup.mjs).
 const (
-	envAgentMode    = "JAVO_AGENT_MODE"
-	envAgentModel   = "JAVO_AGENT_MODEL"
+	envAgentMode  = "JAVO_AGENT_MODE"
+	envAgentModel = "JAVO_AGENT_MODEL"
+	// envAgentModels is the other models the admin allows, a JSON array of
+	// names; set only on the admin's model, and only when there are any.
+	envAgentModels  = "JAVO_AGENT_MODELS"
 	envAgentBaseURL = "JAVO_AGENT_BASE_URL"
 	envAgentKey     = secretenv.AgentKeyEnv
 	envAgentPrompt  = "JAVO_AGENT_PROMPT"
@@ -28,7 +32,9 @@ const (
 // setting and key, which is returned sealed for the app's Secret.
 type agentModel struct {
 	mode, model, baseURL string
-	key                  *store.SealedBinding
+	// more is the other models the admin allows (mode platform).
+	more []string
+	key  *store.SealedBinding
 }
 
 func (r *Reconciler) agentModelOf(ctx context.Context, app *model.App, tpl *model.Template) (agentModel, error) {
@@ -45,7 +51,8 @@ func (r *Reconciler) agentModelOf(ctx context.Context, app *model.App, tpl *mode
 	}
 	if platform != "" {
 		base := cmp.Or(r.APIInternalURL, r.APIURL)
-		return agentModel{mode: model.AgentModePlatform, model: platform, baseURL: strings.TrimRight(base, "/") + agentproxy.Route}, nil
+		return agentModel{mode: model.AgentModePlatform, model: platform, baseURL: strings.TrimRight(base, "/") + agentproxy.Route,
+			more: model.AgentModels(platform, r.AgentModels)[1:]}, nil
 	}
 	own, err := r.Store.AgentSettings().Get(ctx, app.Owner)
 	switch {
@@ -81,6 +88,11 @@ func addAgent(s *workload.Spec, ws *model.App, t *model.Template, m agentModel, 
 	c.Env = append(c.Env, workload.Env{Name: envAgentMode, Value: m.mode})
 	if m.mode != model.AgentModeLogin {
 		c.Env = append(c.Env, workload.Env{Name: envAgentModel, Value: m.model}, workload.Env{Name: envAgentBaseURL, Value: m.baseURL})
+	}
+	if len(m.more) > 0 {
+		if list, err := json.Marshal(m.more); err == nil {
+			c.Env = append(c.Env, workload.Env{Name: envAgentModels, Value: string(list)})
+		}
 	}
 	if m.mode == model.AgentModePlatform && hasToken {
 		c.Env = append(c.Env, workload.Env{Name: envAgentKey, From: &workload.SecretRef{Bundle: APITokenSecretName(s.Ref.Name), Key: APITokenKey}})

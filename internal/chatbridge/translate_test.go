@@ -74,6 +74,7 @@ var chunkFields = map[string]struct{ required, optional []string }{
 	"tool-output-error":     {[]string{"toolCallId", "errorText"}, []string{"dynamic", "toolMetadata"}},
 	"error":                 {[]string{"errorText"}, nil},
 	"finish":                {nil, []string{"finishReason", "messageMetadata"}},
+	"message-metadata":      {[]string{"messageMetadata"}, nil},
 }
 
 // checkStream fails t unless chunks are one valid reply: start first and
@@ -400,6 +401,9 @@ func TestHistoryOfAReopenedConversation(t *testing.T) {
 	if last.Metadata == nil || last.Metadata.Usage.Total == 0 {
 		t.Errorf("last reply has no token counts: %+v", last.Metadata)
 	}
+	if last.Metadata.Model != "moonshotai/kimi-k3" {
+		t.Errorf("last reply's model %q", last.Metadata.Model)
+	}
 }
 
 func TestHistoryWithToolCalls(t *testing.T) {
@@ -583,5 +587,18 @@ func TestPiLoadsTheExtensions(t *testing.T) {
 	want := []string{"--mode", "rpc", "--session-dir", "/s", "--session-id", "c1", "--extension", "/opt/javo/agents/chat-results.mjs"}
 	if got := c.args("c1"); !slices.Equal(got, want) {
 		t.Fatalf("args %q, want %q", got, want)
+	}
+}
+
+// A reply names the model that answers once, as it starts, and again with
+// its finish.
+func TestReplyNamesItsModel(t *testing.T) {
+	chunks, _ := reply(t, NewTranslator("r1"), lines(t, "reply-with-tool.jsonl"))
+	named := ofType(chunks, "message-metadata")
+	if len(named) != 1 || encode(t, named[0]["messageMetadata"]) != `{"model":"moonshotai/kimi-k3"}` {
+		t.Fatalf("message-metadata chunks %v", named)
+	}
+	if got := chunks[len(chunks)-1]["messageMetadata"].(Metadata).Model; got != "moonshotai/kimi-k3" {
+		t.Errorf("the finish names model %q", got)
 	}
 }

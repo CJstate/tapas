@@ -94,8 +94,8 @@ function reducedMotion(): boolean {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 }
 
-/** Draws the mark on the canvas until the returned function is called. */
-function animate(cv: HTMLCanvasElement): () => void {
+/** Draws the mark on the canvas until the returned function is called. Thinking holds the spin instead of looping. */
+function animate(cv: HTMLCanvasElement, thinking: boolean): () => void {
   const work = document.createElement('canvas')
   let tex: { h: HTMLCanvasElement; l: HTMLCanvasElement } | null = null
   let texScale = 0
@@ -133,7 +133,7 @@ function animate(cv: HTMLCanvasElement): () => void {
     x.globalAlpha = 1
   }
 
-  const S = { st: 'idle' as State, rot: 0.6, spin: 0.05, done: 0 }
+  const S = thinking ? { st: 'think' as State, rot: 0.6, spin: 0.8, done: 0 } : { st: 'idle' as State, rot: 0.6, spin: 0.05, done: 0 }
   let step = 0
   let stepT = 0
   let last = performance.now()
@@ -173,7 +173,7 @@ function animate(cv: HTMLCanvasElement): () => void {
     const dt = Math.min(0.05, (now - last) / 1000)
     last = now
     stepT += dt
-    if (stepT >= SEQ[step][1]) {
+    if (!thinking && stepT >= SEQ[step][1]) {
       stepT = 0
       step = (step + 1) % SEQ.length
       S.st = SEQ[step][0]
@@ -205,15 +205,18 @@ function animate(cv: HTMLCanvasElement): () => void {
   }
 }
 
-/** The animated Hub mark. Its size is its container's: set width and height on the class. */
-export function HubMark({ className = 'hub-mark' }: { className?: string }) {
+/**
+ * The animated Hub mark. Its size is its container's: set width and height on the class.
+ * By default it loops idle, thinking and done; `thinking` keeps it spinning, as a loading mark.
+ */
+export function HubMark({ className = 'hub-mark', thinking = false }: { className?: string; thinking?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const cv = ref.current
     // jsdom has no 2D canvas: tests render the frame without the drawing.
     if (!cv || typeof Path2D === 'undefined' || !cv.getContext('2d')) return
-    return animate(cv)
-  }, [])
+    return animate(cv, thinking)
+  }, [thinking])
   return (
     <span className={className} aria-hidden="true">
       <canvas ref={ref} />

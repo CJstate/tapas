@@ -156,7 +156,7 @@ export function ChatHome() {
     setFirst((f) => (f?.id === id ? f : undefined))
   }, [id])
 
-  // With no top bar, the open conversation's title names the browser tab.
+  // The open conversation's title names the browser tab.
   const title = useChatTitle()
   useEffect(() => {
     if (!title) return

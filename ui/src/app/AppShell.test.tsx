@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { describe, expect, it } from 'vitest'
-import { AppShell } from './AppShell'
+import { AppShell, pageName } from './AppShell'
 import { makeQueryClient } from '../lib/queries'
 import { mockApi } from '../test/api'
 import { me, storageView } from '../test/fixtures'
@@ -40,9 +40,11 @@ describe('AppShell', () => {
     expect(within(nav).getByRole('link', { name: 'Home' })).toBeTruthy()
   })
 
-  it('has no top bar, and leaves the theme and the build to Settings', async () => {
+  it("keeps the phone's top bar to the menu and the page's name, and leaves the theme and the build to Settings", async () => {
     setup('/apps')
-    expect(screen.queryByRole('banner')).toBeNull()
+    const bar = screen.getByRole('banner')
+    expect(within(bar).getByRole('button', { name: 'Open menu' })).toBeTruthy()
+    expect(bar.textContent).toBe('Apps')
     await new Promise((r) => setTimeout(r, 20))
     expect(screen.queryByRole('button', { name: /^Appearance/ })).toBeNull()
     expect(screen.queryByRole('link', { name: 'v0.2.22' })).toBeNull()
@@ -308,5 +310,12 @@ describe('AppShell', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
     expect(await screen.findByRole('button', { name: 'Account: Alice' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy()
+  })
+
+  it('names the page in the top bar by its sidebar item or its section', () => {
+    expect(pageName('/')).toBe('Home')
+    expect(pageName('/jobs/nightly/edit')).toBe('Workflows')
+    expect(pageName('/chat/abc')).toBe('Chat')
+    expect(pageName('/settings/memories')).toBe('Settings')
   })
 })

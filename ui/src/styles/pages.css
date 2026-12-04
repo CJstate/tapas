@@ -791,7 +791,6 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-start{padding:16px;display:grid;gap:12px}
 .chat-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 /* On phones the menu button sits in the corner: room for it above the chat. */
-@media (max-width:760px){.chat{padding-top:56px}}
 /* Past conversations: a sheet at the right edge, over a dimmed page. */
 .chat-history{top:0;bottom:0;left:auto;right:0;translate:none;width:min(380px,100vw);max-width:none;height:100dvh;border-radius:0;
   display:flex;flex-direction:column;gap:12px;align-content:start;padding:20px 16px;background:var(--surface);color:var(--text);
@@ -890,11 +889,18 @@ p.sub.con-setup{margin:0 0 16px}
 .home-tile-meta{font-size:var(--fs-3xs);line-height:16px;text-transform:uppercase;color:var(--text-2)}
 @media (max-width:1100px){.home-recent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.today-body{grid-template-columns:minmax(0,1fr);gap:16px}.updates-list{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){
-  .home{gap:32px;padding-top:0}
-  .home-hello{gap:16px}
-  .home-mark .hub-mark{width:48px;height:48px}
-  .home-greet{font-size:var(--fs-display)}
+  .home{gap:32px;padding-top:16px}
+  .home-hello{gap:12px}
+  .home-mark .hub-mark{width:40px;height:40px}
+  .home-mark .brand-logo{height:36px}
+  .home-title{gap:0 10px}
+  .home-greet{font-size:var(--fs-2xl);white-space:nowrap}
   .home-name{font-size:var(--fs-lg)}
+  /* The top bar names the page; a new chat's mark steps back. */
+  .chat-empty{gap:24px}
+  .chat-mark{height:72px}
+  .chat-mark .hub-mark{width:64px;height:64px}
+  .chat-empty .chat-dock{gap:24px}
   .today{padding:20px 16px}
   .updates,.home-apps{padding-inline:0}
 }

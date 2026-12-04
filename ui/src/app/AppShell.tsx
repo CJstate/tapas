@@ -51,6 +51,17 @@ function AppsNavLink() {
   return <CountedNavLink to="/apps" end label="Apps" icon={LayoutGrid} count={useAttention().length} />
 }
 
+/** Pages the sidebar has no item for, by their first path segment. */
+const PAGE_NAMES: Record<string, string> = { '': 'Home', chat: 'Chat', apps: 'Apps', settings: 'Settings', files: 'Files', terminal: 'Terminal', device: 'Device' }
+
+/** The name of the page at a path, for the phone's top bar: the sidebar item it sits under, or its section. */
+export function pageName(pathname: string): string {
+  const nav = navs.find((e) => pathname === e.to || pathname.startsWith(`${e.to}/`))
+  if (nav) return nav.label
+  const section = pathname.split('/')[1] ?? ''
+  return PAGE_NAMES[section] ?? section.charAt(0).toUpperCase() + section.slice(1)
+}
+
 export function AppShell() {
   const navigate = useNavigate()
   const logout = useLogout()
@@ -140,17 +151,20 @@ export function AppShell() {
       </aside>
       {navOpen && <div className="nav-backdrop" data-testid="nav-backdrop" aria-hidden="true" onClick={() => setNavOpen(false)} />}
       <div className="app-col">
-        {/* No top bar: on phones the sidebar opens from this button in the corner. */}
-        <button
-          type="button"
-          className="icon-btn menu-btn"
-          aria-label="Open menu"
-          aria-controls="side-nav"
-          aria-expanded={navOpen}
-          onClick={() => setNavOpen(!navOpen)}
-        >
-          <Menu size={20} strokeWidth={1.75} aria-hidden="true" />
-        </button>
+        {/* Phones only: the bar that opens the sidebar, and says where the person is. */}
+        <header className="topbar">
+          <button
+            type="button"
+            className="icon-btn menu-btn"
+            aria-label="Open menu"
+            aria-controls="side-nav"
+            aria-expanded={navOpen}
+            onClick={() => setNavOpen(!navOpen)}
+          >
+            <Menu size={20} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <span className="topbar-title">{pageName(pathname)}</span>
+        </header>
         {idpOutage && (
           <div className="idp-banner">
             <Banner tone="warn" title={idpOutage} />

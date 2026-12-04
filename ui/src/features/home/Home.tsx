@@ -76,7 +76,7 @@ export function Home() {
       <header className="home-head">
         <div className="home-hello">
           <span className="home-mark">
-            <BrandLogo animated />
+            <BrandLogo mark="done" />
           </span>
           <h1 className="home-title">
             <span className="home-greet">{greeting(now)}</span>

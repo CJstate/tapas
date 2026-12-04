@@ -86,6 +86,7 @@ describe('The chat at /chat', () => {
     const hello = await screen.findByRole('heading', { level: 1, name: 'How can I help?' })
     // The animated Hub mark sits above the heading.
     expect(hello.closest('.chat-intro')?.querySelectorAll('.chat-mark .hub-mark canvas')).toHaveLength(1)
+    expect(hello.closest('.chat-intro')?.querySelector('.chat-mark .hub-mark')?.getAttribute('data-state')).toBe('idle')
     expect((await composer()).getAttribute('placeholder')).toBe('Ask or build anything')
     expect(within(screen.getByRole('list', { name: 'Suggestions' })).getAllByRole('button')).toHaveLength(SUGGESTIONS.length)
     expect(screen.queryByRole('button', { name: /^Build with/ })).toBeNull()

@@ -17,4 +17,21 @@ describe('ReasoningTrigger', () => {
     )
     expect(screen.getByRole('button').textContent).toBe('Thought for 4s')
   })
+
+  it('spins the mark while pi thinks, then keeps the same mark and closes it', () => {
+    const { container, rerender } = render(
+      <Reasoning isStreaming defaultOpen={false}>
+        <ReasoningTrigger />
+      </Reasoning>,
+    )
+    const mark = container.querySelector('.hub-mark')
+    expect(mark?.getAttribute('data-state')).toBe('thinking')
+    rerender(
+      <Reasoning isStreaming={false} defaultOpen={false}>
+        <ReasoningTrigger />
+      </Reasoning>,
+    )
+    expect(container.querySelector('.hub-mark')).toBe(mark)
+    expect(mark?.getAttribute('data-state')).toBe('done')
+  })
 })

@@ -126,7 +126,7 @@ describe('Home', () => {
     api([])
     renderApp('/')
     expect(await screen.findByRole('heading', { level: 1, name: `${greeting()} Alice` })).toBeTruthy()
-    expect(document.querySelector('.home-head .hub-mark')).toBeTruthy()
+    expect(document.querySelector('.home-head .hub-mark')?.getAttribute('data-state')).toBe('done')
     expect(screen.queryByRole('figure')).toBeNull()
   })
 

@@ -1083,7 +1083,15 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (conv?.[2] === '/stream') return reply(204, null)
   if (conv && req.method === 'GET') return reply(200, { id: conv[1], messages: chatHistory })
   if (conv?.[2] === '/stop') return reply(204, null)
-  if (conv?.[2] === '/messages') return chatReply()
+  if (conv?.[2] === '/messages') {
+    // As the gateway does: a "remember: ..." message is stored as written, a little after the reply. ?memory=fail stores nothing.
+    const said = /^\s*(?:remember:|please\s+remember\s+that)\s+(.+)$/is.exec(String((await req.json()).text ?? ''))?.[1].trim()
+    if (said && params.get('memory') !== 'fail') {
+      const now = new Date().toISOString()
+      setTimeout(() => memories.unshift({ id: `mem-${Date.now()}`, text: said, createdAt: now, updatedAt: now }), 4000)
+    }
+    return chatReply()
+  }
   // Every app is shared with the people added, and a change is kept while the page is open.
   const sharing = url.pathname.match(/^\/api\/workspaces\/([^/]+)\/sharing$/)
   if (sharing) {

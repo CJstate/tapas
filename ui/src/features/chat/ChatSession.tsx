@@ -23,6 +23,7 @@ import { ApiError, problemText } from '../../lib/http'
 import { keys, useMe } from '../../lib/queries'
 import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
+import { MemoryNote, rememberText } from './MemoryNote'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
 import { ToolCall } from './ToolCall'
@@ -252,10 +253,13 @@ export default function ChatSession({ id, first, onControls }: Props) {
     queryFn: async () => (await getChatConversation({ path: { id }, throwOnError: true })).data,
   })
   const [loaded, setLoaded] = useState(fresh)
+  // The messages of the saved conversation, as opposed to those sent since it opened.
+  const saved = useRef(new Set<string>())
   useEffect(() => {
     if (!history.data || loaded) return
     const old = history.data.messages as UIMessage[]
     announced.current = [...old].reverse().find((m) => m.role === 'assistant')?.id
+    saved.current = new Set(old.map((m) => m.id))
     setMessages(old)
     setLoaded(true)
   }, [history.data, loaded, setMessages])
@@ -415,6 +419,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
   // Waiting messages are shown as they will be.
   const shown: UIMessage[] = [...messages, ...pending.map((text, i): UIMessage => ({ id: `pending-${i}`, role: 'user', parts: [{ type: 'text', text }] }))]
   const last = shown.at(-1)
+  const lastAsked = [...shown].reverse().find((m) => m.role === 'user')
   const missing = history.error instanceof ApiError && history.error.status === 404
 
   return (
@@ -423,14 +428,18 @@ export default function ChatSession({ id, first, onControls }: Props) {
         <ConversationContent className="chat-column">
           {shown
             .filter((m) => m.role === 'user' || m.role === 'assistant')
-            .map((m) => (
-              <Message key={m.id} from={m.role as 'user' | 'assistant'}>
-                <MessageContent>
-                  <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
-                </MessageContent>
-                {m.role === 'assistant' && !(streaming && m === last) && <ReplyActions message={m} />}
-              </Message>
-            ))}
+            .map((m) => {
+              const said = m.role === 'user' ? rememberText(textOf(m)) : undefined
+              return (
+                <Message key={m.id} from={m.role as 'user' | 'assistant'}>
+                  <MessageContent>
+                    <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
+                  </MessageContent>
+                  {said && <MemoryNote said={said} live={!saved.current.has(m.id)} replied={!(m === lastAsked && (streaming || m.id.startsWith('pending-')))} />}
+                  {m.role === 'assistant' && !(streaming && m === last) && <ReplyActions message={m} />}
+                </Message>
+              )
+            })}
           {app.state.phase === 'starting' && (
             <Card className="chat-start" role="status">
               <p className="muted small">Starting your chat app. This takes a minute the first time.</p>

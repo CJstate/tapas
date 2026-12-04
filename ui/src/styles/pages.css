@@ -746,8 +746,6 @@ p.sub.con-setup{margin:0 0 16px}
 .reasoning-trigger:hover{color:var(--text)}
 .reasoning-trigger p{margin:0}
 .reasoning-status{width:16px;height:16px;flex:none}
-.reasoning-done{display:inline-grid;place-items:center;border-radius:50%;background:var(--ink);color:var(--on-ink)}
-.reasoning-done svg{width:10px;height:10px}
 .reasoning-chevron{width:14px;height:14px;color:var(--text-3);transition:transform var(--duration-base) var(--ease-standard)}
 .reasoning-chevron.open{transform:rotate(180deg)}
 @media (prefers-reduced-motion:reduce){.reasoning-chevron{transition:none}}

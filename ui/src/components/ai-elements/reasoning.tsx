@@ -8,7 +8,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useControllableState } from "@/lib/useControllableState";
 import { HubMark } from "@/components/HubMark";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { createContext, memo, useContext, useEffect, useState } from "react";
 import { type LinkSafetyConfig, Streamdown } from "streamdown";
@@ -137,14 +137,11 @@ export const ReasoningTrigger = memo(
       <CollapsibleTrigger className={cn("reasoning-trigger", className)} {...props}>
         {children ?? (
           <>
-            {/* The Hub mark spinning while pi thinks, then the design's filled check. */}
-            {isStreaming ? (
-              <HubMark className="hub-mark reasoning-status" thinking />
-            ) : (
-              <span className="reasoning-status reasoning-done" aria-hidden="true">
-                <CheckIcon strokeWidth={3} />
-              </span>
-            )}
+            {/* The Hub mark spins while pi thinks, then closes its ring when the reply is done. */}
+            <HubMark
+              className="hub-mark reasoning-status"
+              state={isStreaming ? "thinking" : "done"}
+            />
             {getThinkingMessage(isStreaming, duration)}
             <ChevronDownIcon
               className={cn("reasoning-chevron", isOpen && "open")}

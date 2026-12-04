@@ -197,7 +197,7 @@ export function ChatHome() {
       ) : (
         <div className="chat-intro">
           <div className="chat-mark" aria-hidden="true">
-            <BrandLogo animated />
+            <BrandLogo mark="idle" />
           </div>
           <h1 className="chat-hello">How can I help?</h1>
         </div>

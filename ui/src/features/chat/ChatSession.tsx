@@ -276,16 +276,17 @@ export default function ChatSession({ id, first, onControls }: Props) {
   }, [loaded, history.data, follow])
 
   // After a dropped connection: the saved conversation, and the reply if it
-  // is still streaming.
-  const reconnect = async () => {
-    clearError()
+  // is still streaming. The error stays, and with it the banner, when the
+  // saved conversation cannot be read either.
+  const reconnect = useCallback(async () => {
     // Followed here if it streams, not again by the effect above.
     followed.current = true
     const saved = await refetchHistory()
-    if (!saved.data) return
+    if (saved.isError || !saved.data) return
+    clearError()
     setMessages(saved.data.messages as UIMessage[])
     if (saved.data.replying) await follow()
-  }
+  }, [refetchHistory, clearError, setMessages, follow])
 
   // A chat app that stopped while the page was open (idle), or was
   // deleted, is started again, and the message sent once it runs.
@@ -321,15 +322,29 @@ export default function ChatSession({ id, first, onControls }: Props) {
     })
   }, [pending, ready, loaded, sendMessage, done, status])
 
+  // A dropped connection is reconnected once without asking: a proxy that
+  // cut a quiet reply, a network blip. The banner shows only when that
+  // fails too. Each message sent gets one try of its own.
+  const dropped = error !== undefined && !restarting && failureOf(error, reason).action === 'reconnect'
+  const triedReconnect = useRef(false)
+  const [reconnecting, setReconnecting] = useState(false)
+  useEffect(() => {
+    if (!dropped || triedReconnect.current) return
+    triedReconnect.current = true
+    setReconnecting(true)
+    void reconnect().finally(() => setReconnecting(false))
+  }, [dropped, reconnect])
+
   const failed = app.state.phase === 'failed'
   const streaming = status === 'submitted' || status === 'streaming'
-  const busy = streaming || restarting || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
+  const busy = streaming || restarting || reconnecting || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
 
   const controls = useRef<ChatControls>(null!)
   controls.current = {
     busy,
     streaming,
     send: (text) => {
+      triedReconnect.current = false
       setPending((p) => [...p, text])
       // A chat app that stopped since is started again when the send is refused (see above).
       if (failed) void app.ensure({ create: true })
@@ -343,13 +358,16 @@ export default function ChatSession({ id, first, onControls }: Props) {
     onControls({ ...controls.current })
   }, [busy, streaming, failed, onControls])
 
-  const failure = error && !restarting ? failureOf(error, reason) : undefined
+  const failure = error && !restarting && !reconnecting ? failureOf(error, reason) : undefined
   const act = failure && {
     follow: () => {
       clearError()
       void follow()
     },
-    reconnect: () => void reconnect(),
+    reconnect: () => {
+      setReconnecting(true)
+      void reconnect().finally(() => setReconnecting(false))
+    },
     retry: () => {
       clearError()
       void regenerate()
@@ -418,7 +436,12 @@ export default function ChatSession({ id, first, onControls }: Props) {
               <Link to="/chat">Start a new chat</Link>
             </Banner>
           )}
-          {history.isError && !missing && (
+          {reconnecting && (
+            <p role="status" className="muted small">
+              Reconnecting to your chat app.
+            </p>
+          )}
+          {history.isError && !missing && !failure && !reconnecting && (
             <Banner tone="err" title={problemText(history.error)}>
               <Button size="sm" disabled={history.isFetching} onClick={() => void history.refetch()}>
                 Try again

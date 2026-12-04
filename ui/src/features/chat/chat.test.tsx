@@ -650,7 +650,7 @@ describe('a conversation that goes wrong, or is reloaded mid-reply', () => {
     expect(sent).toEqual([{ text: 'And churros?' }, { text: 'And churros?' }])
   })
 
-  it('reconnects after a dropped connection, with the saved reply', async () => {
+  it('reconnects on its own after a dropped connection, with the saved reply', async () => {
     api(running, {
       [`GET /api/chat/conversations/${CONV}`]: [conv([asked, answered]), conv([asked, answered, { ...asked, id: 'u2', parts: [{ type: 'text', text: 'And churros?' }] }, { ...answered, id: 'a2', parts: [{ type: 'text', text: 'Fried dough.', state: 'done' }] }])],
       [`POST /api/chat/conversations/${CONV}/messages`]: () => {
@@ -660,12 +660,29 @@ describe('a conversation that goes wrong, or is reloaded mid-reply', () => {
     renderApp(`/chat/${CONV}`)
     await (await log()).findByText('Small plates.')
     await userEvent.type(await composer(), 'And churros?{Enter}')
-    expect(await screen.findByText('The connection to your chat app dropped.')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
     expect(await (await log()).findByText('Fried dough.')).toBeTruthy()
+    expect(screen.queryByText('The connection to your chat app dropped.')).toBeNull()
   })
 
-  it('reconnects to a reply that is still streaming, and follows it', async () => {
+  it('says the connection dropped when reconnecting on its own fails too, and reconnects on ask', async () => {
+    const drop = () => {
+      throw new TypeError('Failed to fetch')
+    }
+    const calls = api(running, {
+      [`GET /api/chat/conversations/${CONV}`]: [conv([asked, answered]), drop, conv([asked, answered, { ...asked, id: 'u2', parts: [{ type: 'text', text: 'And churros?' }] }, { ...answered, id: 'a2', parts: [{ type: 'text', text: 'Fried dough.', state: 'done' }] }])],
+      [`POST /api/chat/conversations/${CONV}/messages`]: drop,
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'And churros?{Enter}')
+    expect(await screen.findByText('The connection to your chat app dropped.')).toBeTruthy()
+    expect(calls.count('GET', `/api/chat/conversations/${CONV}`)).toBe(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(await (await log()).findByText('Fried dough.')).toBeTruthy()
+    expect(screen.queryByText('The connection to your chat app dropped.')).toBeNull()
+  })
+
+  it('reconnects on its own to a reply that is still streaming, and follows it', async () => {
     const calls = api(running, {
       [`GET /api/chat/conversations/${CONV}`]: [conv([asked, answered]), conv([asked, answered, { ...asked, id: 'u2', parts: [{ type: 'text', text: 'And churros?' }] }], true)],
       [`POST /api/chat/conversations/${CONV}/messages`]: () => {
@@ -676,7 +693,6 @@ describe('a conversation that goes wrong, or is reloaded mid-reply', () => {
     renderApp(`/chat/${CONV}`)
     await (await log()).findByText('Small plates.')
     await userEvent.type(await composer(), 'And churros?{Enter}')
-    await userEvent.click(await screen.findByRole('button', { name: 'Reconnect' }))
     expect(await (await log()).findByText('Fried dough.')).toBeTruthy()
     expect(calls.count('GET', `/api/chat/conversations/${CONV}/stream`)).toBe(1)
   })

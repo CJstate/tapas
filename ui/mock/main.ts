@@ -1004,6 +1004,9 @@ df.groupby("month")["revenue"].sum().plot()
 
 Then write app.py and a pixi.toml so it runs as a Streamlit app.`
 
+// The models the admin allows, the default first (?models=one: only the default, and nothing to pick).
+const CHAT_MODELS = ['claude-sonnet-5', 'claude-haiku-5', 'claude-opus-5']
+
 const chatHistory = [
   { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Chart sales.csv by month' }] },
   {
@@ -1015,15 +1018,18 @@ const chatHistory = [
       { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: 'month,region,revenue,units,average_order_value,returning_customer_share,notes\n2026-01,north-america-east,120,48,2.50,0.41,first month after the price change on the annual plan\n2026-02,north-america-east,135,52,2.60,0.44,' }] } },
       { type: 'text', text: CHAT_MARKDOWN, state: 'done' },
     ],
+    metadata: { model: CHAT_MODELS[0] },
   },
 ]
 
-function chatReply(): Response {
+function chatReply(model?: string): Response {
   const id = `m${Date.now()}`
   const words = CHAT_MARKDOWN.split(/(?<=\s)/)
   const chunks: object[] = [
     { type: 'start', messageId: id },
     { type: 'start-step' },
+    // As the chat app does: the reply names the model that answers.
+    ...(model ? [{ type: 'message-metadata', messageMetadata: { model } }] : []),
     { type: 'reasoning-start', id: 'r1' },
     ...CHAT_REASONING.split(/(?<=\s)/).map((w) => ({ type: 'reasoning-delta', id: 'r1', delta: w })),
     { type: 'reasoning-end', id: 'r1' },
@@ -1065,7 +1071,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (key === 'GET /api/ai/status') return reply(200, aiParams.get('ai') === 'off' ? aiOff : aiOn)
   // The coding agent has the platform's model unless ?model=off (Describe it then says how to add one); ?agent=off has no agent at all.
   if (key === 'GET /api/ai/agent')
-    return reply(200, { available: aiParams.get('agent') !== 'off', mode: aiParams.get('model') === 'off' ? 'login' : 'platform', ...(aiParams.get('model') === 'off' ? {} : { model: 'claude-sonnet-5' }), template: 'pi', templateName: 'pi coding agent' })
+    return reply(200, { available: aiParams.get('agent') !== 'off', mode: aiParams.get('model') === 'off' ? 'login' : 'platform', ...(aiParams.get('model') === 'off' ? {} : { model: CHAT_MODELS[0], models: aiParams.get('models') === 'one' ? [CHAT_MODELS[0]] : CHAT_MODELS }), template: 'pi', templateName: 'pi coding agent' })
   // The chat is on unless ?chat=off; it chats, or with ?model=off says how to add a model.
   if (key === 'GET /api/chat/status')
     return reply(200, aiParams.get('chat') === 'off' ? { enabled: false } : { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
@@ -1085,12 +1091,13 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (conv?.[2] === '/stop') return reply(204, null)
   if (conv?.[2] === '/messages') {
     // As the gateway does: a "remember: ..." message is stored as written, a little after the reply. ?memory=fail stores nothing.
-    const said = /^\s*(?:remember:|please\s+remember\s+that)\s+(.+)$/is.exec(String((await req.json()).text ?? ''))?.[1].trim()
+    const sent = (await req.json()) as { text?: string; model?: string }
+    const said = /^\s*(?:remember:|please\s+remember\s+that)\s+(.+)$/is.exec(String(sent.text ?? ''))?.[1].trim()
     if (said && params.get('memory') !== 'fail') {
       const now = new Date().toISOString()
       setTimeout(() => memories.unshift({ id: `mem-${Date.now()}`, text: said, createdAt: now, updatedAt: now }), 4000)
     }
-    return chatReply()
+    return chatReply(sent.model ?? CHAT_MODELS[0])
   }
   // Every app is shared with the people added, and a change is kept while the page is open.
   const sharing = url.pathname.match(/^\/api\/workspaces\/([^/]+)\/sharing$/)

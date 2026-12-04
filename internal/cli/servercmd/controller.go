@@ -157,8 +157,8 @@ func (o *controllerOptions) appReconciler(common *commonFlags, platform config.P
 		PixiImage:  platform.Environments.PixiImage,
 		Envs:       environmentOptions(platform.Environments),
 		NebiURL:    wiring.NebiURL(platform),
-		AgentModel: aisettings.AgentModelOf(db, platform.AI),
-		Access:     wiring.JobAccess(db.People(store.IDRange{}), platform.Roles),
+		AgentModel: aisettings.AgentModelOf(db, platform.AI), AgentModels: platform.AI.Agent.Models,
+		Access: wiring.JobAccess(db.People(store.IDRange{}), platform.Roles),
 		// Checked again at each pod build, so a tightened list stops
 		// apps saved before.
 		AllowedRegistries: platform.ContainerImages.AllowedRegistries,

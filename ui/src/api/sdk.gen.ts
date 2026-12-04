@@ -793,7 +793,7 @@ export const getChatConversation = <ThrowOnError extends boolean = false>(option
 /**
  * Send a message and stream pi's reply
  *
- * The reply is the AI SDK's UI message stream (server-sent events, protocol v1), which useChat reads. A message to a new id starts a conversation. A message while a reply streams is refused (409).
+ * The reply is the AI SDK's UI message stream (server-sent events, protocol v1), which useChat reads. A message to a new id starts a conversation. A message while a reply streams is refused (409). With model, that model answers, and the conversation's later messages too; a model the admin does not allow is refused (422), and one the chat app has not learned of yet is refused (409) until the app restarts.
  */
 export const sendChatMessage = <ThrowOnError extends boolean = false>(options: Options<SendChatMessageData, ThrowOnError, SendChatMessageResponse>): Promise<ServerSentEventsResult<SendChatMessageResponses>> => (options.client ?? client).sse.post<SendChatMessageResponses, SendChatMessageErrors, ThrowOnError>({
     security: [{

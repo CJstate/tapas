@@ -33,9 +33,11 @@ func (u *Usage) add(p *piUsage) {
 	u.Total += p.TotalTokens
 }
 
-// Metadata is a reply's message metadata.
+// Metadata is a reply's message metadata: its token counts and the model
+// that answered, as pi names it.
 type Metadata struct {
-	Usage Usage `json:"usage"`
+	Usage Usage  `json:"usage"`
+	Model string `json:"model,omitempty"`
 }
 
 type piUsage struct {
@@ -50,14 +52,16 @@ type piUsage struct {
 // piMessage is a message as pi sends it in message_start and message_end
 // and in get_messages. Only the fields the bridge reads.
 type piMessage struct {
-	Role         string          `json:"role"`
-	Content      json.RawMessage `json:"content"`
-	StopReason   string          `json:"stopReason"`
-	ErrorMessage string          `json:"errorMessage"`
-	Usage        *piUsage        `json:"usage"`
-	ToolCallID   string          `json:"toolCallId"`
-	ToolName     string          `json:"toolName"`
-	IsError      bool            `json:"isError"`
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+	// Model is the model that wrote an assistant message.
+	Model        string   `json:"model"`
+	StopReason   string   `json:"stopReason"`
+	ErrorMessage string   `json:"errorMessage"`
+	Usage        *piUsage `json:"usage"`
+	ToolCallID   string   `json:"toolCallId"`
+	ToolName     string   `json:"toolName"`
+	IsError      bool     `json:"isError"`
 	// Details is a tool result's details: for a Tapas tool, its mark
 	// (toolMetadata).
 	Details json.RawMessage `json:"details"`
@@ -150,6 +154,7 @@ type Translator struct {
 	parts   map[int]openPart
 	tools   map[string]string
 	usage   Usage
+	model   string
 	stop    string
 	started bool
 	done    bool
@@ -203,6 +208,12 @@ func (t *Translator) Event(line []byte) []Chunk {
 		if e.Message != nil && e.Message.Role == "assistant" {
 			t.n++
 			t.inMsg = true
+			// Said as the reply starts, so the browser can show it before
+			// the finish repeats it.
+			if m := e.Message.Model; m != "" && m != t.model {
+				t.model = m
+				emit(Chunk{"type": "message-metadata", "messageMetadata": map[string]string{"model": m}})
+			}
 		}
 	case "message_update":
 		if t.inMsg && e.Update != nil {
@@ -215,6 +226,9 @@ func (t *Translator) Event(line []byte) []Chunk {
 		t.closeParts(emit)
 		t.inMsg = false
 		t.usage.add(e.Message.Usage)
+		if e.Message.Model != "" {
+			t.model = e.Message.Model
+		}
 		t.stop = e.Message.StopReason
 		if e.Message.StopReason == "error" {
 			msg := e.Message.ErrorMessage
@@ -253,7 +267,7 @@ func (t *Translator) Event(line []byte) []Chunk {
 		if e.Aborted {
 			reason = "interrupted"
 		}
-		emit(Chunk{"type": "finish", "finishReason": reason, "messageMetadata": Metadata{Usage: t.usage}})
+		emit(Chunk{"type": "finish", "finishReason": reason, "messageMetadata": Metadata{Usage: t.usage, Model: t.model}})
 		t.done = true
 	}
 	return out
@@ -273,7 +287,7 @@ func (t *Translator) Fail(text string) []Chunk {
 	}
 	t.closeParts(emit)
 	emit(Chunk{"type": "error", "errorText": text})
-	emit(Chunk{"type": "finish", "finishReason": "error", "messageMetadata": Metadata{Usage: t.usage}})
+	emit(Chunk{"type": "finish", "finishReason": "error", "messageMetadata": Metadata{Usage: t.usage, Model: t.model}})
 	t.done = true
 	return out
 }

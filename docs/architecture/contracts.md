@@ -104,6 +104,24 @@ Interfaces that more than one part of Tapas, or the people who run it, depend on
 **Errors:** none. A client that reads only the text sees what it saw before.
 **Since:** 2026-12-03 (nebari-dev/tapas#79)
 
+### `GET /api/ai/agent` `models` and `POST /api/chat/conversations/{id}/messages` `model`
+**Owner:** `internal/gateway/apps` (`AgentStatus.Models`, `AgentConfig.Models`), `internal/gateway/chat` (`sendInput`, `API.Models`) · **Consumers:** `ui/src/features/chat/model.ts` (`useChatModel`), `ui/src/features/chat/ComposerTools.tsx` (`ModelChip`), `ui/src/features/chat/ChatSession.tsx`; API clients (verified: `rg -n 'AgentConfig|Models:' internal/gateway internal/cli/servercmd`, `rg -n 'useChatModel|pickChatModel' ui/src`)
+**Promises:** with `mode: platform` the agent status lists every model the admin allows in `models`: the agent model in force first, then `ai.agent.models`, each once. With `own` or `login` the field is absent. A chat message may name one of them in `model`: that model answers, and the conversation stays on it until a message names another. A message without `model` leaves the conversation's model as it is. The UI offers the pick only when `models` has more than one, and then sends it with every message.
+**Errors:** a `model` that is not in `models` now, or any `model` while there is no admin model, is refused with 422 on `body.model` (`ChatModelNotAllowed`) before the chat app is called. A model the chat app's pi does not have (the app started before the admin allowed it) is refused with 409, reason `ChatModelUnavailable`, until the app restarts. A chat app started before this change ignores `model` and answers with the model it has.
+**Since:** 2026-12-03 (nebari-dev/tapas#114)
+
+### Chat bridge `SendBody.model`, error code `no-model`, and reply metadata `model`
+**Owner:** `internal/chatbridge` (`SendBody`, `useModel`, `CodeNoModel`, `Metadata.Model`) · **Consumers:** `internal/gateway/chat` (`send`, `call`, `ChatMessageMetadata.Model`); `ui/src/features/chat/model.ts` (`modelOf`, `modelChanges`) (verified: `rg -n 'CodeNoModel|SendBody\{|Metadata.Model' internal`, `rg -n 'modelOf|modelChanges' ui/src`)
+**Promises:** a message's `model` names a model of pi's provider `javo`. Before the prompt the bridge sends pi `set_model` (pi 1.4.0, `docs/rpc-commands.md`) when pi is not on that model already, which it learns from `get_state`. Pi saves the switch in the session and does not write its settings, so a conversation opened again is still on its model and new conversations start on the default. Each reply names the model that wrote it, as pi does: in a `message-metadata` chunk `{"model"}` when the reply starts, in the `finish` chunk's `messageMetadata.model`, and in the saved message's `metadata.model`. The UI shows "Answered by <model>" on a reply whose model differs from the reply before it.
+**Errors:** `409 {"code": "no-model"}` when pi has no such model; the conversation is free for the next message. `502 pi-failed` when pi does not answer. A reply pi saved without a model has no `metadata.model`.
+**Since:** 2026-12-03 (nebari-dev/tapas#114)
+
+### `JAVO_AGENT_MODELS` and pi provider `javo` (implicit)
+**Owner:** `internal/controller/workspace` (`addAgent`, `Reconciler.AgentModels`), `pod/files/agents/pi-setup.mjs` (`modelIds`) · **Consumers:** `pod/files/agents/pi-setup.mjs`; `internal/chatbridge` (`PiProvider`) (verified: `rg -n 'JAVO_AGENT_MODELS|PiProvider' internal pod/files`)
+**Promises:** an agent app on the admin's model (`JAVO_AGENT_MODE=platform`) gets `JAVO_AGENT_MODELS`, a JSON array of the other models the admin allows (`ai.agent.models` without the app's own model), only when there are any. `pi-setup.mjs` lists `JAVO_AGENT_MODEL` first, then those, as the models of the provider `javo` in pi's `models.json`; `settings.json` keeps `JAVO_AGENT_MODEL` as the default. The bridge switches models only within the provider `javo`. On a person's own key the variable is not set and is ignored.
+**Errors:** a value that is not a JSON array adds no models. An app reads the list when it starts: a change to `ai.agent.models` reaches a running app at its next start.
+**Since:** 2026-12-03 (nebari-dev/tapas#114)
+
 ### `javo chat-bridge --pi-extension` and `chat-start.sh` (implicit)
 **Owner:** `internal/cli/podcmd` (`NewChatBridge`), `internal/chatbridge` (`Command.Extensions`), `pod/files/agents/chat-start.sh` · **Consumers:** the chat template's command (verified: `rg -n 'pi-extension|chat-results' internal pod/files`)
 **Promises:** each `--pi-extension` (repeatable) is passed to every pi the bridge starts as `--extension <path>`, after its own arguments. `chat-start.sh` passes `$JAVO_FILES_DIR/agents/chat-results.mjs` (default `/opt/javo`) before the template's arguments, so the template is unchanged. A chat app started before an update keeps its old bridge, without the extension, until it restarts.

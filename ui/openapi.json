@@ -494,6 +494,16 @@
           "model": {
             "type": "string"
           },
+          "models": {
+            "description": "With mode platform: every model the admin allows, the default (model) first. Chat takes any of them with a message.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "template": {
             "type": "string"
           },
@@ -1362,6 +1372,10 @@
       "ChatMessageMetadata": {
         "additionalProperties": false,
         "properties": {
+          "model": {
+            "description": "The model that answered, as pi names it",
+            "type": "string"
+          },
           "usage": {
             "$ref": "#/components/schemas/ChatUsage"
           }
@@ -5425,6 +5439,11 @@
       "SendInputBody": {
         "additionalProperties": false,
         "properties": {
+          "model": {
+            "description": "The model that answers: one of models in GET /api/ai/agent. The conversation stays on it until a message names another. Left out, the conversation's model does not change.",
+            "maxLength": 200,
+            "type": "string"
+          },
           "text": {
             "description": "The message. Only the new message is sent: pi keeps the conversation.",
             "maxLength": 100000,
@@ -10855,7 +10874,7 @@
     },
     "/api/chat/conversations/{id}/messages": {
       "post": {
-        "description": "The reply is the AI SDK's UI message stream (server-sent events, protocol v1), which useChat reads. A message to a new id starts a conversation. A message while a reply streams is refused (409).",
+        "description": "The reply is the AI SDK's UI message stream (server-sent events, protocol v1), which useChat reads. A message to a new id starts a conversation. A message while a reply streams is refused (409). With model, that model answers, and the conversation's later messages too; a model the admin does not allow is refused (422), and one the chat app has not learned of yet is refused (409) until the app restarts.",
         "operationId": "sendChatMessage",
         "parameters": [
           {

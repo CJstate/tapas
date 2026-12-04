@@ -205,6 +205,10 @@ export type AgentStatus = {
      */
     mode: 'platform' | 'own' | 'login';
     model?: string;
+    /**
+     * With mode platform: every model the admin allows, the default (model) first. Chat takes any of them with a message.
+     */
+    models?: Array<string> | null;
     template: string;
     templateName: string;
 };
@@ -506,6 +510,10 @@ export type ChatMessage = {
 };
 
 export type ChatMessageMetadata = {
+    /**
+     * The model that answered, as pi names it
+     */
+    model?: string;
     usage: ChatUsage;
 };
 
@@ -2098,6 +2106,10 @@ export type SelfTestResult = {
 };
 
 export type SendInputBody = {
+    /**
+     * The model that answers: one of models in GET /api/ai/agent. The conversation stays on it until a message names another. Left out, the conversation's model does not change.
+     */
+    model?: string;
     /**
      * The message. Only the new message is sent: pi keeps the conversation.
      */

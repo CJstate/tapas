@@ -29,6 +29,8 @@ type AgentConfig struct {
 	// of the AI settings in force), read per request; it returns "" while
 	// that is off, and nil is always off.
 	Model func(ctx context.Context) string
+	// More is the other models the admin allows (ai.agent.models).
+	More []string
 	// Template is the template "Build with pi" starts.
 	Template string
 }
@@ -40,12 +42,20 @@ func (c AgentConfig) model(ctx context.Context) string {
 	return c.Model(ctx)
 }
 
+// Models is the models a person on the admin's model may choose from: the
+// agent model in force first, then More. Nil while that is off.
+func (c AgentConfig) Models(ctx context.Context) []string {
+	return model.AgentModels(c.model(ctx), c.More)
+}
+
 // AgentStatus says where the caller's agents get their model.
 type AgentStatus struct {
 	Mode string `json:"mode" enum:"platform,own,login" doc:"platform: the admin's model, through the gateway; own: your key from Settings; login: neither, the agent asks you to sign in"`
 	// Model and BaseURL are the model in effect; BaseURL only for own.
 	Model   string `json:"model,omitempty"`
 	BaseURL string `json:"baseURL,omitempty"`
+	// Models is every model the admin allows, Model first; only for platform.
+	Models []string `json:"models,omitempty" doc:"With mode platform: every model the admin allows, the default (model) first. Chat takes any of them with a message."`
 	// KeyLast4 is the end of your stored key, when you stored one.
 	KeyLast4 string `json:"keyLast4,omitempty"`
 	// Template is the coding agent template, and Available whether you may use it.
@@ -192,7 +202,7 @@ func (s *Workspaces) agentStatus(ctx context.Context) (AgentStatus, error) {
 	st.Mode = model.AgentMode(platform, own.Owner != "")
 	switch st.Mode {
 	case model.AgentModePlatform:
-		st.Model = platform
+		st.Model, st.Models = platform, c.Models(ctx)
 	case model.AgentModeOwn:
 		st.Model, st.BaseURL = own.Model, own.BaseURL
 	}

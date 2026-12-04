@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +23,7 @@ const ownKey = "sk-own-PLACEHOLDER-key-9876"
 type agentStatusJSON struct {
 	Mode, Model, BaseURL, KeyLast4, Template, TemplateName string
 	Available                                              bool
+	Models                                                 []string
 }
 
 func piTemplate() *model.Template {
@@ -75,8 +77,28 @@ func TestAgentModeFollowsThePrecedence(t *testing.T) {
 	if w := f2.Do("PUT", "/api/ai/agent/settings", `{"baseURL":"https://llm.example.com/v1","model":"vendor/m1","apiKey":"`+ownKey+`"}`, alice2); w.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", w.Code, w.Body)
 	}
-	if s := status(t, f2, alice2); s.Mode != "platform" || s.Model != "admin/model" {
+	if s := status(t, f2, alice2); s.Mode != "platform" || s.Model != "admin/model" || !slices.Equal(s.Models, []string{"admin/model"}) {
 		t.Fatalf("the admin's model comes first: %+v", s)
+	}
+}
+
+// On the admin's model the status lists every model the admin allows, the
+// default first and each once; on a person's own key it lists none.
+func TestAgentStatusListsTheAllowedModels(t *testing.T) {
+	t.Parallel()
+	more := []string{"fast/model", "admin/model", "strong/model", "fast/model"}
+	f := apitest.New(t, apitest.Options{Agent: apps.AgentConfig{Model: apitest.AgentModel("admin/model"), More: more, Template: "pi"}}, piTemplate())
+	if s := status(t, f, f.LoginAlice()); !slices.Equal(s.Models, []string{"admin/model", "fast/model", "strong/model"}) {
+		t.Fatalf("models %v", s.Models)
+	}
+	own := apitest.New(t, apitest.Options{Agent: apps.AgentConfig{Model: apitest.AgentModel(""), More: more, Template: "pi"}}, piTemplate())
+	own.WithSecretKeys()
+	alice := own.LoginAlice()
+	if w := own.Do("PUT", "/api/ai/agent/settings", `{"baseURL":"https://llm.example.com/v1","model":"vendor/m1","apiKey":"`+ownKey+`"}`, alice); w.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", w.Code, w.Body)
+	}
+	if s := status(t, own, alice); s.Mode != "own" || s.Models != nil {
+		t.Fatalf("own key: %+v", s)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,8 +45,13 @@ type fakePi struct {
 	// exitHold, when set, keeps pi from exiting after its input closes
 	// until it is closed: a pi slow to stop.
 	exitHold chan struct{}
+	// models are the javo provider's models, the first the one pi starts
+	// on; with none, get_state names no model and set_model finds none.
+	models []string
 
 	mu      sync.Mutex
+	model   string   // the model in use, "" for models[0]
+	sets    []string // the models set_model was asked for
 	starts  []string
 	answers []string // extension_ui_response lines
 }
@@ -109,9 +115,11 @@ func (f *fakePi) serve(id string, in *io.PipeReader, out *io.PipeWriter, p *fake
 	sc.Buffer(nil, maxLine)
 	for sc.Scan() {
 		var cmd struct {
-			ID      string `json:"id"`
-			Type    string `json:"type"`
-			Message string `json:"message"`
+			ID       string `json:"id"`
+			Type     string `json:"type"`
+			Message  string `json:"message"`
+			Provider string `json:"provider"`
+			ModelID  string `json:"modelId"`
 		}
 		if json.Unmarshal(sc.Bytes(), &cmd) != nil {
 			respond("", "parse", false, nil, "Failed to parse command")
@@ -160,6 +168,31 @@ func (f *fakePi) serve(id string, in *io.PipeReader, out *io.PipeWriter, p *fake
 			respond(cmd.ID, "abort", true, nil, "")
 		case "get_messages":
 			respond(cmd.ID, "get_messages", true, map[string]any{"messages": f.messages}, "")
+		case "get_state":
+			f.mu.Lock()
+			state := map[string]any{"isStreaming": false}
+			if len(f.models) > 0 {
+				cur := f.model
+				if cur == "" {
+					cur = f.models[0]
+				}
+				state["model"] = map[string]string{"provider": PiProvider, "id": cur}
+			}
+			f.mu.Unlock()
+			respond(cmd.ID, "get_state", true, state, "")
+		case "set_model":
+			f.mu.Lock()
+			f.sets = append(f.sets, cmd.Provider+"/"+cmd.ModelID)
+			known := cmd.Provider == PiProvider && slices.Contains(f.models, cmd.ModelID)
+			if known {
+				f.model = cmd.ModelID
+			}
+			f.mu.Unlock()
+			if !known {
+				respond(cmd.ID, "set_model", false, nil, "Model not found: "+cmd.Provider+"/"+cmd.ModelID)
+				continue
+			}
+			respond(cmd.ID, "set_model", true, map[string]string{"provider": cmd.Provider, "id": cmd.ModelID}, "")
 		case "extension_ui_response":
 			f.mu.Lock()
 			f.answers = append(f.answers, sc.Text())
@@ -975,5 +1008,68 @@ func TestDeleteRefusesWhileReplying(t *testing.T) {
 	gone.Body.Close()
 	if gone.StatusCode != http.StatusNoContent {
 		t.Fatalf("delete after stop: status %d", gone.StatusCode)
+	}
+}
+
+// send posts a message and reads its reply to the end.
+func send(t *testing.T, url, body string) int {
+	t.Helper()
+	resp := post(t, url+"/v1/conversations/"+convID+"/messages", body)
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		readStream(t, resp.Body)
+	}
+	return resp.StatusCode
+}
+
+// A message's model is set in pi before the prompt, and only when pi is not
+// on it already: each switch is saved in the session.
+func TestAMessagesModelIsSetBeforeThePrompt(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir(), reply: recordedReply(t, "stopped-reply.jsonl"), messages: getMessages(t, "reopen.jsonl"),
+		models: []string{"admin/default", "fast/model"}}
+	_, srv := newBridge(t, f, nil)
+	sets := func() []string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return slices.Clone(f.sets)
+	}
+	for _, step := range []struct {
+		body string
+		want []string
+	}{
+		// The model pi starts on needs no switch, and no model asks for none.
+		{`{"text":"one","model":"admin/default"}`, nil},
+		{`{"text":"two"}`, nil},
+		{`{"text":"three","model":"fast/model"}`, []string{"javo/fast/model"}},
+		// The conversation stays on it.
+		{`{"text":"four","model":"fast/model"}`, []string{"javo/fast/model"}},
+		{`{"text":"five"}`, []string{"javo/fast/model"}},
+		{`{"text":"six","model":"admin/default"}`, []string{"javo/fast/model", "javo/admin/default"}},
+	} {
+		if got := send(t, srv.URL, step.body); got != http.StatusOK {
+			t.Fatalf("%s: status %d", step.body, got)
+		}
+		if got := sets(); !slices.Equal(got, step.want) {
+			t.Fatalf("after %s pi was asked for %v, want %v", step.body, got, step.want)
+		}
+	}
+}
+
+// A model pi does not have is refused, and the conversation is free for the
+// next message.
+func TestAModelPiDoesNotHaveIsRefused(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir(), reply: recordedReply(t, "stopped-reply.jsonl"), messages: getMessages(t, "reopen.jsonl"),
+		models: []string{"admin/default"}}
+	_, srv := newBridge(t, f, nil)
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"hi","model":"new/model"}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || errorCode(t, resp) != CodeNoModel {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if n := replyingNow(t, srv.URL); n != 0 {
+		t.Errorf("%d replies running after a refusal", n)
+	}
+	if got := send(t, srv.URL, `{"text":"hi"}`); got != http.StatusOK {
+		t.Errorf("the next message: status %d", got)
 	}
 }

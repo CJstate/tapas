@@ -61,7 +61,14 @@ const (
 	CodeBadRequest = "bad-request"
 	CodePiFailed   = "pi-failed"
 	CodeRefused    = "refused"
+	// CodeNoModel: pi does not have the model a message asked for.
+	CodeNoModel = "no-model"
 )
+
+// PiProvider is the provider, in pi's models.json, of the models the admin
+// allows (pod/files/agents/pi-setup.mjs writes it). A message's model is
+// one of its models.
+const PiProvider = "javo"
 
 // Error is the body of an error answer.
 type Error struct {
@@ -69,9 +76,12 @@ type Error struct {
 	Error string `json:"error"`
 }
 
-// SendBody is the body of a message: its text.
+// SendBody is the body of a message: its text, and the model that answers
+// it, one of PiProvider's by name. The conversation stays on that model
+// until a message names another. Empty leaves the model as it is.
 type SendBody struct {
-	Text string `json:"text"`
+	Text  string `json:"text"`
+	Model string `json:"model,omitempty"`
 }
 
 // ConversationList is the answer of RouteList.
@@ -133,6 +143,10 @@ type conv struct {
 	// time.
 	run  *run
 	used time.Time
+	// model is the PiProvider model pi answers with, "" until pi said or
+	// when it is on another provider's. Only the request that holds run
+	// reads and writes it.
+	model string
 }
 
 // run is one reply: the stream's chunks, kept until it ends so that a
@@ -522,6 +536,45 @@ func promptMessage(text string) Message {
 	return Message{ID: "prompt", Role: "user", Parts: []Part{{"type": "text", "text": text}}}
 }
 
+var errNoModel = errors.New("pi does not have the model")
+
+// useModel makes pi answer conversation c with the PiProvider model named
+// model, when it does not already. Pi saves the switch in the session, so a
+// conversation opened again is still on it, and leaves its settings alone
+// (pi 1.4.0, docs/rpc-commands.md, set_model). errNoModel when pi has no
+// such model: its models.json was written before the admin allowed it.
+func (b *Bridge) useModel(ctx context.Context, c *conv, model string) error {
+	ctx, cancel := context.WithTimeout(ctx, b.cfg.Wait)
+	defer cancel()
+	if c.model == "" {
+		var st struct {
+			Model *struct {
+				Provider string `json:"provider"`
+				ID       string `json:"id"`
+			} `json:"model"`
+		}
+		resp, err := c.pi.request(ctx, map[string]any{"type": "get_state"})
+		if err != nil {
+			return err
+		}
+		if resp.Success && json.Unmarshal(resp.Data, &st) == nil && st.Model != nil && st.Model.Provider == PiProvider {
+			c.model = st.Model.ID
+		}
+	}
+	if c.model == model {
+		return nil
+	}
+	resp, err := c.pi.request(ctx, map[string]any{"type": "set_model", "provider": PiProvider, "modelId": model})
+	if err != nil {
+		return err
+	}
+	if !resp.Success {
+		return errNoModel
+	}
+	c.model = model
+	return nil
+}
+
 // count is how many messages conversation c has now, as Messages reads
 // them; -1 when pi does not say.
 func (b *Bridge) count(ctx context.Context, c *conv) int {
@@ -714,6 +767,17 @@ func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
 			b.finish(c, run)
 		}
 	}()
+
+	if body.Model != "" {
+		switch err := b.useModel(r.Context(), c, body.Model); {
+		case errors.Is(err, errNoModel):
+			writeError(w, http.StatusConflict, CodeNoModel, "Pi does not have this model. Restart the chat app, then try again.")
+			return
+		case err != nil:
+			writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not switch models.")
+			return
+		}
+	}
 
 	sub := c.pi.subscribe()
 	if sub == nil {

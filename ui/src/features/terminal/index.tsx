@@ -1,4 +1,3 @@
-import { SquareTerminal } from 'lucide-react'
 import { lazy, Suspense } from 'react'
 import type { FeatureModule } from '..'
 
@@ -17,5 +16,4 @@ export const terminalFeature: FeatureModule = {
       ),
     },
   ],
-  nav: { to: '/terminal', label: 'Terminal', icon: SquareTerminal },
 }

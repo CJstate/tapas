@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { useControllableState } from "@/lib/useControllableState";
-import { BrainIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, LoaderCircleIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { createContext, memo, useContext, useEffect, useState } from "react";
 import { type LinkSafetyConfig, Streamdown } from "streamdown";
@@ -100,7 +100,7 @@ export const Reasoning = memo(
         value={{ isStreaming, isOpen, setIsOpen, duration }}
       >
         <Collapsible
-          className={cn("not-prose mb-4", className)}
+          className={cn("not-prose reasoning", className)}
           onOpenChange={handleOpenChange}
           open={isOpen}
           {...props}
@@ -116,14 +116,16 @@ export type ReasoningTriggerProps = ComponentProps<typeof CollapsibleTrigger> & 
   getThinkingMessage?: (isStreaming: boolean, duration?: number) => ReactNode;
 };
 
+// The Intelligence Hub's thought process header: "Thinking…" while pi
+// reasons, then "Thought for 4s".
 const defaultGetThinkingMessage = (isStreaming: boolean, duration?: number) => {
   if (isStreaming || duration === 0) {
-    return <Shimmer duration={1}>Thinking...</Shimmer>;
+    return <Shimmer duration={1}>Thinking…</Shimmer>;
   }
   if (duration === undefined) {
     return <p>Thought for a few seconds</p>;
   }
-  return <p>Thought for {duration} seconds</p>;
+  return <p>Thought for {duration}s</p>;
 };
 
 export const ReasoningTrigger = memo(
@@ -131,22 +133,21 @@ export const ReasoningTrigger = memo(
     const { isStreaming, isOpen, duration } = useReasoning();
 
     return (
-      <CollapsibleTrigger
-        className={cn(
-          "flex w-full items-center gap-2 text-muted-foreground text-sm transition-colors hover:text-foreground",
-          className
-        )}
-        {...props}
-      >
+      <CollapsibleTrigger className={cn("reasoning-trigger", className)} {...props}>
         {children ?? (
           <>
-            <BrainIcon className="size-4" />
+            {/* A spinner while pi thinks, then the design's filled check. */}
+            {isStreaming ? (
+              <LoaderCircleIcon className="reasoning-status reasoning-spin" aria-hidden="true" />
+            ) : (
+              <span className="reasoning-status reasoning-done" aria-hidden="true">
+                <CheckIcon strokeWidth={3} />
+              </span>
+            )}
             {getThinkingMessage(isStreaming, duration)}
             <ChevronDownIcon
-              className={cn(
-                "size-4 transition-transform motion-reduce:transition-none",
-                isOpen ? "rotate-180" : "rotate-0"
-              )}
+              className={cn("reasoning-chevron", isOpen && "open")}
+              aria-hidden="true"
             />
           </>
         )}
@@ -166,11 +167,7 @@ export type ReasoningContentProps = ComponentProps<
 export const ReasoningContent = memo(
   ({ className, children, linkSafety, ...props }: ReasoningContentProps) => (
     <CollapsibleContent
-      className={cn(
-        "mt-4 text-sm",
-        PANEL_MOTION, "text-muted-foreground outline-none",
-        className
-      )}
+      className={cn(PANEL_MOTION, "reasoning-content outline-none", className)}
       {...props}
     >
       <Streamdown linkSafety={linkSafety}>{children}</Streamdown>

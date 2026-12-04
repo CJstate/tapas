@@ -9,6 +9,9 @@ Home is a chat with pi, the same coding agent as the pi coding agent app, with t
 
 - The first message opens the conversation at its own address (`/chat/<id>`), so reloading the page or going back keeps it.
 - The reply streams in: pi's text, its reasoning (folded, open it to read), and each tool call it makes as a row you can open to see what it sent and what came back.
+- A call to a connector names the service and the action, with the service's logo, and says whether it reads or writes.
+- A change pi asks to make through Tapas or a connector waits for you: the chat shows the same card as **Approvals**, and you approve or decline it there. When you decide on the card, the chat tells pi what you decided, and pi goes on. A decision made on the Approvals page or in another tab shows on the card too, but pi isn't told: send a message to go on. An expired request can't be approved; ask pi again.
+- A call the platform's policy blocked says so, with the policy's reason, apart from calls that failed. Asking again gets the same answer: change the request, or ask an admin about the policy.
 - While a reply streams the box is locked, and its button stops pi. Stop ends the reply where it is.
 - **New chat** in the header goes back to an empty Home. The header also shows the open conversation's title, the start of its first message.
 - **Conversations** in the header lists your past conversations, the most recent first. Pick one to reopen it where you left off.
@@ -19,7 +22,7 @@ Everything Home used to show is on the **Apps** page: what needs your attention,
 
 ## Your chat app
 
-Chat runs in an app of your own, **pi chat**, which Home creates. Opening Home starts nothing. Your first message creates the app, or starts it when it is stopped, shows its start steps, and sends the message once it runs. That takes a minute the first time.
+Chat runs in an app of your own, **pi chat**, which Home creates. Opening Home starts your chat app in the background when it is stopped, so pi is ready sooner and your conversations list without waiting; an admin can turn that off. Home never creates the app unasked: until you have one, it shows **Set up your chat with pi** with a **Create chat app** button. Focusing or typing in the message box also creates it, or starts it when it is stopped. Your first message waits for it, showing its start steps, and is sent once it runs. That takes a minute the first time.
 
 The chat app shows in Apps like any other app, with no **Open**: it has no page of its own, and its address refuses everyone. It is never shared, and you have one: creating a second is refused, since chat would not know which to use. To start over, delete it in Apps: your conversations stay, in your home folder, and a new chat app finds them.
 

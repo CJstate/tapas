@@ -1,3 +1,6 @@
+import { Plus } from 'lucide-react'
+import { useNavigate } from 'react-router'
+import { Button } from '../../components/Button'
 import { AppsList, ShowFilter, useShowFilter } from './AppsFilter'
 import { useAppsView, ViewSwitch } from './AppViews'
 import { AttentionSection, useAttention } from './Attention'
@@ -17,6 +20,7 @@ export function Apps() {
   const storage = useStorage()
   const templates = useTemplates()
   const attention = useAttention()
+  const navigate = useNavigate()
   const [view, setView] = useAppsView()
   const { show, setShow, shared, sharedCount } = useShowFilter()
   const list = apps.data ?? []
@@ -30,6 +34,9 @@ export function Apps() {
         <div className="right row">
           <ShowFilter show={show} onChange={setShow} />
           <ViewSwitch view={view} onChange={setView} />
+          <Button variant="primary" icon={Plus} className="new-app" onClick={() => navigate('/apps/new')}>
+            New app
+          </Button>
         </div>
       </div>
       <p className="sub">

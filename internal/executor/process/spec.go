@@ -128,6 +128,9 @@ func (e *engine) volume(ctx context.Context, ref workload.Ref, wd string, v work
 	if !plain(v.Name) {
 		return &UnsupportedError{Why: fmt.Sprintf("the volume name %q cannot be a folder name", v.Name)}
 	}
+	if v.ConfigMap != nil {
+		return &UnsupportedError{Why: fmt.Sprintf("the volume %s is a ConfigMap, which exists only on Kubernetes", v.Name)}
+	}
 	dir := path.Join(wd, "volumes", v.Name)
 	switch {
 	case v.Source != "":

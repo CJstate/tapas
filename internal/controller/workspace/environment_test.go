@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/pixienv"
@@ -167,5 +168,78 @@ func TestAPickedEnvironmentGoesBesideAKernelServerAndIsCheckedElsewhere(t *testi
 	s := steps["ws-pixi8"]
 	if stepEnv(s, "JAVO_ENV_BESIDE") != "" || stepEnv(s, "JAVO_ENV_PROGRAM") != "streamlit" || stepEnv(s, "JAVO_ENV_NAME") != "smoke-pushed" || stepEnv(s, "JAVO_ENV_FROM") != "Nebi" {
 		t.Fatalf("elsewhere: %+v", s.Env)
+	}
+}
+
+func hasVolume(pod *corev1.Pod, name string) bool {
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func appMountsEnvs(pod *corev1.Pod) bool {
+	for _, c := range pod.Spec.Containers {
+		for _, m := range c.VolumeMounts {
+			if m.Name == pixienv.EnvsVolume && m.ReadOnly && m.SubPath == pixienv.NodeEnvsSubPath {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Where the environments live follows the platform's setting: on the node
+// they get the envs volume, an app (a preview too, whose home is scratch)
+// sees them read-only, and with the setting off the pod is as it always was.
+func TestAppEnvironmentFollowsTheConfiguredLocation(t *testing.T) {
+	t.Parallel()
+	limit := resource.MustParse("8Gi")
+	for _, tc := range []struct {
+		name string
+		envs pixienv.Options
+		want bool
+	}{
+		{"home keeps them in the home", pixienv.Options{}, false},
+		{"node puts them on the node", pixienv.Options{EnvsLimit: &limit}, true},
+	} {
+		for _, preview := range []bool{false, true} {
+			name := tc.name
+			if preview {
+				name += " for a preview"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				fx := newEnv(t, func(r *Reconciler) { r.Envs = tc.envs })
+				fx.newTemplate(t, "lab-loc")
+				in := &model.App{Namespace: fx.ns, Name: "ws-loc", Owner: "alice", Template: "lab-loc", File: "app.py",
+					Source:      &model.Source{URL: "https://github.com/example-org/site", Ref: "main"},
+					Environment: &model.Environment{Source: "nebi", ID: "ws-1", Name: "sales", Version: "3", Digest: envFiles.Digest()}}
+				app, err := fx.db.Apps().CreateWith(bg, model.Actor{Person: "alice"}, in, store.AppExtras{Environment: &envFiles})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if preview {
+					app, err = fx.db.Previews().Put(bg, &model.App{Namespace: fx.ns, Name: "ws-loc-pr-1", Owner: "alice", Template: "lab-loc", File: "app.py",
+						Source: app.Source, Environment: app.Environment, ParentID: app.ID, PullNumber: 1})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				var pod *corev1.Pod
+				eventually(t, "a pod that installs the environment", func() bool {
+					pod = fx.podOf(app)
+					return pod != nil && installStep(pod) != nil
+				})
+				if got := hasVolume(pod, pixienv.EnvsVolume); got != tc.want {
+					t.Fatalf("envs volume present = %v, want %v", got, tc.want)
+				}
+				if got := appMountsEnvs(pod); got != tc.want {
+					t.Fatalf("app mounts envs read-only = %v, want %v", got, tc.want)
+				}
+			})
+		}
 	}
 }

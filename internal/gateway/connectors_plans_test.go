@@ -232,3 +232,21 @@ func TestAReadTokenCannotProposeAWrite(t *testing.T) {
 		t.Fatalf("plans %+v, calls %v", list, f.fake.Calls())
 	}
 }
+
+// A connector write proposed straight to the plans API, not through /mcp,
+// is audited naming the plan it became.
+func TestAWriteProposedThroughThePlansAPINamesItsPlan(t *testing.T) {
+	t.Parallel()
+	f := newWritesFixture(t)
+	tok := f.NewToken(f.alice, `{"name":"agent","scope":"propose"}`).Token
+	body := `{"source":"mcp:agent","proposal":{"action":"connector-call","target":"fake__post","params":{"arguments":"{}"}}}`
+	w := f.Bearer("POST", "/api/plans", body, tok, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("propose: %d %s", w.Code, w.Body)
+	}
+	id := apitest.Decode[apitest.PlanJSON](t, w).ID
+	got := rows(t, f, "connector.call")
+	if len(got) != 1 || detail(t, got[0])["outcome"] != "proposed" || detail(t, got[0])["plan"] != plans.StoredID(id) {
+		t.Fatalf("connector.call rows %+v", got)
+	}
+}

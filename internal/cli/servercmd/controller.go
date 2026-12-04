@@ -15,6 +15,7 @@ import (
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/controller/jobs"
 	"github.com/nebari-dev/javo/internal/controller/workspace"
+	"github.com/nebari-dev/javo/internal/pixienv"
 	"github.com/nebari-dev/javo/internal/podspec"
 	"github.com/nebari-dev/javo/internal/sizes"
 	"github.com/nebari-dev/javo/internal/store"
@@ -154,6 +155,7 @@ func (o *controllerOptions) appReconciler(common *commonFlags, platform config.P
 		APIURL:     publicURL(platform.URLs, common.publicHost),
 		CloneImage: platform.Source.CloneImage, CloneGitConfig: platform.Source.GitConfig, RunnerImage: o.platformImage(),
 		PixiImage:  platform.Environments.PixiImage,
+		Envs:       environmentOptions(platform.Environments),
 		NebiURL:    wiring.NebiURL(platform),
 		AgentModel: aisettings.AgentModelOf(db, platform.AI),
 		Access:     wiring.JobAccess(db.People(store.IDRange{}), platform.Roles),
@@ -168,7 +170,7 @@ func (o *controllerOptions) appReconciler(common *commonFlags, platform config.P
 // caller fills in: Exec, Secrets, APIInternalURL and SecretKeys.
 func (o *controllerOptions) jobReconciler(common *commonFlags, platform config.Platform, db *store.Store, appSizes sizes.Catalog) *jobs.Reconciler {
 	return &jobs.Reconciler{
-		Store: db, RunnerImage: o.platformImage(), PixiImage: platform.Environments.PixiImage,
+		Store: db, RunnerImage: o.platformImage(), PixiImage: platform.Environments.PixiImage, Envs: environmentOptions(platform.Environments),
 		Access: wiring.JobAccess(db.People(store.IDRange{}), platform.Roles), Now: time.Now,
 		UIDMode: platform.Identity.UIDMode, Storage: wiring.StorageResolver(db, platform),
 		Sizes:  appSizes,
@@ -176,6 +178,19 @@ func (o *controllerOptions) jobReconciler(common *commonFlags, platform config.P
 		MaxTimeout: platform.Limits.JobMaxTimeout.Duration,
 		LockAgents: wiring.LockAgents(platform),
 	}
+}
+
+// environmentOptions is how pods install environments under e: on the node
+// at its size limit when e.Location says so, else in the owner's home.
+func environmentOptions(e config.EnvironmentsCfg) pixienv.Options {
+	var o pixienv.Options
+	if e.Location == config.EnvironmentsNode && e.Node.SizeLimit != nil {
+		limit := e.Node.SizeLimit.DeepCopy()
+		o.EnvsLimit = &limit
+	}
+	m := e.Mirror
+	o.Mirror = pixienv.Mirror{URL: m.URL, ConfigMap: m.TrustBundle.ConfigMap, Key: m.TrustBundle.Key}
+	return o
 }
 
 // fingerprintEvery is how often the controller looks for secret values with

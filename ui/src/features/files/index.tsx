@@ -1,4 +1,3 @@
-import { FolderOpen } from 'lucide-react'
 import { lazy, Suspense } from 'react'
 import type { FeatureModule } from '..'
 
@@ -26,5 +25,4 @@ export const filesFeature: FeatureModule = {
       ),
     },
   ],
-  nav: { to: '/files', label: 'Files', icon: FolderOpen },
 }

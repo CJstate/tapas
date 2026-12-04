@@ -12,7 +12,7 @@ import (
 func mountConnectors(api huma.API, cfg Config) {
 	a := &connectors.API{Registry: cfg.Connectors, Roles: cfg.Roles, PublicURL: cfg.MCP.PublicURL}
 	if cfg.Connectors != nil {
-		a.Vault, a.SignIn, a.Tools = cfg.ConnectorVault, cfg.ConnectorSignIn, connectorTools(cfg)
+		a.Vault, a.SignIn, a.Tools, a.Policy = cfg.ConnectorVault, cfg.ConnectorSignIn, connectorTools(cfg), cfg.ConnectorPolicy
 	}
 	a.Register(api)
 }

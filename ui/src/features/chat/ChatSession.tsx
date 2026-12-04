@@ -6,6 +6,7 @@ import { useChat } from '@ai-sdk/react'
 import { useQuery } from '@tanstack/react-query'
 import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { COPIED_MS } from '../../components/CopyButton'
 import { ExternalLink } from 'lucide-react'
 import { Link } from 'react-router'
 import type { LinkSafetyConfig, LinkSafetyModalProps } from 'streamdown'
@@ -13,7 +14,6 @@ import { getChatConversation, stopChatReply } from '../../api'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message'
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
-import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/components/ai-elements/tool'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Banner } from '../../components/Banner'
 import { Button } from '../../components/Button'
@@ -25,6 +25,7 @@ import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
+import { ToolCall } from './ToolCall'
 
 /** What the composer, which Home owns, needs from the conversation. */
 export interface ChatControls {
@@ -130,7 +131,18 @@ function outputOf(p: DynamicToolUIPart): unknown {
   return p.output
 }
 
-function Parts({ message, streaming, links }: { message: UIMessage; streaming: boolean; links: LinkSafetyConfig }) {
+function Parts({
+  message,
+  streaming,
+  links,
+  onFollowUp,
+}: {
+  message: UIMessage
+  streaming: boolean
+  links: LinkSafetyConfig
+  /** Sends what the person decided in an approval card, so pi goes on. */
+  onFollowUp: (text: string) => void
+}) {
   return (
     <>
       {message.parts.map((p, i) => {
@@ -148,27 +160,42 @@ function Parts({ message, streaming, links }: { message: UIMessage; streaming: b
             )
           case 'reasoning':
             return (
+              // Collapsed: the header says pi is thinking, or how long it thought; a click shows the reasoning.
               <Reasoning key={key} isStreaming={streaming && p.state === 'streaming'} defaultOpen={false}>
                 <ReasoningTrigger />
                 <ReasoningContent linkSafety={links}>{p.text}</ReasoningContent>
               </Reasoning>
             )
           case 'dynamic-tool':
-            return (
-              <Tool key={key}>
-                <ToolHeader type={`tool-${p.toolName}`} title={p.toolName} state={p.state} />
-                <ToolContent>
-                  <ToolInput input={p.input} />
-                  <ToolOutput output={outputOf(p)} errorText={p.state === 'output-error' ? p.errorText : undefined} />
-                </ToolContent>
-              </Tool>
-            )
+            return <ToolCall key={key} part={p} output={outputOf(p)} onFollowUp={onFollowUp} />
           default:
             // step-start, and any part the chat does not draw yet.
             return null
         }
       })}
     </>
+  )
+}
+
+/** Under a finished reply: Copy, which copies its text and says "Copied" for a moment. */
+function ReplyActions({ message }: { message: UIMessage }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), COPIED_MS)
+    return () => clearTimeout(t)
+  }, [copied])
+  const text = textOf(message)
+  if (!text) return null
+  return (
+    <div className="reply-actions">
+      <button type="button" className="reply-action" onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}>
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+      <span role="status" className="sr-only">
+        {copied ? 'Copied' : ''}
+      </span>
+    </div>
   )
 }
 
@@ -249,16 +276,17 @@ export default function ChatSession({ id, first, onControls }: Props) {
   }, [loaded, history.data, follow])
 
   // After a dropped connection: the saved conversation, and the reply if it
-  // is still streaming.
-  const reconnect = async () => {
-    clearError()
+  // is still streaming. The error stays, and with it the banner, when the
+  // saved conversation cannot be read either.
+  const reconnect = useCallback(async () => {
     // Followed here if it streams, not again by the effect above.
     followed.current = true
     const saved = await refetchHistory()
-    if (!saved.data) return
+    if (saved.isError || !saved.data) return
+    clearError()
     setMessages(saved.data.messages as UIMessage[])
     if (saved.data.replying) await follow()
-  }
+  }, [refetchHistory, clearError, setMessages, follow])
 
   // A chat app that stopped while the page was open (idle), or was
   // deleted, is started again, and the message sent once it runs.
@@ -284,7 +312,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
   const sending = useRef(false)
   const [done, setDone] = useState(0)
   useEffect(() => {
-    if (pending.length === 0 || !ready || !loaded || sending.current) return
+    if (pending.length === 0 || !ready || !loaded || sending.current || status === 'submitted' || status === 'streaming') return
     const [next, ...rest] = pending
     sending.current = true
     setPending(rest)
@@ -292,17 +320,31 @@ export default function ChatSession({ id, first, onControls }: Props) {
       sending.current = false
       setDone((n) => n + 1)
     })
-  }, [pending, ready, loaded, sendMessage, done])
+  }, [pending, ready, loaded, sendMessage, done, status])
+
+  // A dropped connection is reconnected once without asking: a proxy that
+  // cut a quiet reply, a network blip. The banner shows only when that
+  // fails too. Each message sent gets one try of its own.
+  const dropped = error !== undefined && !restarting && failureOf(error, reason).action === 'reconnect'
+  const triedReconnect = useRef(false)
+  const [reconnecting, setReconnecting] = useState(false)
+  useEffect(() => {
+    if (!dropped || triedReconnect.current) return
+    triedReconnect.current = true
+    setReconnecting(true)
+    void reconnect().finally(() => setReconnecting(false))
+  }, [dropped, reconnect])
 
   const failed = app.state.phase === 'failed'
   const streaming = status === 'submitted' || status === 'streaming'
-  const busy = streaming || restarting || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
+  const busy = streaming || restarting || reconnecting || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
 
   const controls = useRef<ChatControls>(null!)
   controls.current = {
     busy,
     streaming,
     send: (text) => {
+      triedReconnect.current = false
       setPending((p) => [...p, text])
       // A chat app that stopped since is started again when the send is refused (see above).
       if (failed) void app.ensure({ create: true })
@@ -316,13 +358,16 @@ export default function ChatSession({ id, first, onControls }: Props) {
     onControls({ ...controls.current })
   }, [busy, streaming, failed, onControls])
 
-  const failure = error && !restarting ? failureOf(error, reason) : undefined
+  const failure = error && !restarting && !reconnecting ? failureOf(error, reason) : undefined
   const act = failure && {
     follow: () => {
       clearError()
       void follow()
     },
-    reconnect: () => void reconnect(),
+    reconnect: () => {
+      setReconnecting(true)
+      void reconnect().finally(() => setReconnecting(false))
+    },
     retry: () => {
       clearError()
       void regenerate()
@@ -361,8 +406,9 @@ export default function ChatSession({ id, first, onControls }: Props) {
             .map((m) => (
               <Message key={m.id} from={m.role as 'user' | 'assistant'}>
                 <MessageContent>
-                  <Parts message={m} streaming={streaming && m === last} links={links} />
+                  <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
                 </MessageContent>
+                {m.role === 'assistant' && !(streaming && m === last) && <ReplyActions message={m} />}
               </Message>
             ))}
           {app.state.phase === 'starting' && (
@@ -381,16 +427,21 @@ export default function ChatSession({ id, first, onControls }: Props) {
                   <Link to={`/apps/${encodeURIComponent(app.state.ws.name)}`}>Open your chat app</Link>
                 </span>
               ) : (
-                <Link to="/">Start a new chat</Link>
+                <Link to="/chat">Start a new chat</Link>
               )}
             </Banner>
           )}
           {missing && (
             <Banner tone="err" title="There is no such conversation.">
-              <Link to="/">Start a new chat</Link>
+              <Link to="/chat">Start a new chat</Link>
             </Banner>
           )}
-          {history.isError && !missing && (
+          {reconnecting && (
+            <p role="status" className="muted small">
+              Reconnecting to your chat app.
+            </p>
+          )}
+          {history.isError && !missing && !failure && !reconnecting && (
             <Banner tone="err" title={problemText(history.error)}>
               <Button size="sm" disabled={history.isFetching} onClick={() => void history.refetch()}>
                 Try again

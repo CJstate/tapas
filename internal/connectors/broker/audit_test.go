@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/nebari-dev/javo/internal/actions"
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/authz"
 	"github.com/nebari-dev/javo/internal/connectors"
+	"github.com/nebari-dev/javo/internal/connectors/broker"
 	"github.com/nebari-dev/javo/internal/connectors/client"
 	"github.com/nebari-dev/javo/internal/connectors/connectorstest"
 	"github.com/nebari-dev/javo/internal/connectors/policy"
@@ -101,6 +104,16 @@ func TestEachOutcomeWritesOneRow(t *testing.T) {
 			detail: map[string]any{"tool": "echo", "outcome": "denied_token", "agent": "helper-1"}},
 		{name: "denied_authz", caller: bob, tool: "fake__echo", args: `{}`, allowed: false,
 			detail: map[string]any{"tool": "echo", "outcome": "denied_authz"}},
+		{name: "rules and revision", o: options{policy: decided{policy.Decision{Effect: policy.Allow, Rules: []string{}, Revision: "rev-1"}}}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: true,
+			detail: map[string]any{"tool": "echo", "mode": "read", "outcome": "ok", "policy": "allow", "policyRevision": "rev-1"}},
+		{name: "denying rules", o: options{policy: decided{policy.Decision{Effect: policy.Deny, Reason: "No.", Rules: []string{"A", "B"}, Revision: "rev-2"}}}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: false,
+			detail: map[string]any{"tool": "echo", "mode": "read", "outcome": "denied_policy", "policy": "deny", "policyRules": []any{"A", "B"}, "policyRevision": "rev-2"}},
+		{name: "rules asking approval of a plan", o: options{policy: decided{policy.Decision{Effect: policy.RequireApproval, Rules: []string{"Held"}, Revision: "rev-3"}}}, caller: proposing(writer()), tool: "fake__post", args: `{}`, allowed: true,
+			detail: map[string]any{"tool": "post", "mode": "write", "outcome": "proposed", "policy": "require_approval", "policyRules": []any{"Held"}, "policyRevision": "rev-3", "plan": plans.StoredID("h-1")}},
+		{name: "rules denying a plan", o: options{policy: decided{policy.Decision{Effect: policy.Deny, Reason: "No.", Rules: []string{"Never"}, Revision: "rev-4"}}}, caller: proposing(writer()), tool: "fake__post", args: `{}`, allowed: false,
+			detail: map[string]any{"tool": "post", "mode": "write", "outcome": "denied_policy", "policy": "deny", "policyRules": []any{"Never"}, "policyRevision": "rev-4"}},
+		{name: "read held for approval", o: options{policy: decidedAt{policy.PhaseRead: {Effect: policy.RequireApproval, Rules: []string{"Held reads"}, Revision: "rev-5"}}}, caller: proposing(writer()), tool: "fake__echo", args: `{}`, allowed: true,
+			detail: map[string]any{"tool": "echo", "mode": "write", "outcome": "proposed", "policy": "require_approval", "policyRules": []any{"Held reads"}, "policyRevision": "rev-5", "plan": plans.StoredID("h-1")}},
 		{name: "denied_policy", o: options{policy: denyAll{&seen}}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: false,
 			detail: map[string]any{"tool": "echo", "mode": "read", "outcome": "denied_policy", "policy": "deny"}},
 		{name: "not_connected", o: options{tokens: connectorstest.StaticToken("")}, caller: alice(), tool: "fake__echo", args: `{}`, allowed: true,
@@ -118,7 +131,12 @@ func TestEachOutcomeWritesOneRow(t *testing.T) {
 			if c.Propose != nil {
 				c.Propose = planWith(f)
 			}
-			call(t, f, c, tc.tool, tc.args)
+			res := call(t, f, c, tc.tool, tc.args)
+			// A policy denial is marked in every phase, and only a denial is.
+			m, _ := res.StructuredContent.(map[string]any)
+			if denied := tc.detail["outcome"] == "denied_policy"; denied != (m["outcome"] == broker.DeniedOutcome) || denied && m["message"] != text(t, res) {
+				t.Errorf("structured content %#v", res.StructuredContent)
+			}
 			rows := callRows(t, f.db)
 			if len(rows) != 1 {
 				t.Fatalf("%d rows: %+v", len(rows), rows)
@@ -142,11 +160,26 @@ func TestEachOutcomeWritesOneRow(t *testing.T) {
 			if err := json.Unmarshal(r.Detail, &got); err != nil {
 				t.Fatal(err)
 			}
-			if !maps.Equal(got, want) {
+			if !reflect.DeepEqual(got, want) {
 				t.Errorf("detail\n got %v\nwant %v", got, want)
 			}
 		})
 	}
+}
+
+// decided answers d to every call.
+type decided struct{ d policy.Decision }
+
+func (c decided) Check(context.Context, policy.Input) (policy.Decision, error) { return c.d, nil }
+
+// decidedAt answers the decision of a call's phase, and allow in the others.
+type decidedAt map[policy.Phase]policy.Decision
+
+func (c decidedAt) Check(_ context.Context, in policy.Input) (policy.Decision, error) {
+	if d, ok := c[in.Phase]; ok {
+		return d, nil
+	}
+	return policy.Decision{Effect: policy.Allow}, nil
 }
 
 // Listing tools records nothing.
@@ -178,5 +211,25 @@ func TestAFailedAuditWithholdsTheResult(t *testing.T) {
 	b, _ := json.Marshal(res)
 	if strings.Contains(string(b), "secret-payload") {
 		t.Fatalf("result leaked: %s", b)
+	}
+}
+
+// A call planned but not stored as a plan (the plans route refused after
+// the checks passed) is audited as failed, never as proposed.
+func TestAPlanNotStoredIsNotAuditedAsProposed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, options{})
+	c := writer()
+	c.Propose = func(ctx context.Context, p actions.Proposal) (connectors.Proposed, error) {
+		if _, err := as(f, writer()).Plan(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		return connectors.Proposed{}, &connectors.ProposalRefused{Text: "Could not store the plan."}
+	}
+	call(t, f, c, "fake__post", `{}`)
+	rows := callRows(t, f.db)
+	var d map[string]any
+	if len(rows) != 1 || json.Unmarshal(rows[0].Detail, &d) != nil || d["outcome"] != "tool_error" || d["plan"] != nil {
+		t.Fatalf("rows %+v", rows)
 	}
 }

@@ -15,7 +15,7 @@ import (
 )
 
 // LabelEnds marks a volume that ends with its workload (an empty folder,
-// secret files): Teardown removes those and never a person's storage.
+// secret files): Prepare and Teardown remove those and never a person's storage.
 const LabelEnds = "javo.ends-with-workload"
 
 // secretMegabytes is how much the secret files of one volume may hold.
@@ -42,6 +42,13 @@ func Own(ctx context.Context, c *Client, s workload.Spec, image, volume string, 
 // Docker's local volumes have no size limit on most storage drivers, so
 // Volume.Limit and Spec.DiskMax are not enforced here.
 func Prepare(ctx context.Context, c *Client, s workload.Spec, image string) error {
+	// The volumes an earlier sandbox of s left go first, as Ground removes
+	// its containers: Tapas restarted while s ran, or its teardown failed.
+	// They start empty, as a Pod's emptyDir does; a step that copies into
+	// one (pod-files) refuses files that are there already.
+	if err := removeEnding(ctx, c, s.Ref); err != nil {
+		return err
+	}
 	labels := Labels(s.Ref)
 	labels[LabelEnds] = "true"
 	for _, v := range s.Volumes {
@@ -260,8 +267,18 @@ func Teardown(ctx context.Context, c *Client, ref workload.Ref, gateway string) 
 		errs = append(errs, c.ContainerRemove(ctx, have.ID))
 	}
 	errs = append(errs, Release(ctx, c, ref, gateway))
+	errs = append(errs, removeEnding(ctx, c, ref))
+	return errors.Join(errs...)
+}
+
+// removeEnding removes the volumes of the workload ref that end with it
+// (LabelEnds). A person's storage does not carry the label and stays.
+func removeEnding(ctx context.Context, c *Client, ref workload.Ref) error {
 	volumes, err := c.VolumeList(ctx, append(Selector(ref), LabelEnds+"=true")...)
-	errs = append(errs, err)
+	if err != nil {
+		return err
+	}
+	var errs []error
 	for _, v := range volumes {
 		errs = append(errs, c.VolumeRemove(ctx, v.Name))
 	}

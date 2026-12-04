@@ -27,6 +27,11 @@ const (
 	urlParam       = "url"
 )
 
+// agentParam is the proposal's parameter that records the agent that
+// proposed the call (policy.Agent as JSON), so the policy is told of it
+// again when the owner's approval applies the call.
+const agentParam = "agent"
+
 // Action is the connector-call catalog action (D18): planning a write
 // repeats the call's checks and asks the policy, and applying an approved
 // one checks again and forwards exactly the stored arguments once.
@@ -71,22 +76,50 @@ func (a *CallAction) Plan(ctx context.Context, p actions.Proposal) (actions.Plan
 			res = errorResult(c, outcomeToolError, reasons.Msg(reasons.MsgConnectorArgumentsInvalid))
 		}
 	}
-	if r, ok := ctx.Value(planReportKey{}).(*planReport); ok {
-		r.outcome, r.policy = c.outcome, c.policy
+	if res == nil {
+		c.outcome = outcomeProposed
+	}
+	// Asked through the plans API, not through /mcp (where propose writes
+	// the row), the row is the decision's only record: no plan is made
+	// without it.
+	switch r, ok := ctx.Value(planReportKey{}).(*planReport); {
+	case ok:
+		r.outcome, r.decision = c.outcome, c.decision
+	case res == nil && plans.WhenStored(ctx, a.auditStored(ctx, c)):
+		// Audited once the plan is stored, naming it.
+	case a.b.appendRow(ctx, c) != nil:
+		return actions.Planned{}, &Refusal{Kind: RefusedUnavailable, Message: serverError}
 	}
 	if res != nil {
 		return actions.Planned{}, refusal(c, res)
 	}
 	var args bytes.Buffer
-	_ = json.Compact(&args, c.args) // checked by resolve
+	_ = json.Compact(&args, c.args)             // checked by resolve
+	agent, _ := json.Marshal(agentOf(c.caller)) // strings and a bool: cannot fail
 	return actions.Planned{
 		Proposal: actions.Proposal{
 			Action: actions.ConnectorCall, Target: p.Target, Owner: c.caller.Principal.ID,
-			Params: map[string]string{argumentsParam: args.String(), connectorParam: c.conn.ID, urlParam: c.conn.URL},
+			Params: map[string]string{argumentsParam: args.String(), connectorParam: c.conn.ID, urlParam: c.conn.URL, agentParam: string(agent)},
 		},
 		TargetName: c.conn.Name, Summary: c.conn.Name + ": " + c.tool, Changes: changes,
 		Destructive: destructive(c.mode, c.listed),
 	}, nil
+}
+
+// auditStored writes c's row once its plan has been stored, naming the
+// plan, or as failed when it was not stored.
+func (a *CallAction) auditStored(ctx context.Context, c *call) func(id string, err error) error {
+	return func(id string, err error) error {
+		if err != nil {
+			c.outcome = outcomeUpstreamError
+		} else {
+			c.plan = id
+		}
+		if a.b.appendRow(ctx, c) != nil {
+			return &Refusal{Kind: RefusedUnavailable, Message: serverError}
+		}
+		return nil
+	}
 }
 
 // Apply makes the approved call p for its owner: the checks again, the
@@ -119,7 +152,7 @@ func (a *CallAction) Apply(ctx context.Context, p actions.Proposal) error {
 func (a *CallAction) newCall(ctx context.Context, ph phase, p actions.Proposal) *call {
 	return &call{
 		phase: ph, caller: a.callerOf(ctx), name: p.Target, args: json.RawMessage(p.Params[argumentsParam]), started: a.b.c.Now(),
-		approved: approvedConnector{ID: p.Params[connectorParam], URL: p.Params[urlParam]},
+		approved: approvedConnector{ID: p.Params[connectorParam], URL: p.Params[urlParam]}, proposer: p.Params[agentParam],
 	}
 }
 

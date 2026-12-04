@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -220,7 +222,64 @@ type EnvironmentsCfg struct {
 	// an environment installs it with this image. Templates with an
 	// environment run in it too.
 	PixiImage string `json:"pixiImage,omitempty"`
+	// Location is where installed environments live: home (the owner's home
+	// volume, the default) or node (a volume on the node the pod runs on).
+	// Kubernetes only.
+	Location string `json:"location,omitempty"`
+	// Node holds the settings of location node.
+	Node NodeEnvironments `json:"node,omitempty"`
+	// Mirror is the cluster's package mirror: pods install through it, with
+	// conda-forge as pixi's second channel. Kubernetes only.
+	Mirror EnvironmentMirror `json:"mirror,omitempty"`
 }
+
+// Where environments live.
+const (
+	EnvironmentsHome = "home"
+	EnvironmentsNode = "node"
+)
+
+// DefaultEnvsSize is the node-local environments volume's size when
+// environments.node.sizeLimit is not set.
+const DefaultEnvsSize = "8Gi"
+
+// NodeEnvironments is the settings of environments.location node.
+type NodeEnvironments struct {
+	// SizeLimit bounds the environments volume of each pod. It counts inside
+	// storage.scratch.diskLimit. Default 8Gi, filled in only for node.
+	SizeLimit *resource.Quantity `json:"sizeLimit,omitempty"`
+}
+
+// Defaults of the mirror's trust bundle, filled in only when a mirror url is
+// set.
+const (
+	DefaultTrustBundleConfigMap = "nebari-trust-bundle"
+	DefaultTrustBundleKey       = "ca-certificates.crt"
+)
+
+// EnvironmentMirror is the settings of the package mirror. With no URL there
+// is no mirror and pods install from conda-forge directly.
+type EnvironmentMirror struct {
+	// URL is the mirror's address, with scheme oci or https, such as
+	// oci://mirror.oci-mirror.svc/channel-mirrors/conda-forge.
+	URL string `json:"url,omitempty"`
+	// TrustBundle names the ConfigMap key holding the CA certificates that
+	// vouch for the mirror. Pods mount it when the ConfigMap exists; without
+	// it they install without the bundle and pixi falls back to conda-forge.
+	TrustBundle TrustBundle `json:"trustBundle,omitempty"`
+}
+
+// TrustBundle is a ConfigMap key holding a CA bundle. Defaults to
+// nebari-trust-bundle and ca-certificates.crt, filled in only with a mirror
+// url.
+type TrustBundle struct {
+	ConfigMap string `json:"configMap,omitempty"`
+	Key       string `json:"key,omitempty"`
+}
+
+// trustKeyRe is the charset of a ConfigMap key. The key is baked into a shell
+// script, so nothing else may reach it.
+var trustKeyRe = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)
 
 // ThumbnailsCfg configures pictures on app cards. While Enabled is false the
 // picture routes are not served, app views carry no thumbnail and the cards
@@ -362,6 +421,16 @@ type ConnectorsCfg struct {
 	// reached at over plain http and at a private address: in-cluster MCP
 	// servers. Every other connector address must be https and public.
 	InternalHosts []string `json:"internalHosts,omitempty"`
+	// Policy is the rules every connector call is checked against.
+	Policy ConnectorPolicyCfg `json:"policy"`
+}
+
+// ConnectorPolicyCfg says where the connector policy's rules are.
+type ConnectorPolicyCfg struct {
+	// RulesDir is an absolute directory of Rego files (a ConfigMap mount in
+	// the chart), read again when it changes. Required with connectors on:
+	// with no rules loaded every connector call is denied.
+	RulesDir string `json:"rulesDir,omitempty"`
 }
 
 // ChatCfg configures the chat with pi that Home opens on. On by default:
@@ -370,10 +439,17 @@ type ConnectorsCfg struct {
 // other /api/chat route answers 404.
 type ChatCfg struct {
 	Enabled *bool `json:"enabled,omitempty"`
+	// StartOnHome starts a person's stopped chat app in the background when
+	// they open Home, so pi is ready before their first message. It never
+	// creates one. On by default; false waits for the first message.
+	StartOnHome *bool `json:"startOnHome,omitempty"`
 }
 
 // IsEnabled reports whether chat is on.
 func (c ChatCfg) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// StartsOnHome reports whether Home starts a stopped chat app.
+func (c ChatCfg) StartsOnHome() bool { return c.StartOnHome == nil || *c.StartOnHome }
 
 // AgentsCfg configures coding-agent apps (templates of category agents).
 type AgentsCfg struct {
@@ -840,12 +916,33 @@ func Parse(name string, data []byte) (Platform, error) {
 		return p, fmt.Errorf("decode %s: %w", name, errors.Join(strict...))
 	}
 	// What is set is only known before the defaults fill the rest in.
-	misplaced := p.misplaced()
+	misplaced := errors.Join(p.misplaced(), p.mirrorTrustWithoutURL(), p.nodeWithoutLocation())
 	p.applyDefaults()
 	if err := errors.Join(misplaced, p.Validate()); err != nil {
 		return p, fmt.Errorf("%s: %w", name, err)
 	}
 	return p, nil
+}
+
+// mirrorTrustWithoutURL is an error when a trust bundle is set and no mirror
+// url is. It reads the file as written, before any default is filled in.
+func (p Platform) mirrorTrustWithoutURL() error {
+	m := p.Environments.Mirror
+	if m.URL == "" && m.TrustBundle != (TrustBundle{}) {
+		return errors.New("environments.mirror.trustBundle: is set without environments.mirror.url, so it means nothing")
+	}
+	return nil
+}
+
+// nodeWithoutLocation is an error when environments.node is set and the
+// location is not node. It reads the file as written, before the location
+// defaults to home.
+func (p Platform) nodeWithoutLocation() error {
+	e := p.Environments
+	if e.Location != EnvironmentsNode && e.Node != (NodeEnvironments{}) {
+		return errors.New("environments.node: is set but environments.location is not node, so it means nothing")
+	}
+	return nil
 }
 
 func (p *Platform) applyDefaults() {
@@ -868,6 +965,15 @@ func (p *Platform) applyDefaults() {
 		p.Identity.GIDRange.First, p.Identity.GIDRange.Last = 200000, 299999
 	}
 	p.Storage.applyDefaults()
+	setStr(&p.Environments.Location, EnvironmentsHome)
+	if p.Environments.Location == EnvironmentsNode && p.Environments.Node.SizeLimit == nil {
+		v := resource.MustParse(DefaultEnvsSize)
+		p.Environments.Node.SizeLimit = &v
+	}
+	if m := &p.Environments.Mirror; m.URL != "" {
+		setStr(&m.TrustBundle.ConfigMap, DefaultTrustBundleConfigMap)
+		setStr(&m.TrustBundle.Key, DefaultTrustBundleKey)
+	}
 	p.Branding.applyDefaults()
 	p.Limits.applyDefaults()
 	if p.Backup.S3 != nil {
@@ -976,6 +1082,9 @@ func (p Platform) Validate() error {
 	}
 	if p.Connectors.Enabled && !p.MCP.Enabled {
 		bad("connectors", "enabled needs mcp.enabled: agents reach connectors only through the MCP endpoint")
+	}
+	if p.Connectors.Enabled && !filepath.IsAbs(p.Connectors.Policy.RulesDir) {
+		bad("connectors.policy.rulesDir", "%q is not an absolute directory: connectors need the rules every call is checked against", p.Connectors.Policy.RulesDir)
 	}
 	for i, h := range p.Connectors.InternalHosts {
 		if h == "" || strings.ContainsAny(h, ":/@?# \t") {
@@ -1086,6 +1195,34 @@ func (p Platform) Validate() error {
 	if err := spec.Validate(); err != nil {
 		errs = append(errs, err)
 	}
+	switch p.Environments.Location {
+	case EnvironmentsHome:
+	case EnvironmentsNode:
+		size := p.Environments.Node.SizeLimit
+		if size == nil || size.Sign() <= 0 {
+			bad("environments.node.sizeLimit", "must be positive")
+		} else if sc := spec.Scratch; sc.SizeLimit != nil && sc.TmpSizeLimit != nil && sc.DiskLimit != nil {
+			need := sc.SizeLimit.DeepCopy()
+			need.Add(*sc.TmpSizeLimit)
+			need.Add(*size)
+			if sc.DiskLimit.Cmp(need) < 0 {
+				bad("storage.scratch.diskLimit", "%s is less than sizeLimit plus tmpSizeLimit plus environments.node.sizeLimit (%s)", sc.DiskLimit.String(), need.String())
+			}
+		}
+	default:
+		bad("environments.location", "%q is not home or node", p.Environments.Location)
+	}
+	if m := p.Environments.Mirror; m.URL != "" {
+		if err := validMirrorURL(m.URL); err != nil {
+			bad("environments.mirror.url", "%v", err)
+		}
+		if errs := validation.IsDNS1123Subdomain(m.TrustBundle.ConfigMap); len(errs) > 0 {
+			bad("environments.mirror.trustBundle.configMap", "%q is not a ConfigMap name: %s", m.TrustBundle.ConfigMap, strings.Join(errs, "; "))
+		}
+		if !trustKeyRe.MatchString(m.TrustBundle.Key) {
+			bad("environments.mirror.trustBundle.key", "%q must be a ConfigMap key: letters, digits, '-', '_' or '.'", m.TrustBundle.Key)
+		}
+	}
 	if d := p.Source.Previews.PollInterval.Duration; d < MinPreviewPoll {
 		bad("source.previews.pollInterval", "%s is below the minimum %s", d, MinPreviewPoll)
 	}
@@ -1136,4 +1273,30 @@ func (u URLs) URLScheme() string {
 		return "https"
 	}
 	return u.Scheme
+}
+
+// validMirrorURL is an error unless raw is an oci or https url with a host,
+// no user name or password, and no whitespace, quotes or control characters
+// (it ends up in the environment and in pixi's TOML config). The message
+// never repeats the address: it may hold a password.
+func validMirrorURL(raw string) error {
+	for _, r := range raw {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("\"'`", r) {
+			return errors.New("has a space, quote or control character")
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("is not a url")
+	}
+	if u.Scheme != "oci" && u.Scheme != "https" {
+		return errors.New("must start with oci:// or https://")
+	}
+	if u.Host == "" {
+		return errors.New("has no host")
+	}
+	if u.User != nil {
+		return errors.New("must not have a user name or password")
+	}
+	return nil
 }

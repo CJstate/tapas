@@ -68,9 +68,9 @@ const askSsh = [...tickSales, click('button[role=switch]', 'Show hidden files an
 
 // Each page, and for some the clicks that open the state to look at.
 const PAGES = [
-  { path: '/', name: 'Home, the chat, with no model' },
-  { path: '/?model=on', name: 'Home, the chat, empty' },
-  { path: '/chat/11111111-2222-4333-8444-555555555555?model=on', name: 'a conversation with reasoning, a tool call, code and a table' },
+  { path: '/?model=off', name: 'Home, the chat, with no model' },
+  { path: '/', name: 'Home, the chat, empty' },
+  { path: '/chat/11111111-2222-4333-8444-555555555555', name: 'a conversation with reasoning, a tool call, code and a table' },
   { path: '/apps?chat=off', name: 'Apps, where Home goes when chat is off' },
   { path: '/apps' },
   { path: '/apps/plots' },
@@ -161,6 +161,10 @@ const PAGES = [
   { path: '/settings/connections/callback/slack?state=s-1&error=access_denied', name: 'sign-in refused by the vendor' },
   { path: '/settings/connectors?admin=1' },
   { path: '/settings/connectors?admin=1', name: 'connector form with tools refreshed', act: [`document.querySelector('button[aria-label="Edit Slack"]')?.click()`, 'new Promise((r) => setTimeout(r, 300))', click('button', 'Refresh tools'), 'new Promise((r) => setTimeout(r, 300))'] },
+  { path: '/settings/policies?admin=1' },
+  { path: '/settings/policies?admin=1&policies=broken', name: 'rules that did not load' },
+  { path: '/settings/policies/greenhouse.rego%3A6?admin=1', name: 'a rule as a flow' },
+  { path: '/settings/policies/greenhouse.rego%3A6?admin=1', name: 'a call traced through a rule', act: [`(() => { const set = (l, v) => { const i = [...document.querySelectorAll('label')].find((x) => x.textContent === l)?.control; if (i) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v); i.dispatchEvent(new Event('input', { bubbles: true })) } }; set('Tool', 'list_candidates') })()`, click('button', 'Trace the call'), 'new Promise((r) => setTimeout(r, 2500))'] },
   { path: '/settings/apps' },
   { path: '/settings/apps', name: 'admin stop confirmation', act: [click('button', 'Stop')] },
   { path: '/settings/usage' },

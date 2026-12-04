@@ -56,6 +56,9 @@ type API struct {
 	// Off is chat turned off (chat.enabled false): the status says so and
 	// every other route answers 404.
 	Off bool
+	// StartOnHome is chat.startOnHome: the status tells the UI to start a
+	// stopped chat app when Home opens.
+	StartOnHome bool
 	// Roles binds groups to roles, for whether a person may use a chat
 	// template.
 	Roles config.Roles
@@ -79,12 +82,16 @@ type API struct {
 
 // ChatStatus is whether the person may chat, and the state of their chat
 // app. The UI opens Home on the chat when Enabled, and creates or starts
-// the app on the first message.
+// the app on the first message. With StartOnHome, Home starts a stopped
+// app in the background, and the composer makes it ready on focus.
 type ChatStatus struct {
 	Enabled bool `json:"enabled" doc:"Chat is on and the person may use a chat template"`
 	// Template is the chat template to create the person's chat app from;
 	// empty when Enabled is false.
 	Template string `json:"template,omitempty"`
+	// StartOnHome is set when Home starts a stopped chat app in the
+	// background (chat.startOnHome); false when Enabled is false.
+	StartOnHome bool `json:"startOnHome,omitempty" doc:"Home starts your stopped chat app in the background"`
 	// App is the person's chat app, the running one first; absent when they
 	// have none.
 	App *ChatAppState `json:"app,omitempty"`
@@ -253,6 +260,13 @@ func (a *API) Register(api huma.API) {
 		Description: "Pi stops, and the reply's stream ends with its finish. Nothing streaming is not an error.",
 		Errors:      []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
 	}, a.stop)
+	huma.Register(api, huma.Operation{
+		OperationID: "deleteChatConversation", Method: http.MethodDelete, Path: Route + "/conversations/{id}",
+		Summary: "Delete a conversation", Tags: tags, DefaultStatus: http.StatusNoContent,
+		Description: "Pi stops for it and its saved session is removed from your chat app; it cannot be brought back. " +
+			"A conversation pi is replying in is refused (409): stop the reply first. Your chat app must run.",
+		Errors: []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway},
+	}, a.remove)
 }
 
 // chatProblem is a chat problem whose reason is its message code
@@ -363,7 +377,7 @@ func (a *API) status(ctx context.Context, _ *struct{}) (*statusOutput, error) {
 	for i := range tpls {
 		t := &tpls[i]
 		if t.Spec.Kind == Kind && authz.Decide(u, roles, authz.ActUseTemplate, authz.Object{Template: t}).Allowed {
-			out.Body.Enabled, out.Body.Template = true, t.Name
+			out.Body.Enabled, out.Body.Template, out.Body.StartOnHome = true, t.Name, a.StartOnHome
 			break
 		}
 	}
@@ -409,6 +423,12 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 		return resp, nil
 	}
 	defer resp.Body.Close()
+	// A chat app started before an update of Tapas runs the bridge it was
+	// started with, which has no route a newer gateway may call (deleting a
+	// conversation): a restart brings the new one.
+	if resp.StatusCode == http.StatusMethodNotAllowed {
+		return nil, chatProblem(http.StatusConflict, reasons.MsgChatAppOutdated)
+	}
 	var e chatbridge.Error
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
 	switch e.Code {
@@ -505,6 +525,21 @@ func (a *API) stop(ctx context.Context, in *idInput) (*struct{}, error) {
 		return nil, err
 	}
 	resp, err := a.call(ctx, t, http.MethodPost, "/v1/conversations/"+in.ID+"/stop", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body.Close()
+	return nil, nil
+}
+
+func (a *API) remove(ctx context.Context, in *idInput) (*struct{}, error) {
+	ctx, cancel := context.WithTimeout(ctx, callWait)
+	defer cancel()
+	t, err := a.chatApp(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.call(ctx, t, http.MethodDelete, "/v1/conversations/"+in.ID, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -644,10 +679,19 @@ func (a *API) replying(ctx context.Context, t target) (int, error) {
 	return r.Replying, nil
 }
 
+// keepalive is how often a comment is sent while the chat app sends
+// nothing, as when pi thinks or runs a long tool. Proxies in front of the
+// gateway (a load balancer, an ingress) close a connection that is quiet
+// for a minute or so, and the browser then shows the reply as dropped.
+// The AI SDK's stream reader skips comments.
+var keepalive = 15 * time.Second
+
 // relay passes a reply's stream from the chat app on to w, one known chunk
-// at a time. A stream that breaks off is ended with an error and a finish,
-// so the browser does not wait. It reports whether the browser got the
-// reply to its end: false when it left first, or the stream broke off.
+// at a time, with a comment whenever it has been quiet for keepalive. A
+// stream that breaks off is ended with an error and a finish, so the
+// browser does not wait. It reports whether the browser got the reply to
+// its end: false when it left first, or the stream broke off. The caller
+// closes from once relay returns, which ends the read below.
 func relay(w io.Writer, from io.Reader) bool {
 	flush := func() {
 		if f, ok := w.(http.Flusher); ok {
@@ -665,14 +709,47 @@ func relay(w io.Writer, from io.Reader) bool {
 		flush()
 		return true
 	}
-	r := bufio.NewReaderSize(from, 64<<10)
+
+	type event struct {
+		data string
+		err  error
+	}
+	events := make(chan event)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		r := bufio.NewReaderSize(from, 64<<10)
+		for {
+			data, err := readEvent(r)
+			select {
+			case events <- event{data, err}:
+			case <-stop:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	quiet := time.NewTicker(keepalive)
+	defer quiet.Stop()
 	finished := false
 	for {
-		data, err := readEvent(r)
-		if err != nil {
+		var e event
+		select {
+		case e = <-events:
+		case <-quiet.C:
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return false
+			}
+			flush()
+			continue
+		}
+		if e.err != nil {
 			break
 		}
-		if data == "[DONE]" {
+		if e.data == "[DONE]" {
 			if !finished {
 				break
 			}
@@ -681,7 +758,7 @@ func relay(w io.Writer, from io.Reader) bool {
 			return err == nil
 		}
 		var c map[string]any
-		if json.Unmarshal([]byte(data), &c) != nil {
+		if json.Unmarshal([]byte(e.data), &c) != nil {
 			continue
 		}
 		typ, _ := c["type"].(string)
@@ -695,6 +772,7 @@ func relay(w io.Writer, from io.Reader) bool {
 		if !emit(c) {
 			return false
 		}
+		quiet.Reset(keepalive)
 		if typ == "finish" {
 			finished = true
 		}

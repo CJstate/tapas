@@ -28,6 +28,7 @@ import (
 	"github.com/nebari-dev/javo/internal/backup/restic"
 	"github.com/nebari-dev/javo/internal/buildinfo"
 	"github.com/nebari-dev/javo/internal/config"
+	"github.com/nebari-dev/javo/internal/connectors/policy"
 	connreg "github.com/nebari-dev/javo/internal/connectors/registry"
 	"github.com/nebari-dev/javo/internal/connectors/vault"
 	"github.com/nebari-dev/javo/internal/controller/jobs"
@@ -239,6 +240,9 @@ type ConnectorParts struct {
 	Registry *connreg.Registry
 	Vault    *vault.Vault
 	SignIn   gwconnectors.SignIn
+	// Policy decides every connector call by the rules in
+	// connectors.policy.rulesDir, kept loaded until ctx ends.
+	Policy policy.Checker
 }
 
 // Connectors builds the connector parts, sealed with the gateway's
@@ -246,8 +250,8 @@ type ConnectorParts struct {
 // whether that key survives a restart (read from a Secret or a file): one
 // made at start would lose every stored client secret and token on the
 // next one, so connectors are refused with it. publicURL is the base of
-// the OAuth redirect address.
-func Connectors(c config.ConnectorsCfg, db *store.Store, seal tink.AEAD, lasting bool, publicURL string) (ConnectorParts, error) {
+// the OAuth redirect address. The rules are watched until ctx ends.
+func Connectors(ctx context.Context, c config.ConnectorsCfg, db *store.Store, seal tink.AEAD, lasting bool, publicURL string) (ConnectorParts, error) {
 	if !c.Enabled {
 		return ConnectorParts{}, nil
 	}
@@ -263,6 +267,7 @@ func Connectors(c config.ConnectorsCfg, db *store.Store, seal tink.AEAD, lasting
 	p.SignIn, oauth = signIn(c, db, seal, clients, publicURL)
 	p.Vault = vault.New(vault.Config{DB: db, Seal: seal, OAuth: oauth})
 	p.Registry = connreg.New(connreg.Config{DB: db, Seal: seal, InternalHosts: c.InternalHosts, Connections: p.Vault})
+	p.Policy = connectorPolicy(ctx, c.Policy)
 	return p, nil
 }
 

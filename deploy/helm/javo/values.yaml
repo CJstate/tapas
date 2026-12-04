@@ -450,7 +450,7 @@ tolerations: []
 
 # White-label look of the UI, shown to everyone, signed in or not (the sign-in
 # page too). Display only: Kubernetes object names, labels, cookies and env
-# vars stay javo. Empty keeps the built-in Tapas name, mark, favicon and accent.
+# vars stay javo. Empty keeps the built-in name (Powershift | Intelligence Hub) and the Tapas mark, favicon and accent.
 # Each image takes ONE of:
 #   url: an https address the browser loads the image from (the UI's
 #        Content-Security-Policy then allows images from that host);
@@ -461,7 +461,7 @@ tolerations: []
 # refuses to start on a file that is not one of those image types. An SVG is
 # served with a Content-Security-Policy that stops it from running script.
 branding:
-  name: "" # product name in the sidebar, sign-in page and tab title; default Tapas
+  name: "" # product name in the sidebar, sign-in page and tab title; default "Powershift | Intelligence Hub"
   accent: "" # "#rrggbb" or "#rgb", the accent of both themes; default the built-in blue
   logo:
     # Top left of the sidebar and on the sign-in page, drawn 30px high.
@@ -469,6 +469,22 @@ branding:
     # The dark theme's logo; empty uses light there too.
     dark: {url: "", svg: "", base64: ""}
   favicon: {url: "", svg: "", base64: ""}
+
+# The Rego rules every connector call is checked against (see
+# site/src/content/docs/admin/connector-policy.md). Needed with
+# config.connectors.enabled: set exactly one of configMap and rules, or the
+# chart refuses to render (without rules every connector call would be
+# denied). Both are ignored with connectors off. The gateway mounts the
+# ConfigMap whole at /etc/javo-policy (config.connectors.policy.rulesDir,
+# unless you set that) and reads it again every 10 seconds, so a change to
+# the rules needs no restart.
+connectorPolicy:
+  # An existing ConfigMap in the release namespace whose keys are .rego
+  # files, such as one ArgoCD syncs from a GitOps repository.
+  configMap: ""
+  # File name to Rego source, rendered into ConfigMap javo-connector-policy,
+  # e.g. --set-file 'connectorPolicy.rules.greenhouse\.rego=greenhouse.rego'.
+  rules: {}
 
 # Platform config, rendered into ConfigMap javo-config and read by both the
 # controller and the gateway (see internal/config for every key).
@@ -762,6 +778,11 @@ config:
   # page.
   chat:
     enabled: true
+    # Opening Home starts a person's stopped chat app in the background, so
+    # pi is ready before their first message and their conversations list.
+    # It never creates one. Idle stop stops it again when unused. False
+    # waits for the first message, for large or tight clusters.
+    startOnHome: true
   # Proposed changes wait this long for approval.
   plans:
     ttl: 10m
@@ -786,6 +807,38 @@ config:
   # from there) on a first start.
   environments:
     pixiImage: ghcr.io/prefix-dev/pixi:0.83.0-trixie-slim@sha256:e68dfe75f1cc276c65163a4bea38d964b5bf59fd7966bf9a433ee0498b095a95
+    # Where environments are installed (Kubernetes only): home (default) keeps
+    # them in the owner's home volume, so they survive restarts and are
+    # installed once. node puts them on a volume on the node the pod runs on:
+    # that is local disk (fast, and no load on the home volume), but the
+    # environment is installed again at every start. The node volume has its
+    # own limit, node.sizeLimit (default 8Gi), which counts inside
+    # storage.scratch.diskLimit: diskLimit must hold scratch.sizeLimit plus
+    # scratch.tmpSizeLimit plus node.sizeLimit, or the controller refuses to
+    # start. Both keys are refused with executor docker or process.
+    # location: home
+    # node:
+    #   sizeLimit: 8Gi
+    # A package mirror: pods install their pixi environments through it
+    # instead of reaching conda.anaconda.org. url is oci:// or https://. The
+    # rendered pixi config lists the mirror first and conda-forge second, so
+    # when the mirror is down pixi warns and falls back to conda-forge. The
+    # mirror's namespace must be in networkPolicy.egress.allowNamespaces, or
+    # pods cannot reach it, and the mirror chart's callers value must list
+    # every namespace Tapas runs apps and jobs in. Known limit: a package
+    # missing upstream answers 500 and falls back to conda-forge, but a build
+    # the mirror has not copied yet (a late version of an existing package)
+    # answers 404, and pixi does not fall back on a 404. The trust bundle is
+    # the ConfigMap key with the CAs that vouch for the mirror (defaults
+    # shown). It replaces the pod's default CA list, so it must also hold the
+    # public CAs (Nebari's nebari-trust-bundle does). A pod starts without it
+    # when the ConfigMap is missing. All of it is refused with executor docker
+    # or process.
+    # mirror:
+    #   url: oci://mirror-nebari-oci-mirror.oci-mirror.svc/channel-mirrors/conda-forge
+    #   trustBundle:
+    #     configMap: nebari-trust-bundle
+    #     key: ca-certificates.crt
 
 # The Secret holding the model API key (used only with config.ai.enabled). A
 # key a platform admin saves in Settings > AI is used in its place.

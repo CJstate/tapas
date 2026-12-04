@@ -602,3 +602,26 @@ func TestOnlyTheOwnerSharesAnAppWithMorePeople(t *testing.T) {
 		t.Fatalf("stored %+v", got)
 	}
 }
+
+// The owner's list says when each app was last used, so Home can show the
+// most recent first; an app nobody opened yet has no such time.
+func TestOwnAppCarriesWhenItWasLastUsed(t *testing.T) {
+	t.Parallel()
+	f := apitest.NewSharingFixture(t, apitest.Options{Urls: apitest.SeparateHosts})
+	alice := f.Session(apitest.AliceID)
+	type used struct {
+		Items []struct{ LastActiveAt *time.Time }
+	}
+	before := apitest.Decode[used](t, f.Do("GET", "/api/workspaces", "", alice))
+	if len(before.Items) != 1 || before.Items[0].LastActiveAt != nil {
+		t.Fatalf("before any use: %+v", before.Items)
+	}
+	seen := time.Date(2026, 12, 3, 9, 30, 0, 0, time.UTC)
+	if err := f.Db.Apps().NoteActivity(context.Background(), map[string]time.Time{f.Apps()[0].ID: seen}); err != nil {
+		t.Fatal(err)
+	}
+	after := apitest.Decode[used](t, f.Do("GET", "/api/workspaces", "", alice))
+	if got := after.Items[0].LastActiveAt; got == nil || !got.Equal(seen) {
+		t.Fatalf("lastActiveAt = %v, want %v", got, seen)
+	}
+}

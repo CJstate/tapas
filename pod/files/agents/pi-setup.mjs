@@ -8,8 +8,9 @@
 //                             first prompt (JAVO_AGENT_PROMPT), 1 after
 //
 // It writes pi's models.json, settings.json (pi 1.4.0, docs/models.md and
-// docs/settings.md) and APPEND_SYSTEM.md (see ownAppendSystem) in the agent
-// folder ($PI_CODING_AGENT_DIR, default ~/.pi/agent). The javo provider in
+// docs/settings.md), APPEND_SYSTEM.md (see ownAppendSystem) and, behind the
+// helper, the tapas server in mcp.json (see ownMcp) in the agent folder
+// ($PI_CODING_AGENT_DIR, default ~/.pi/agent). The javo provider in
 // models.json is always pi-setup's: it is rewritten on every start, so code
 // that can write the home cannot point it at another server, and no other
 // provider in models.json or auth.json may name $JAVO_AGENT_KEY. Everything
@@ -207,6 +208,51 @@ function ownAppendSystem(dir, managed) {
   return content
 }
 
+// MCP_SERVER is pi's MCP server for Tapas (docs/mcp.md): the helper's /mcp,
+// which adds the app's token, so pi gets its owner's connectors (tools
+// mcp__tapas__<connector>__<tool>) holding no token. The entry is always
+// pi-setup's, rewritten on every start; the person's other servers are kept.
+const MCP_SERVER = 'tapas'
+const MCP_URL = new URL('mcp', HELPER_URL).href
+
+// MCP_ENTRY declares the connectors' tools to the model directly, so a
+// connector call is a tool call of its own that the chat can draw (its
+// service, an approval, a denial). Pi's default exposure, codemode, reaches
+// them only from scripts, as one codemode call. The broker names a
+// connector's tool <connector>__<tool>; Tapas's own tools have no __ and
+// stay hidden, since the agent reaches the API through javo-api.
+const MCP_ENTRY = { url: MCP_URL, exposure: 'hidden', toolExposure: { '*__*': 'direct' } }
+
+// ownMcp sets mcp.json's tapas server, or with on false takes away a tapas
+// server pi-setup wrote, which would point at a helper that is not there. A
+// file pi-setup cannot read as JSON is replaced, its text kept in
+// mcp.json.javo-bak, when the server is set, and left alone otherwise.
+function ownMcp(dir, on) {
+  const path = join(dir, 'mcp.json')
+  const cur = readText(path)
+  if (cur === undefined && !on) return
+  let mcp
+  try {
+    mcp = cur === undefined ? {} : JSON.parse(stripBom(cur))
+  } catch {
+    mcp = undefined
+  }
+  const usable = isObject(mcp) && (mcp.mcpServers === undefined || isObject(mcp.mcpServers))
+  if (!on) {
+    if (!usable || mcp.mcpServers?.[MCP_SERVER]?.url !== MCP_URL) return
+    delete mcp.mcpServers[MCP_SERVER]
+  } else {
+    if (!usable) {
+      if (cur !== undefined) writePrivate(dir, path + '.javo-bak', cur)
+      mcp = {}
+    }
+    mcp.mcpServers ??= {}
+    mcp.mcpServers[MCP_SERVER] = MCP_ENTRY
+  }
+  const content = JSON.stringify(mcp, null, 2) + '\n'
+  if (content !== cur) writePrivate(dir, path, content)
+}
+
 export function configure(env) {
   const dir = agentDir(env)
   const want = wanted(env)
@@ -229,6 +275,7 @@ export function configure(env) {
   }
   const settings = signed ? undefined : nextSettings(dir, want, managed)
   if (settings !== undefined) next['settings.json'] = sha(settings)
+  ownMcp(dir, Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL))
   const append = ownAppendSystem(dir, managed)
   if (append !== undefined) next[APPEND_SYSTEM] = sha(append)
   if (Object.keys(next).length > 0 || existsSync(join(dir, MANAGED))) {

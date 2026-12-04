@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mockApi } from '../test/api'
-import { applyBrand, DEFAULT_BRAND, loadBrand } from './brand'
+import { applyBrand, DEFAULT_BRAND, loadBrand, shortName } from './brand'
 
 const icons = () => [...document.head.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"]')].map((l) => l.getAttribute('href'))
 
@@ -14,7 +14,7 @@ describe('brand', () => {
     expect(await loadBrand()).toEqual({ name: 'Acme Lab', accent: '#0a7d55' })
   })
 
-  it('falls back to Tapas when the server cannot answer', async () => {
+  it('falls back to the default brand when the server cannot answer', async () => {
     mockApi({ 'GET /api/branding': { status: 503 } })
     expect(await loadBrand()).toEqual(DEFAULT_BRAND)
   })
@@ -34,8 +34,15 @@ describe('brand', () => {
     document.head.innerHTML = '<link rel="icon" href="/favicon.svg">'
     applyBrand({ name: 'Acme Lab', accent: '#0a7d55' })
     applyBrand(DEFAULT_BRAND)
-    expect(document.title).toBe('Tapas')
+    expect(document.title).toBe('Powershift | Intelligence Hub')
     expect(icons()).toEqual(['/favicon.svg'])
     expect(document.documentElement.style.getPropertyValue('--accent')).toBe('')
+  })
+})
+
+describe('shortName', () => {
+  it('keeps the part before " | ", or the whole name', () => {
+    expect(shortName('Powershift | Intelligence Hub')).toBe('Powershift')
+    expect(shortName('Acme Data')).toBe('Acme Data')
   })
 })

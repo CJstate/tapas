@@ -26,6 +26,7 @@ import (
 	"github.com/nebari-dev/javo/internal/capacity"
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/connectors"
+	"github.com/nebari-dev/javo/internal/connectors/policy"
 	connreg "github.com/nebari-dev/javo/internal/connectors/registry"
 	"github.com/nebari-dev/javo/internal/connectors/vault"
 	ctrljobs "github.com/nebari-dev/javo/internal/controller/jobs"
@@ -168,6 +169,8 @@ type Config struct {
 	// ChatOff is chat.enabled false: Home is the Apps page and the chat
 	// routes refuse.
 	ChatOff bool
+	// ChatStartOnHome is chat.startOnHome: Home starts a stopped chat app.
+	ChatStartOnHome bool
 	// AppAddr is where an app's server listens, for the chat routes; nil
 	// means the Executor's Addr (tests set their own).
 	AppAddr func(ctx context.Context, ref workload.Ref, port int32) (string, error)
@@ -225,6 +228,9 @@ type Config struct {
 	// ConnectorTokens gives connector calls their bearer; nil means nobody
 	// is connected, so no connector tool is offered.
 	ConnectorTokens connectors.TokenSource
+	// ConnectorPolicy is the rules every connector call is checked against;
+	// nil denies every connector call.
+	ConnectorPolicy policy.Checker
 	// ConnectorVault is the connected accounts (the same vault as
 	// ConnectorTokens in production); nil while connectors are off.
 	ConnectorVault *vault.Vault
@@ -268,7 +274,7 @@ type Server struct {
 	// exp and uiHost send requests for another host to apps.
 	exp    exposure.Backend
 	uiHost string
-	// internalHost serves /api/ like uiHost (Config.InternalHost).
+	// internalHost serves /api/ and /mcp like uiHost (Config.InternalHost).
 	internalHost string
 	apps         http.Handler
 	// ui is the built UI's files (nil without one): on one host they are
@@ -371,7 +377,7 @@ func NewServer(cfg Config) *Server {
 	if chatAddr == nil && cfg.Executor != nil {
 		chatAddr = cfg.Executor.Addr
 	}
-	(&chat.API{DB: cfg.Store, Off: cfg.ChatOff, Roles: cfg.Roles, Addr: chatAddr, Activity: cfg.Activity, Streams: logStreams}).Register(api)
+	(&chat.API{DB: cfg.Store, Off: cfg.ChatOff, StartOnHome: cfg.ChatStartOnHome, Roles: cfg.Roles, Addr: chatAddr, Activity: cfg.Activity, Streams: logStreams}).Register(api)
 	st := &storage.API{
 		DB: cfg.Store, Spec: cfg.Storage, Cluster: cfg.Cluster, Sizes: cfg.Sizes, Namespaces: nss, Roles: cfg.Roles,
 		Usage: cfg.Usage, Groups: cfg.Groups, Now: now, Upload: files.UploadLimits{Bytes: limits.UploadBytes, Entries: limits.UploadFiles}, UploadReadTimeout: limits.UploadReadTimeout.Duration,
@@ -501,13 +507,14 @@ const hsts = "max-age=31536000"
 
 // gatewayHeaders are set on every answer of the gateway itself (not an
 // app's): no sniffing, no referrer to other origins, a browsing context of
-// its own, framing by the same origin only, and no powerful features.
+// its own, framing by the same origin only, and no powerful features but
+// the microphone, for the chat's voice input, on the UI's own origin only.
 var gatewayHeaders = map[string]string{
 	"X-Content-Type-Options":     "nosniff",
 	"Referrer-Policy":            "same-origin",
 	"Cross-Origin-Opener-Policy": "same-origin",
 	"X-Frame-Options":            "SAMEORIGIN",
-	"Permissions-Policy":         "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+	"Permissions-Policy":         "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -541,7 +548,7 @@ func (s *Server) forApps(r *http.Request) bool {
 		return false
 	}
 	_, isApp := s.exp.Match(r)
-	if s.internalHost != "" && strings.HasPrefix(r.URL.Path, "/api/") {
+	if s.internalHost != "" && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp") {
 		if h, _, err := net.SplitHostPort(r.Host); (err == nil && strings.EqualFold(h, s.internalHost)) || strings.EqualFold(r.Host, s.internalHost) {
 			return false
 		}

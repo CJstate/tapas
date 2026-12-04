@@ -93,6 +93,14 @@ What chat needs from you:
 
 - **A model.** Set the agent model (`ai.agent`), or leave it to each person's own key in **Settings > Secrets > AI agent**. With neither, Home says pi needs a model and links there.
 - **Room for one chat app per person.** Each person who chats gets one app of the chat template, counted against their app limits like any other; a second is refused. Pi runs a process per conversation that is in use, at most four at once in an app.
+- **A choice about starting early.** Opening Home starts a person's stopped chat app in the background, so pi is ready before their first message and their conversations list without waiting. It starts only an app that exists: someone who never chatted gets no app until they focus or type in the composer, which creates it. Idle stop stops it again if they do not chat. On a large or tight cluster, turn it off and the app starts on the first message:
+
+  ```yaml
+  config:
+    chat:
+      startOnHome: false
+  ```
+
 - **Idle stop as you like it.** The chat app stops when unused like other apps ([Stop when idle](/admin/idle-stop/)). A reply that is streaming counts as use, so it is never stopped in the middle of one, and the next message starts it again. Conversations are pi's session files in the person's home folder, so they outlast a stop, and deleting the app.
 
 ## Agents that act without asking

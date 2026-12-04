@@ -500,6 +500,9 @@ a.btn{text-decoration:none}
 .sec-facts{grid-template-columns:minmax(92px,auto) minmax(120px,auto)}
 .sec-facts dd{white-space:normal;max-width:240px;overflow-wrap:anywhere}
 .sec-act{gap:8px;flex-wrap:nowrap}
+/* Settings, Memories: the count and, on a long list, the filter above it */
+.mem-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.mem-filter{max-width:280px;padding:7px 12px;font-size:var(--fs-sm)}
 .sec-row-full{grid-column:1/-1}
 .sec-edit{max-width:640px}
 .sec-edit .field{margin-bottom:0}

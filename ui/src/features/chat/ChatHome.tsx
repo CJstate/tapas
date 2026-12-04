@@ -23,7 +23,7 @@ import { BrandLogo } from '../../components/BrandLogo'
 import { useAgentStatus } from '../ai/ai'
 import type { ChatControls } from './ChatSession'
 import { conversationsKey, newConversationId, noteStarted, useChatStatus, useWarmChatApp } from './queries'
-import { AttachButton, Attachments, ConnectorsChip, ModelChip, VoiceButton, withFiles } from './ComposerTools'
+import { AttachButton, Attachments, ConnectorsChip, MemoryChip, ModelChip, VoiceButton, withFiles } from './ComposerTools'
 import { titleOf, useChatTitle, withTransition } from './shell'
 import { SUGGESTIONS } from './suggestions'
 
@@ -84,6 +84,7 @@ function Composer({ controls, focus, onSend }: ComposerProps) {
       <PromptInputFooter className="composer-bar">
         <AttachButton onAdd={(f) => setFiles((fs) => (fs.includes(f) ? fs : [...fs, f]))} />
         <ConnectorsChip />
+        <MemoryChip />
         <span className="composer-spacer" />
         <ModelChip />
         <VoiceButton />

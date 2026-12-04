@@ -72,4 +72,51 @@ describe('Settings, Memories', () => {
     expect(api.calls.some((c) => c.method === 'DELETE' && c.path === '/api/memories/m1')).toBe(true)
     expect(screen.getByText('Deploys go to the staging cluster first')).toBeTruthy()
   })
+
+  it('says how many memories there are, and when one was last changed', async () => {
+    setup()
+    renderApp('/settings/memories')
+    const list = await screen.findByRole('list', { name: 'Memories' })
+    expect(screen.getByText('2 memories')).toBeTruthy()
+    const rows = within(list).getAllByRole('listitem')
+    expect(within(rows[0]).queryByText('Updated')).toBeNull()
+    expect(within(rows[1]).getByText('Updated')).toBeTruthy()
+    expect(within(rows[1]).getByText('21 Nov 2026')).toBeTruthy()
+  })
+
+  it('has no filter on a short list', async () => {
+    setup()
+    renderApp('/settings/memories')
+    await screen.findByRole('list', { name: 'Memories' })
+    expect(screen.queryByRole('searchbox', { name: 'Filter memories' })).toBeNull()
+  })
+
+  it('filters a long list by its text, and says when nothing matches', async () => {
+    const many: MemoryView[] = Array.from({ length: 8 }, (_, i) => ({ ...likesGo, id: `x${i}`, text: i === 3 ? 'Uses Polars for data frames' : `Fact number ${i}` }))
+    setup({ 'GET /api/memories': { body: many } })
+    renderApp('/settings/memories')
+    const box = await screen.findByRole('searchbox', { name: 'Filter memories' })
+    expect(screen.getByText('8 memories')).toBeTruthy()
+    await userEvent.type(box, 'polars')
+    expect(within(screen.getByRole('list', { name: 'Memories' })).getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByText('1 of 8 memories')).toBeTruthy()
+    await userEvent.clear(box)
+    await userEvent.type(box, 'zzz')
+    expect(screen.getByText('No memory matches "zzz".')).toBeTruthy()
+    expect(screen.queryByRole('list', { name: 'Memories' })).toBeNull()
+  })
+
+  it('tells a person on their own key that their agents do not use memories', async () => {
+    setup({ 'GET /api/ai/agent': { body: { mode: 'own', template: 'pi', templateName: 'pi', available: true, model: 'gpt-5' } } })
+    renderApp('/settings/memories')
+    expect(await screen.findByText('Your agents run on your own key, so they do not use or add memories.')).toBeTruthy()
+  })
+
+  it('says in the confirmation that the memory can be recalled for a couple of minutes more', async () => {
+    setup()
+    renderApp('/settings/memories')
+    const list = await screen.findByRole('list', { name: 'Memories' })
+    await userEvent.click(within(list).getAllByRole('button', { name: /^Delete/ })[0])
+    expect(within(screen.getByRole('alertdialog')).getByText(/within 2 minutes/)).toBeTruthy()
+  })
 })

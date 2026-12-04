@@ -3,7 +3,7 @@
 // this view stays mounted through Home's transition, so the stream is never
 // owned by something that unmounts.
 import { useChat } from '@ai-sdk/react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COPIED_MS } from '../../components/CopyButton'
@@ -20,12 +20,15 @@ import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Confirm } from '../../components/Confirm'
 import { ApiError, problemText } from '../../lib/http'
-import { useMe } from '../../lib/queries'
+import { keys, useMe } from '../../lib/queries'
 import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
 import { ToolCall } from './ToolCall'
+
+/** How long after a reply the memory list is read once more: learning runs after the reply, in the background. */
+const MEMORY_LEARN_MS = 30_000
 
 /** What the composer, which Home owns, needs from the conversation. */
 export interface ChatControls {
@@ -337,6 +340,23 @@ export default function ChatSession({ id, first, onControls }: Props) {
 
   const failed = app.state.phase === 'failed'
   const streaming = status === 'submitted' || status === 'streaming'
+  // A reply can leave a new memory: the gateway learns from the turn in the
+  // background, so the list is read again when the reply ends and once more
+  // after the learning has had time to finish.
+  const qc = useQueryClient()
+  const wasStreaming = useRef(false)
+  useEffect(() => {
+    if (streaming) {
+      wasStreaming.current = true
+      return
+    }
+    if (!wasStreaming.current) return
+    wasStreaming.current = false
+    const again = () => void qc.invalidateQueries({ queryKey: keys.memories, exact: true })
+    again()
+    const late = setTimeout(again, MEMORY_LEARN_MS)
+    return () => clearTimeout(late)
+  }, [streaming, qc])
   const busy = streaming || restarting || reconnecting || (!failed && (pending.length > 0 || !loaded)) || (!fresh && history.isError)
 
   const controls = useRef<ChatControls>(null!)

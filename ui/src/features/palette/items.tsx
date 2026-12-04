@@ -161,6 +161,7 @@ export function usePaletteSections(): PaletteSection[] {
     page('templates', 'Templates', PART_ICONS.templates, '/templates'),
     ...features.flatMap((f) => (f.nav ? [page(f.id, f.nav.label, f.nav.icon, f.nav.to)] : [])),
     page('settings', 'Settings', PART_ICONS.settings, '/settings'),
+    { ...page('memories', 'Memories', PART_ICONS.memories, '/settings/memories'), keywords: ['remember', 'memory', 'agent'] },
   ]
   if (apiDocs)
     goTo.push({

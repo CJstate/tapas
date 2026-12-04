@@ -723,6 +723,19 @@ const connectorRedirect = `${window.location.origin}/settings/connections/callba
 const connectorCatalog: CatalogEntry[] = (JSON.parse(catalogJSON) as { entries: Omit<CatalogEntry, 'oauth'>[] }).entries.map((e) => ({ oauth: {}, ...e }))
 type MockConnector = Record<string, unknown> & { id: string; rev: string; slug: string; name: string; oauth: Record<string, unknown> }
 let connectorRev = 10
+/** What the memory service holds about the signed-in person, newest first. */
+const memories = [
+  { id: 'mem-1', text: 'Name is Ada, a data engineer on the forecasting team', createdAt: '2026-12-02T09:00:00Z', updatedAt: '2026-12-02T09:00:00Z' },
+  { id: 'mem-2', text: 'Prefers Polars over pandas', createdAt: '2026-12-01T09:00:00Z', updatedAt: '2026-12-01T09:00:00Z' },
+  { id: 'mem-3', text: 'Wants answers short, with the code first', createdAt: '2026-11-29T09:00:00Z', updatedAt: '2026-12-01T09:00:00Z' },
+  { id: 'mem-4', text: 'Deploys go to the staging cluster before production', createdAt: '2026-11-27T09:00:00Z', updatedAt: '2026-11-27T09:00:00Z' },
+  { id: 'mem-5', text: 'Uses Python 3.13 and uv for new projects', createdAt: '2026-11-25T09:00:00Z', updatedAt: '2026-11-25T09:00:00Z' },
+  { id: 'mem-6', text: "Charts should use the team's blue and amber palette", createdAt: '2026-11-22T09:00:00Z', updatedAt: '2026-11-22T09:00:00Z' },
+  { id: 'mem-7', text: 'Writes commit messages as conventional commits', createdAt: '2026-11-20T09:00:00Z', updatedAt: '2026-11-20T09:00:00Z' },
+  { id: 'mem-8', text: 'Works in the US Eastern time zone', createdAt: '2026-11-18T09:00:00Z', updatedAt: '2026-11-18T09:00:00Z' },
+  { id: 'mem-9', text: 'Reviews happen on Thursdays, so finish drafts by Wednesday', createdAt: '2026-11-15T09:00:00Z', updatedAt: '2026-11-15T09:00:00Z' },
+]
+
 const connectors: MockConnector[] = [
   {
     id: 'c-1', rev: 'r-1', catalogId: 'slack', slug: 'slack', name: 'Slack', url: 'https://mcp.example.org/slack', enabled: true,
@@ -1244,6 +1257,17 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (connectorsOff) return reply(409, { status: 409, title: 'Connectors are off on this platform (connectors.enabled in the platform config).' })
     if (key === 'GET /api/admin/connector-policies') return reply(200, policySet)
     if (key === 'POST /api/admin/connector-policies/evaluate') return reply(200, tryPolicy(await req.json()))
+  }
+  // Memory is on in the mock unless ?memory=off; ?memory=none has nothing remembered.
+  if (url.pathname.startsWith('/api/memories')) {
+    if (params.get('memory') === 'off') return reply(404, { status: 404, title: 'Memory is off on this platform.' })
+    if (key === 'GET /api/memories') return reply(200, params.get('memory') === 'none' ? [] : memories)
+    if (req.method === 'DELETE') {
+      const i = memories.findIndex((m) => `/api/memories/${m.id}` === url.pathname)
+      if (i < 0) return reply(404, { status: 404, title: 'No such memory.' })
+      memories.splice(i, 1)
+      return reply(204, null)
+    }
   }
   if (url.pathname.startsWith('/api/connectors')) {
     if (connectorsOff) return reply(409, { status: 409, title: 'Connectors are off on this platform (connectors.enabled in the platform config).' })

@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 // endless is a stream that never ends a line.
@@ -41,5 +42,29 @@ func TestRelayPassesALongEvent(t *testing.T) {
 	got := out.String()
 	if !strings.Contains(got, long) || strings.Contains(got, `"type":"error"`) {
 		t.Fatalf("long event was not passed on whole")
+	}
+}
+
+// A chat app that goes quiet (pi thinking, a long tool call) still has the
+// connection kept alive with comments, so a proxy does not close it.
+func TestRelayKeepsAQuietStreamAlive(t *testing.T) {
+	was := keepalive
+	keepalive = 10 * time.Millisecond
+	t.Cleanup(func() { keepalive = was })
+
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = io.WriteString(pw, `data: {"type":"start","messageId":"m"}`+"\n\n")
+		time.Sleep(60 * time.Millisecond)
+		_, _ = io.WriteString(pw, `data: {"type":"finish"}`+"\n\n"+"data: [DONE]\n\n")
+		_ = pw.Close()
+	}()
+	var out bytes.Buffer
+	if !relay(&out, pr) {
+		t.Fatalf("relay did not finish the reply: %q", out.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, ": keepalive\n\n") || !strings.HasSuffix(got, "data: [DONE]\n\n") {
+		t.Fatalf("no keepalive while quiet: %q", got)
 	}
 }

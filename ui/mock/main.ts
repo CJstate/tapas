@@ -619,6 +619,102 @@ const secrets: { name: string; note: string; createdAt: string; updatedAt: strin
 // The weekly report's runs get the warehouse password; changing its secrets changes this copy.
 const weekly = { ...weeklyDetail, env: [{ name: 'PGPASSWORD', secret: 'WAREHOUSE_PASSWORD' }, { name: 'REGION', value: 'emea' }] }
 const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('')
+// Connector policy (Settings, Policies): the example rules of deploy/policy/examples as the gateway describes them, with
+// one more check on Greenhouse that has no words, to show a check only its Rego says.
+// ?policies=broken answers as if a newer version of the files did not load.
+const exampleRule = (id: string, effect: 'deny' | 'require_approval', title: string, description: string, connector: string, tools: string[], conditions: { kind?: 'connector' | 'tool' | 'group' | 'approval'; negated?: boolean; values?: string[]; text?: string; rego?: string }[], body: string) => {
+  const [file, line] = id.split(':')
+  const source = `# METADATA\n# title: ${title}\n# description: ${description}\n${effect} contains rego.metadata.rule() if {\n${body}\n}`
+  return { id, package: `tapas.rules.${file.replace('.rego', '')}`, effect, title, description, file, line: Number(line), connectors: [connector], tools, conditions, source }
+}
+const policyRules = [
+  exampleRule(
+    'email.rego:9',
+    'require_approval',
+    'Email sends need approval',
+    "An email leaves the company in the person's name, so they approve each send in the browser first.",
+    'gmail',
+    ['send_draft', 'send_email', 'send_message'],
+    [
+      { kind: 'connector', values: ['gmail'], text: 'The connector is gmail', rego: 'input.where.connector == "gmail"' },
+      { kind: 'tool', values: ['send_draft', 'send_email', 'send_message'], text: 'The tool is one of send_draft, send_email, send_message', rego: 'input.where.tool in send' },
+      { kind: 'approval', negated: true, text: 'The call is not approved yet', rego: 'not input.approval' },
+    ],
+    '\tinput.where.connector == "gmail"\n\tinput.where.tool in send\n\tnot input.approval',
+  ),
+  exampleRule(
+    'frames.rego:10',
+    'require_approval',
+    'Frames changes need approval',
+    'A Frame is shared context the whole organization reads, so a person approves each change to one in the browser.',
+    'frames',
+    ['create_frame', 'update_frame'],
+    [
+      { kind: 'connector', values: ['frames'], text: 'The connector is frames', rego: 'input.where.connector == "frames"' },
+      { kind: 'tool', values: ['create_frame', 'update_frame'], text: 'The tool is one of create_frame, update_frame', rego: 'input.where.tool in write' },
+      { kind: 'approval', negated: true, text: 'The call is not approved yet', rego: 'not input.approval' },
+    ],
+    '\tinput.where.connector == "frames"\n\tinput.where.tool in write\n\tnot input.approval',
+  ),
+  exampleRule(
+    'greenhouse.rego:6',
+    'deny',
+    'Only recruiting uses Greenhouse',
+    "Greenhouse holds candidates' personal data, so only people in the recruiting group may use it through an agent.",
+    'greenhouse',
+    [],
+    [
+      { kind: 'connector', values: ['greenhouse'], text: 'The connector is greenhouse', rego: 'input.where.connector == "greenhouse"' },
+      { kind: 'group', negated: true, values: ['recruiting'], text: 'The person is not in the recruiting group', rego: 'not "recruiting" in input.who.groups' },
+      { rego: 'count(input.what.arguments) < 100' },
+    ],
+    '\tinput.where.connector == "greenhouse"\n\tnot "recruiting" in input.who.groups\n\tcount(input.what.arguments) < 100',
+  ),
+]
+const policySet = {
+  revision: 'c177efd6afde',
+  files: policyRules.map((r) => ({ name: r.file, source: `package ${r.package}\n\n${r.source}\n` })),
+  rules: policyRules,
+  ...(params.get('policies') === 'broken'
+    ? { failed: { revision: '9d1e0b77a2c4', error: '1 error occurred: slack.rego:7: rego_parse_error: unexpected eof token\n\tdeny contains\n\t            ^' } }
+    : {}),
+}
+// How each check of a mock rule goes for a call: the checks the mock rules have, read by their kind.
+function traceRule(r: (typeof policyRules)[number], b: { connector: string; tool: string; groups?: string[]; approved?: boolean }) {
+  let held = true
+  const checks = r.conditions.map((c) => {
+    if (!held) return 'skipped'
+    const ok =
+      c.kind === 'connector'
+        ? (c.values ?? []).includes(b.connector)
+        : c.kind === 'tool'
+          ? (c.values ?? []).includes(b.tool)
+          : c.kind === 'group'
+            ? (b.groups ?? []).includes((c.values ?? [])[0]) !== !!c.negated
+            : c.kind === 'approval'
+              ? !!b.approved !== !!c.negated
+              : true
+    held = ok
+    return ok ? 'held' : 'failed'
+  })
+  return { rule: r.id, held, checks }
+}
+function tryPolicy(b: { connector: string; tool: string; groups?: string[]; approved?: boolean; rule?: string }) {
+  const traces = policyRules.map((r) => traceRule(r, b))
+  const hit = policyRules.filter((_, i) => traces[i].held)
+  const deny = hit.filter((r) => r.effect === 'deny')
+  const rules = deny.length ? deny : hit
+  const trace = b.rule ? traces.find((t) => t.rule === b.rule) : undefined
+  if (!rules.length) return { effect: 'allow', rules: [], revision: policySet.revision, ...(trace ? { trace } : {}) }
+  return {
+    effect: rules[0].effect,
+    reason: rules.map((r) => r.description).join('; '),
+    rules: rules.map((r) => ({ id: r.id, title: r.title })),
+    revision: policySet.revision,
+    ...(trace ? { trace } : {}),
+  }
+}
+
 // Connectors (Settings, Connectors). ?connectors=off answers as a platform with connectors.enabled false.
 const connectorsOff = params.get('connectors') === 'off'
 // Each connector's redirect address is this followed by its slug.
@@ -627,6 +723,19 @@ const connectorRedirect = `${window.location.origin}/settings/connections/callba
 const connectorCatalog: CatalogEntry[] = (JSON.parse(catalogJSON) as { entries: Omit<CatalogEntry, 'oauth'>[] }).entries.map((e) => ({ oauth: {}, ...e }))
 type MockConnector = Record<string, unknown> & { id: string; rev: string; slug: string; name: string; oauth: Record<string, unknown> }
 let connectorRev = 10
+/** What the memory service holds about the signed-in person, newest first. */
+const memories = [
+  { id: 'mem-1', text: 'Name is Ada, a data engineer on the forecasting team', createdAt: '2026-12-02T09:00:00Z', updatedAt: '2026-12-02T09:00:00Z' },
+  { id: 'mem-2', text: 'Prefers Polars over pandas', createdAt: '2026-12-01T09:00:00Z', updatedAt: '2026-12-01T09:00:00Z' },
+  { id: 'mem-3', text: 'Wants answers short, with the code first', createdAt: '2026-11-29T09:00:00Z', updatedAt: '2026-12-01T09:00:00Z' },
+  { id: 'mem-4', text: 'Deploys go to the staging cluster before production', createdAt: '2026-11-27T09:00:00Z', updatedAt: '2026-11-27T09:00:00Z' },
+  { id: 'mem-5', text: 'Uses Python 3.13 and uv for new projects', createdAt: '2026-11-25T09:00:00Z', updatedAt: '2026-11-25T09:00:00Z' },
+  { id: 'mem-6', text: "Charts should use the team's blue and amber palette", createdAt: '2026-11-22T09:00:00Z', updatedAt: '2026-11-22T09:00:00Z' },
+  { id: 'mem-7', text: 'Writes commit messages as conventional commits', createdAt: '2026-11-20T09:00:00Z', updatedAt: '2026-11-20T09:00:00Z' },
+  { id: 'mem-8', text: 'Works in the US Eastern time zone', createdAt: '2026-11-18T09:00:00Z', updatedAt: '2026-11-18T09:00:00Z' },
+  { id: 'mem-9', text: 'Reviews happen on Thursdays, so finish drafts by Wednesday', createdAt: '2026-11-15T09:00:00Z', updatedAt: '2026-11-15T09:00:00Z' },
+]
+
 const connectors: MockConnector[] = [
   {
     id: 'c-1', rev: 'r-1', catalogId: 'slack', slug: 'slack', name: 'Slack', url: 'https://mcp.example.org/slack', enabled: true,
@@ -882,6 +991,19 @@ st.line_chart(df, x="month", y="revenue")
 | pixi.toml | 2 |
 `
 
+// Reasoning as pi writes it: several paragraphs, a list, a long path and a code block.
+const CHAT_REASONING = `The user wants a chart of sales.csv by month. Look at the columns first, then pick a chart that fits.
+
+- The file sits at /home/jovyan/projects/quarterly-reporting/data/exports/2026/sales-by-region-and-month.csv
+- A line chart works if there is one value per month; a bar chart if months repeat across regions.
+
+\`\`\`python
+df = pd.read_csv("/home/jovyan/projects/quarterly-reporting/data/exports/2026/sales-by-region-and-month.csv", parse_dates=["month"])
+df.groupby("month")["revenue"].sum().plot()
+\`\`\`
+
+Then write app.py and a pixi.toml so it runs as a Streamlit app.`
+
 const chatHistory = [
   { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Chart sales.csv by month' }] },
   {
@@ -889,8 +1011,8 @@ const chatHistory = [
     role: 'assistant',
     parts: [
       { type: 'step-start' },
-      { type: 'reasoning', text: 'Look at the columns first.', state: 'done' },
-      { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: 'month,revenue\n2026-01,120\n2026-02,135' }] } },
+      { type: 'reasoning', text: CHAT_REASONING, state: 'done' },
+      { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: 'month,region,revenue,units,average_order_value,returning_customer_share,notes\n2026-01,north-america-east,120,48,2.50,0.41,first month after the price change on the annual plan\n2026-02,north-america-east,135,52,2.60,0.44,' }] } },
       { type: 'text', text: CHAT_MARKDOWN, state: 'done' },
     ],
   },
@@ -903,7 +1025,7 @@ function chatReply(): Response {
     { type: 'start', messageId: id },
     { type: 'start-step' },
     { type: 'reasoning-start', id: 'r1' },
-    { type: 'reasoning-delta', id: 'r1', delta: 'Look at the columns first.' },
+    ...CHAT_REASONING.split(/(?<=\s)/).map((w) => ({ type: 'reasoning-delta', id: 'r1', delta: w })),
     { type: 'reasoning-end', id: 'r1' },
     { type: 'tool-input-available', toolCallId: `${id}-c1`, toolName: 'read', input: { path: 'sales.csv' }, dynamic: true },
     { type: 'tool-output-available', toolCallId: `${id}-c1`, output: { content: [{ type: 'text', text: 'month,revenue\n2026-01,120' }] }, dynamic: true },
@@ -961,7 +1083,15 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (conv?.[2] === '/stream') return reply(204, null)
   if (conv && req.method === 'GET') return reply(200, { id: conv[1], messages: chatHistory })
   if (conv?.[2] === '/stop') return reply(204, null)
-  if (conv?.[2] === '/messages') return chatReply()
+  if (conv?.[2] === '/messages') {
+    // As the gateway does: a "remember: ..." message is stored as written, a little after the reply. ?memory=fail stores nothing.
+    const said = /^\s*(?:remember:|please\s+remember\s+that)\s+(.+)$/is.exec(String((await req.json()).text ?? ''))?.[1].trim()
+    if (said && params.get('memory') !== 'fail') {
+      const now = new Date().toISOString()
+      setTimeout(() => memories.unshift({ id: `mem-${Date.now()}`, text: said, createdAt: now, updatedAt: now }), 4000)
+    }
+    return chatReply()
+  }
   // Every app is shared with the people added, and a change is kept while the page is open.
   const sharing = url.pathname.match(/^\/api\/workspaces\/([^/]+)\/sharing$/)
   if (sharing) {
@@ -1130,6 +1260,22 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.pathname === '/api/admin/agents' && me.roles.includes('platform-admin')) {
     if (req.method === 'PUT') agentSettings = { ...agentSettings, allowTrusted: (await req.json()).allowTrusted }
     return reply(200, agentSettings)
+  }
+  if (url.pathname.startsWith('/api/admin/connector-policies') && me.roles.includes('platform-admin')) {
+    if (connectorsOff) return reply(409, { status: 409, title: 'Connectors are off on this platform (connectors.enabled in the platform config).' })
+    if (key === 'GET /api/admin/connector-policies') return reply(200, policySet)
+    if (key === 'POST /api/admin/connector-policies/evaluate') return reply(200, tryPolicy(await req.json()))
+  }
+  // Memory is on in the mock unless ?memory=off; ?memory=none has nothing remembered.
+  if (url.pathname.startsWith('/api/memories')) {
+    if (params.get('memory') === 'off') return reply(404, { status: 404, title: 'Memory is off on this platform.' })
+    if (key === 'GET /api/memories') return reply(200, params.get('memory') === 'none' ? [] : memories)
+    if (req.method === 'DELETE') {
+      const i = memories.findIndex((m) => `/api/memories/${m.id}` === url.pathname)
+      if (i < 0) return reply(404, { status: 404, title: 'No such memory.' })
+      memories.splice(i, 1)
+      return reply(204, null)
+    }
   }
   if (url.pathname.startsWith('/api/connectors')) {
     if (connectorsOff) return reply(409, { status: 409, title: 'Connectors are off on this platform (connectors.enabled in the platform config).' })

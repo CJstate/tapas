@@ -308,18 +308,19 @@ export function ApiTokens() {
   )
 }
 
-/** Admin pages, for platform admins only. */
+/** Admin pages, for platform admins only: the AI ones first (Policies right after the Connectors they govern), then the platform's. */
 const ADMIN: { to: string; label: string; icon: Part }[] = [
+  { to: 'ai', label: 'AI', icon: 'ai' },
+  { to: 'connectors', label: 'Connectors', icon: 'connectors' },
+  { to: 'policies', label: 'Policies', icon: 'policies' },
+  { to: 'agents', label: 'Agents', icon: 'trust' },
   { to: 'apps', label: 'All apps', icon: 'apps' },
   { to: 'usage', label: 'Usage', icon: 'usage' },
-  { to: 'backups', label: 'Backups', icon: 'backups' },
   { to: 'storage', label: 'Storage', icon: 'storage' },
-  { to: 'ai', label: 'AI', icon: 'ai' },
-  { to: 'agents', label: 'Agents', icon: 'trust' },
-  { to: 'connectors', label: 'Connectors', icon: 'connectors' },
+  { to: 'backups', label: 'Backups', icon: 'backups' },
 ]
 
-/** Settings: API tokens and secrets, and for platform admins the admin pages beside them. */
+/** Settings: your API tokens, secrets and connected accounts, for platform admins the admin pages after them, and About last. */
 export function Settings() {
   const admin = useIsAdmin()
   const nav = useRef<HTMLElement>(null)
@@ -332,10 +333,6 @@ export function Settings() {
     <>
       <h1>Settings</h1>
       <nav ref={nav} className="tablist subnav" aria-label="Settings sections">
-        <NavLink to="/settings" end>
-          <PartIcon part="general" size={16} />
-          General
-        </NavLink>
         <NavLink to="/settings/tokens">
           <PartIcon part="tokens" size={16} />
           API tokens
@@ -359,8 +356,15 @@ export function Settings() {
               {a.label}
             </NavLink>
           ))}
+        <NavLink to="/settings/about">
+          <PartIcon part="about" size={16} />
+          About
+        </NavLink>
       </nav>
-      <Outlet />
+      {/* Keyed by the path, so each section fades in (motion.css). */}
+      <div key={pathname} className="page-panel">
+        <Outlet />
+      </div>
     </>
   )
 }

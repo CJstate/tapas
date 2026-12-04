@@ -40,7 +40,21 @@ func (b *Broker) checkPolicy(ctx context.Context, c *call) *sdk.CallToolResult {
 	case d.Effect == policy.RequireApproval:
 		d.Reason = "it asks for approval again when the change is made"
 	}
-	return errorResult(c, outcomeDeniedPolicy, reasons.Msg(reasons.MsgConnectorDeniedByPolicy, strings.TrimRight(d.Reason, ".")))
+	return deniedByPolicy(c, reasons.Msg(reasons.MsgConnectorDeniedByPolicy, strings.TrimRight(d.Reason, ".")))
+}
+
+// DeniedOutcome is the outcome in the structured content of a call the
+// policy denied, so a client can tell it from a call that failed without
+// reading its text: {"outcome": "denied_policy", "message": the text}.
+const DeniedOutcome = outcomeDeniedPolicy
+
+// deniedByPolicy is the tool error of a call the policy denied, with text
+// and its structured mark. A policy that cannot be asked denies too (fail
+// closed), so it is marked the same way.
+func deniedByPolicy(c *call, text string) *sdk.CallToolResult {
+	res := errorResult(c, outcomeDeniedPolicy, text)
+	res.StructuredContent = map[string]any{"outcome": DeniedOutcome, "message": text}
+	return res
 }
 
 // policyInput is c as the policy sees it; false when an approved call's

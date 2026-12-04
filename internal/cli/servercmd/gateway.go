@@ -334,6 +334,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		Frames:          platform.Frames,
 		Activity:        used,
 		ChatOff:         !platform.Chat.IsEnabled(),
+		ChatStartOnHome: platform.Chat.StartsOnHome(),
 	}, platform, sessionsKey, defaultAgentTokenRuns)
 	if err != nil {
 		return err

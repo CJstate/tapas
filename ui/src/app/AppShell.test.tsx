@@ -237,11 +237,18 @@ describe('AppShell', () => {
     expect(screen.queryByRole('link', { name: 'Shared with me' })).toBeNull()
   })
 
-  it('opens settings from the foot of the sidebar', async () => {
+  it('opens settings from the account menu at the foot of the sidebar', async () => {
     setup()
-    const foot = screen.getByRole('navigation', { name: 'Settings and help' })
-    await userEvent.click(within(foot).getByRole('link', { name: 'Settings' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Account: Alice' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Settings' }))
     expect(screen.getByText('Settings placeholder')).toBeTruthy()
+  })
+
+  it('names the product at the top of the sidebar by its short name', () => {
+    setup('/apps')
+    const side = screen.getByRole('complementary')
+    expect(within(side).getByText('Powershift')).toBeTruthy()
+    expect(within(side).getByTitle('Powershift | Intelligence Hub')).toBeTruthy()
   })
 
   it('opens the navigation from the menu button on small screens and closes it after a choice', async () => {
@@ -274,7 +281,7 @@ describe('AppShell', () => {
     expect(screen.queryByRole('link', { name: 'Storage' })).toBeNull()
   })
 
-  it('shows the person at the top of the sidebar, with their username under the name', async () => {
+  it('shows the person at the foot of the sidebar, with their username under the name', async () => {
     setup('/apps')
     const account = await screen.findByRole('button', { name: 'Account: Alice' })
     expect(screen.getByRole('complementary').contains(account)).toBe(true)

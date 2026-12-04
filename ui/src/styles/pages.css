@@ -85,7 +85,7 @@ a.btn{text-decoration:none}
 .logo .mark{display:block;object-fit:contain;mask-position:center;mask-size:contain;mask-repeat:no-repeat}
 
 /* App card */
-.acard{position:relative;min-width:0;padding:14px;display:flex;flex-direction:column;gap:8px;color:var(--text);transition:transform .15s ease,box-shadow .15s ease}
+.acard{position:relative;min-width:0;padding:14px;display:flex;flex-direction:column;gap:8px;color:var(--text);transition:transform var(--duration-base) var(--ease-standard),box-shadow var(--duration-base) var(--ease-standard)}
 .acard:hover{transform:translateY(-2px);box-shadow:var(--shadow),0 10px 30px rgba(0,0,0,.08)}
 .acard h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .acard-link{color:inherit;text-decoration:none}
@@ -146,7 +146,7 @@ a.btn{text-decoration:none}
 .hb-legend li.read{background:var(--ok-soft);box-shadow:inset 3px 0 0 var(--ok);color:var(--text)}
 .hb-legend li.write{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent);color:var(--text)}
 .hb-list{display:flex;flex-direction:column;gap:2px;padding:6px}
-.hb-tick{appearance:none;flex:none;display:grid;place-items:center;width:18px;height:18px;margin:0;border:1.5px solid var(--border-strong);border-radius:var(--radius-xs);background:var(--surface);cursor:pointer;transition:background-color .15s,border-color .15s}
+.hb-tick{appearance:none;flex:none;display:grid;place-items:center;width:18px;height:18px;margin:0;border:1.5px solid var(--border-strong);border-radius:var(--radius-xs);background:var(--surface);cursor:pointer;transition:background-color var(--duration-base) var(--ease-standard),border-color var(--duration-base) var(--ease-standard)}
 .hb-tick:checked{background:var(--accent);border-color:var(--accent)}
 .hb-tick:checked::after{content:'';width:10px;height:10px;background:var(--surface);clip-path:polygon(14% 44%,0 65%,50% 100%,100% 16%,80% 0,43% 62%)}
 .hb-tick:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -264,7 +264,7 @@ a.btn{text-decoration:none}
 .choice.chosen .btn{flex:none}
 .choice.chosen:hover .btn{background:var(--surface-2)}
 /* The list opening or closing: a short fade, none for reduced motion. */
-.tpl-in{animation:tpl-in .16s ease-out}
+.tpl-in{animation:tpl-in var(--duration-base) var(--ease-standard)}
 @keyframes tpl-in{from{opacity:0;transform:translateY(-4px)}}
 @media (prefers-reduced-motion:reduce){.tpl-in{animation:none}}
 /* A size no machine can hold: shown, not pickable, with the reason at full strength. */
@@ -337,7 +337,7 @@ a.btn{text-decoration:none}
 .textlink:hover{text-decoration:underline}
 .filechip + .textlink{margin-top:2px}
 .chosen-actions{display:flex;flex-wrap:wrap;gap:6px 20px;padding:0 4px}
-.fold{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .28s cubic-bezier(.2,0,0,1),opacity .2s ease}
+.fold{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows var(--duration-slow) var(--ease-emphasized),opacity var(--duration-base) var(--ease-standard)}
 .fold.open{grid-template-rows:1fr;opacity:1}
 .fold>.fold-in{min-height:0;overflow:hidden}
 .fold.settled>.fold-in{overflow:visible}
@@ -388,7 +388,7 @@ a.btn{text-decoration:none}
 .err-text{color:var(--err)}
 .saved-note{display:flex;align-items:center;gap:6px;color:var(--ok);font-weight:500}
 .saved-note:not(:empty){margin:10px 0}
-.just-added{flex:none;color:var(--ok);animation:tpl-in .2s ease-out}
+.just-added{flex:none;color:var(--ok);animation:tpl-in var(--duration-base) var(--ease-standard)}
 @media (prefers-reduced-motion:reduce){.just-added{animation:none}}
 .initials{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:var(--fs-xs);color:var(--on-ink);background:var(--ink);flex:none}
 .field .hint{font-size:var(--fs-xs);color:var(--text-2)}
@@ -437,11 +437,11 @@ a.btn{text-decoration:none}
 .select-trigger:disabled{cursor:not-allowed;opacity:.6}
 .select-trigger[data-placeholder]{color:var(--text-3)}
 .select-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.select-chev{display:grid;flex:none;color:var(--text-2);transition:transform .12s ease}
+.select-chev{display:grid;flex:none;color:var(--text-2);transition:transform var(--duration-fast) var(--ease-standard)}
 .select-trigger[data-popup-open] .select-chev{transform:rotate(180deg)}
 .select-pos{z-index:60;outline:none}
 .select-pop{min-width:var(--anchor-width);max-width:min(480px,calc(100vw - 16px));max-height:min(320px,var(--available-height));overflow-y:auto;overscroll-behavior:contain;outline:none;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);font-size:var(--fs-sm)}
-.select-pop[data-open]{animation:select-in .12s ease}
+.select-pop[data-open]{animation:select-in var(--duration-fast) var(--ease-standard)}
 @keyframes select-in{from{opacity:0;transform:translateY(-4px)}}
 @media (prefers-reduced-motion:reduce){.select-pop[data-open]{animation:none}}
 /* Base UI's rule for the class it puts on the list, kept here because the page policy refuses its inline <style> (CSPProvider in main.tsx). */
@@ -500,6 +500,9 @@ a.btn{text-decoration:none}
 .sec-facts{grid-template-columns:minmax(92px,auto) minmax(120px,auto)}
 .sec-facts dd{white-space:normal;max-width:240px;overflow-wrap:anywhere}
 .sec-act{gap:8px;flex-wrap:nowrap}
+/* Settings, Memories: the count and, on a long list, the filter above it */
+.mem-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.mem-filter{max-width:280px;padding:7px 12px;font-size:var(--fs-sm)}
 .sec-row-full{grid-column:1/-1}
 .sec-edit{max-width:640px}
 .sec-edit .field{margin-bottom:0}
@@ -658,23 +661,25 @@ p.sub.con-setup{margin:0 0 16px}
 .atable .col-act .btn + .btn{margin-left:8px}
 .con-tools-line{overflow-wrap:anywhere}
 
-/* The chat: the main column fills the window, with no page padding. */
+/* The chat: the main column fills the window, with no page padding. A conversation reads at 800px; a new chat's composer stays at the design's 672px. */
+.main-chat{--chat-width:800px}
 .app-col:has(>.main-chat){display:flex;flex-direction:column;height:100dvh}
 .main.main-chat{flex:1;min-height:0;max-width:none;padding:0;display:flex;flex-direction:column}
 .chat{flex:1;min-height:0;display:flex;flex-direction:column}
 /* No conversation: the mark, "How can I help?", the composer and suggestions in the middle of the screen. */
-.chat-empty{justify-content:center;gap:28px;padding:16px}
-.chat-intro{display:grid;gap:22px}
-/* The Hub greeting: Inter Medium with a gradient from light brand blue to navy, not the serif of other headings. */
-.chat-hello{margin:0 auto;width:fit-content;max-width:100%;text-align:center;font-family:var(--font-sans);font-style:normal;font-weight:500;font-size:var(--fs-2xl);line-height:1.25;letter-spacing:-.015em;color:var(--greet-to);background:linear-gradient(90deg,var(--greet-from),var(--greet-to) 60%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.chat-empty{justify-content:center;gap:60px;padding:16px}
+.chat-intro{display:grid;gap:0}
+/* The Hub greeting: the display serif (Newsreader Medium Italic) at 48px, in the brand's text color, right under the mark. */
+.chat-hello{margin:0 auto;max-width:100%;text-align:center;font-family:var(--font-display);font-style:italic;font-weight:500;font-size:var(--fs-hero);line-height:64px;letter-spacing:-.02em;color:var(--accent-text)}
+@media (max-width:600px){.chat-hello{font-size:var(--fs-display);line-height:44px}}
 /* The ring mark, or the install's own logo, above the greeting. */
 .chat-mark{display:flex;justify-content:center}
 .chat-mark .brand-mark{width:130px;height:130px}
 .chat-mark .brand-logo{height:44px;max-width:220px}
 .chat-log{flex:1;min-height:0}
 /* The message column has a capped width; the background fills the window. */
-.chat-column{width:100%;max-width:780px;margin-inline:auto;padding:24px 16px}
-.chat-dock{width:100%;max-width:780px;margin-inline:auto;padding:0 16px 16px;display:grid;gap:12px;view-transition-name:chat-composer}
+.chat-column{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:32px 16px;gap:16px}
+.chat-dock{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:0 16px 16px;display:grid;gap:12px;view-transition-name:chat-composer}
 .chat-empty .chat-dock{max-width:672px;padding-bottom:0;gap:48px}
 /* The composer: Tapas's field focus on the whole box (as .input), none on the text area inside it, and room around the text. */
 .chat-composer [data-slot=input-group]{border-color:var(--border);border-radius:var(--radius-2xl);background:var(--surface);box-shadow:var(--shadow-md)}
@@ -697,6 +702,11 @@ p.sub.con-setup{margin:0 0 16px}
 .composer-chip.quiet{background:transparent;padding:4px 8px}
 .composer-chip[data-popup-open]{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
 .composer-send{width:32px;height:32px;border-radius:var(--radius-full)}
+/* A tool call in a reply, with the approval card or policy notice under it. */
+.chat-tool{display:grid;gap:8px;margin-bottom:16px}
+.chat-tool>[data-slot=collapsible],.chat-tool>.not-prose{margin-bottom:0}
+.chat-tool-mode{padding:0 6px;border-radius:var(--radius-xs);background:var(--idle-soft);color:var(--text-2);font-size:var(--fs-3xs);font-weight:500;line-height:18px}
+.chat-approval{max-width:none}
 .composer-send:disabled{background:var(--border);color:var(--surface);opacity:1}
 /* Files going with the message, above the text. */
 .composer-files{list-style:none;margin:0;padding:14px 20px 0;display:flex;flex-wrap:wrap;gap:8px;width:100%}
@@ -717,6 +727,54 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-suggestion .tone-amber{color:var(--tone-amber)}
 .chat-suggestion .tone-green{color:var(--tone-green)}
 .chat-suggestion .tone-navy{color:var(--tone-navy)}
+/* A reply's thought process: a filled check (a spinner while pi thinks), "Thought for 4s" and a chevron; a click shows the reasoning. */
+.reasoning-trigger{display:inline-flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:var(--text-2);font:inherit;font-size:var(--fs-xs);font-weight:500;line-height:20px;cursor:pointer;border-radius:var(--radius-sm)}
+.reasoning-trigger:hover{color:var(--text)}
+.reasoning-trigger p{margin:0}
+.reasoning-status{width:16px;height:16px;flex:none}
+.reasoning-done{display:inline-grid;place-items:center;border-radius:50%;background:var(--ink);color:var(--on-ink)}
+.reasoning-done svg{width:10px;height:10px}
+.reasoning-spin{color:var(--accent-text);animation:reasoning-spin 1s linear infinite}
+@keyframes reasoning-spin{to{transform:rotate(360deg)}}
+.reasoning-chevron{width:14px;height:14px;color:var(--text-3);transition:transform var(--duration-base) var(--ease-standard)}
+.reasoning-chevron.open{transform:rotate(180deg)}
+@media (prefers-reduced-motion:reduce){.reasoning-spin{animation:none}.reasoning-chevron{transition:none}}
+.reasoning-content{color:var(--text-2);font-size:var(--fs-xs);line-height:20px}
+/* Long lines in the reasoning and in a step's input and result wrap, so nothing hides past the card's edge. */
+.reasoning-content,.work-step-body{overflow-wrap:anywhere}
+.reasoning-content pre,.reasoning-content pre code,.work-step-body pre,.work-step-body pre code{white-space:pre-wrap;overflow-wrap:anywhere}
+.reasoning-content>div{margin-top:10px;padding-left:16px;margin-left:7px;border-left:1px solid var(--border)}
+/* Work steps: a done step is one quiet row (check, what pi did, "Show code"); a running one a brand-tinted card with the call's input on the right. */
+.work-step{width:100%;border-radius:var(--radius-xl);background:var(--surface);overflow:hidden}
+.work-step:has(>[data-phase=working]){background:var(--accent-soft)}
+.work-step-head{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:12px 16px;border:0;background:none;color:var(--text-body);font:inherit;text-align:left;cursor:pointer;border-radius:inherit}
+.work-step-head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.work-step-icon{width:16px;height:16px;flex:none;color:var(--text-2)}
+.work-step-icon.error{color:var(--err)}
+.work-step-icon.waiting{color:var(--warn)}
+.work-step-title{flex:1;min-width:0;font-size:var(--fs-xs);line-height:20px;overflow-wrap:anywhere}
+.work-step-toggle{flex:none;font-size:var(--fs-2xs);font-weight:500;line-height:18px;color:var(--text-2)}
+.work-step-toggle .when-open,.work-step-head[data-panel-open] .work-step-toggle .when-closed{display:none}
+.work-step-head[data-panel-open] .work-step-toggle .when-open{display:inline}
+.work-step-head[data-phase=working]{align-items:stretch;gap:16px;min-height:120px;max-height:160px;padding:0;overflow:hidden}
+.work-step-summary{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:6px;padding:20px 4px 20px 20px}
+.work-step-narration{font-size:var(--fs-sm);font-weight:600;line-height:20px;color:var(--text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.work-step-caption{font-size:var(--fs-3xs);line-height:16px;color:var(--accent-text)}
+/* The input under way, fading out at its foot. */
+.work-step-code{flex:1;min-width:0;padding:16px 16px 0 8px;font-family:var(--font-mono);font-size:var(--fs-2xs);line-height:20px;color:var(--text-3);white-space:pre;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 55%,transparent);mask-image:linear-gradient(to bottom,#000 55%,transparent)}
+@media (max-width:600px){.work-step-code{display:none}}
+.work-step-body{color:var(--text)}
+.work-step-part{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:0 16px 12px}
+.work-step-label{margin:0;font-size:var(--fs-3xs);font-weight:500;line-height:16px;color:var(--text-2)}
+.work-step-error{color:var(--err)}
+/* The user's message: its paragraph sits in the bubble's padding, with no margin of its own. */
+.chat-log .is-user p{margin:0}
+/* Under a finished reply: small text actions. */
+.reply-actions{display:flex;align-items:center;gap:2px;padding-top:4px;margin-left:-8px}
+/* Under a message that asked pi to remember something: whether it was saved */
+.msg-note{display:flex;align-items:center;gap:6px;align-self:flex-end;margin:0;font-size:var(--fs-xs);color:var(--text-3)}
+.reply-action{padding:4px 8px;border:0;border-radius:var(--radius-sm);background:none;color:var(--text-body);font:inherit;font-size:var(--fs-2xs);font-weight:500;line-height:18px;cursor:pointer}
+.reply-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .chat-start{padding:16px;display:grid;gap:12px}
 .chat-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 /* On phones the menu button sits in the corner: room for it above the chat. */
@@ -776,7 +834,7 @@ p.sub.con-setup{margin:0 0 16px}
 .home-recent-grid{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(24px,4vw,48px)}
 .home-recent-grid[aria-busy="true"]{min-height:200px}
 .home-empty{margin:0;color:var(--text-2)}
-.home-tile{display:flex;flex-direction:column;height:100%;overflow:hidden;border:1px solid var(--tile-border);border-radius:var(--radius-2xl);background:var(--surface);box-shadow:var(--shadow-md);color:inherit;text-decoration:none;transition:box-shadow .15s ease,transform .15s ease}
+.home-tile{display:flex;flex-direction:column;height:100%;overflow:hidden;border:1px solid var(--tile-border);border-radius:var(--radius-2xl);background:var(--surface);box-shadow:var(--shadow-md);color:inherit;text-decoration:none;transition:box-shadow var(--duration-base) var(--ease-standard),transform var(--duration-base) var(--ease-standard)}
 .home-tile:hover{box-shadow:var(--shadow-lg)}
 .home-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .home-tile-pic{height:136px;display:grid;place-items:center;overflow:hidden;background:var(--surface-2);border-radius:var(--radius-xl) var(--radius-xl) 0 0}
@@ -808,3 +866,88 @@ p.sub.con-setup{margin:0 0 16px}
   .home-apps{padding:8px 0}
 }
 @media (prefers-reduced-motion:reduce){.home-tile{transition:none}}
+
+/* Settings > Policies: the connector policy rules, one rule's flow, and trying a call. */
+.policy-effect{display:inline-block;font-size:var(--fs-2xs);font-weight:600;line-height:1;padding:5px 9px;border-radius:var(--radius-full);white-space:nowrap;color:var(--text)}
+.policy-effect.deny{background:var(--err-soft)}
+.policy-effect.require_approval{background:var(--warn-soft)}
+.policy-effect.allow{background:var(--ok-soft)}
+.policy-title{font-weight:500}
+.policy-back{display:inline-flex;align-items:center;gap:6px;margin-bottom:12px;font-size:var(--fs-sm)}
+.policy-step-ico{padding:4px;border-radius:var(--radius-full);background:var(--surface-2);color:var(--text-2)}
+.policy-step.end.deny .policy-step-ico,.policy-result.deny .policy-step-ico{background:var(--err-soft);color:var(--err)}
+.policy-step.end.require_approval .policy-step-ico,.policy-result.require_approval .policy-step-ico{background:var(--warn-soft);color:var(--warn)}
+.policy-result.allow .policy-step-ico{background:var(--ok-soft);color:var(--ok)}
+.policy-step-t{font-weight:500;line-height:24px}
+.policy-src,.policy-error{font-variant-ligatures:none;margin:0;padding:12px;border-radius:var(--radius-lg);background:var(--log-bg);font-size:var(--fs-xs);line-height:1.6;white-space:pre;overflow-x:auto;tab-size:4}
+.policy-error{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}
+.policy-try{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 16px}
+.policy-result{display:flex;gap:12px;margin-top:16px;padding:12px;border-radius:var(--radius-lg);border:1px solid var(--border)}
+.policy-result-rules{margin:6px 0 0;padding-left:18px}
+.policy-head{display:flex;align-items:flex-start;gap:16px}
+.policy-mark{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:var(--radius-lg);background:var(--surface-2);border:1px solid var(--border);color:var(--text-2)}
+.policy-head-text{min-width:0}
+.policy-head-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.policy-head-row h2{margin:0}
+.policy-head-text .sub{margin:4px 0 0}
+.policy-where{margin:4px 0 0;overflow-wrap:anywhere}
+
+/* A rule's flow: left to right while it fits, else top to bottom. */
+.pflow-wrap{container-type:inline-size}
+.pflow{list-style:none;margin:0;padding:0;display:flex;align-items:stretch}
+.pflow-step{display:grid;grid-template-columns:44px minmax(0,1fr);grid-template-rows:1fr auto;flex:1 1 0;min-width:0}
+.pflow-step:first-child{flex:0 0 auto;grid-template-columns:minmax(0,1fr)}
+.pflow-step.pflow-outcome{flex:1.3 1 0}
+.pflow-edge{grid-column:1;grid-row:1;position:relative;align-self:start;margin:26px 6px 0 4px;height:2px;background:var(--border-strong)}
+.pflow-edge::after{content:"";position:absolute;right:-1px;top:-4px;width:8px;height:8px;border-top:2px solid var(--border-strong);border-right:2px solid var(--border-strong);transform:rotate(45deg)}
+.pflow-yes{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:var(--fs-2xs);font-weight:600;line-height:1;color:var(--ok)}
+.pflow-node.start,.pflow-node.end{align-self:start}
+.pflow-node{grid-column:-2;grid-row:1;display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface);transition:border-color var(--duration-base) var(--ease-standard),box-shadow var(--duration-base) var(--ease-standard),background-color var(--duration-base) var(--ease-standard)}
+.pflow-node.start,.pflow-node.end{flex-direction:row;align-items:flex-start;gap:10px}
+.pflow-ico{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:var(--radius-md);background:var(--accent-soft);color:var(--accent-text)}
+.pflow-label{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-2xs);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-2)}
+.pflow-head{display:block;font-weight:600;line-height:1.4;color:var(--text);overflow-wrap:anywhere}
+.pflow-body{display:block;margin-top:2px;font-size:var(--fs-sm);color:var(--text-2)}
+.pflow-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.pflow-chip{padding:2px 8px;border-radius:var(--radius-full);background:var(--surface-2);border:1px solid var(--border);font-size:var(--fs-xs);font-weight:400;color:var(--text)}
+.pflow-rego{font-size:var(--fs-xs);font-weight:400;white-space:pre-wrap}
+.pflow-no{grid-column:2;grid-row:2;display:flex;align-items:center;gap:6px;margin:0 0 0 18px;padding-top:14px;border-left:1px dashed var(--border-strong);padding-left:8px;font-size:var(--fs-xs);color:var(--text-2)}
+.pflow-not{padding:2px 8px;border:1px dashed var(--border-strong);border-radius:var(--radius-full);color:var(--text-3)}
+.pflow-node.end.deny{background:var(--err-soft);border-color:transparent}
+.pflow-node.end.require_approval{background:var(--warn-soft);border-color:transparent}
+.pflow-node.end.deny .pflow-ico{background:var(--surface);color:var(--err)}
+.pflow-node.end.require_approval .pflow-ico{background:var(--surface);color:var(--warn)}
+@container (max-width:760px){
+  .pflow{flex-direction:column}
+  .pflow-step,.pflow-step:first-child{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
+  .pflow-edge{grid-column:1;grid-row:1;width:2px;height:28px;margin:4px 0 6px 22px}
+  .pflow-edge::after{top:auto;bottom:-1px;right:auto;left:-3px;transform:rotate(135deg)}
+  .pflow-yes{left:10px;right:auto;bottom:8px}
+  .pflow-node.start,.pflow-node.end{align-self:stretch}
+  .pflow-node{grid-column:1;grid-row:2}
+  .pflow-no{grid-column:1;grid-row:3;margin-left:22px}
+}
+.pflow-step[data-state=held] .pflow-node,.pflow-step[data-state=failed] .pflow-node{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.pflow-step[data-state] .pflow-edge{background:var(--accent)}
+.pflow-step[data-state] .pflow-edge::after{border-color:var(--accent)}
+.pflow-step[data-state=skipped] .pflow-edge{background:var(--border-strong)}
+.pflow-step[data-state=skipped] .pflow-edge::after{border-color:var(--border-strong)}
+.pflow-step[data-state=failed] .pflow-node{border-color:var(--err);box-shadow:0 0 0 3px var(--err-soft)}
+.pflow-step[data-state=failed] .pflow-no{color:var(--err);border-left-color:var(--err);border-left-style:solid}
+.pflow-step[data-state=failed] .pflow-not{border-style:solid;border-color:var(--err);background:var(--err-soft);color:var(--text)}
+.pflow-step[data-state=unknown] .pflow-node{border-style:dashed;border-color:var(--warn)}
+.pflow-step[data-state=skipped]>*{opacity:.4}
+.pflow-step.pflow-outcome[data-state=held] .pflow-node.deny{box-shadow:0 0 0 2px var(--err)}
+.pflow-step.pflow-outcome[data-state=held] .pflow-node.require_approval{box-shadow:0 0 0 2px var(--warn)}
+.pflow-step>*{transition:opacity var(--duration-base) var(--ease-standard)}
+.pflow-foot{margin:18px 0 0}
+.policy-try-box{margin-top:20px;padding-top:20px;border-top:1px solid var(--border)}
+@media (prefers-reduced-motion:reduce){.pflow-node,.pflow-step>*{transition:none}}
+.prego{position:relative}
+.prego-copy{position:absolute;top:8px;right:8px}
+.prego .policy-src{padding-right:48px}
+.rg-comment{color:var(--code-token-comment)}
+.rg-string{color:var(--code-token-string)}
+.rg-constant{color:var(--code-token-constant)}
+.rg-function{color:var(--code-token-function)}
+.rg-keyword{color:var(--code-token-keyword)}

@@ -266,6 +266,12 @@ What each promoted component contract promises today, in the code as it is now. 
 **Errors:** the controller refuses to start when `url` is not an `oci` or `https` url with a host, has a user name or password, or has whitespace, a quote (`"`, `'` or a backtick) or a control character; when `trustBundle` is set without `url`; when `trustBundle.configMap` is not a DNS-1123 subdomain; when `trustBundle.key` is empty or outside `[-._a-zA-Z0-9]`; and with executor `docker` or `process` (`misplaced()`). Each error names the key.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
 
+### Chart value `config.chat.startOnHome` and `GET /api/chat/status` `startOnHome`
+**Owner:** tapas chart (`config.ChatCfg.StartOnHome`), `internal/gateway/chat` (`ChatStatus.StartOnHome`) · **Consumers:** operators' values files; `ui/src/features/chat/queries.ts` (`useStartChatInBackground`) (verified: `rg -n 'startOnHome|StartOnHome' internal deploy ui/src`)
+**Promises:** on by default. While on, the status answers `startOnHome: true` to a person who may chat, and opening Home starts their chat app in the background when it is `Stopped`. Home never creates one. Off (`false`), the status leaves the field out and Home starts nothing. With chat off or no chat template to use, the field is absent. Either way, focusing or typing in the composer starts or creates the app.
+**Errors:** none. A start that fails on Home shows nowhere; the first message starts the app again and shows why.
+**Since:** 2026-12-03 (nebari-dev/tapas#106)
+
 ### Reason `EnvsFull`
 **Owner:** `internal/reasons` (`EnvsFull`), `internal/executor/kube` (`ClassifyPod`, `isEnvsEviction`) · **Consumers:** the app and job status shown in the UI and API; admins reading the reason (verified: `rg -n 'EnvsFull' internal`)
 **Promises:** when the kubelet evicts a pod with `Usage of EmptyDir volume "envs" exceeds the limit ...`, the Started condition is False with reason `EnvsFull`, the kubelet's line as evidence, blamed on the platform. The title is "The environment is bigger than the space for environments"; the copy says restarting will not help and names `config.environments.node.sizeLimit`. The volume name is matched exactly (`pixienv.EnvsVolume`, quoted), so other emptyDir volumes still give `ScratchFull`. The line is the pod's status message, or the newest `Evicted` event's when the pod ended without one (an app that exits 0 on the eviction leaves the pod Succeeded with no reason, as on EKS 1.37); `ScratchFull` reads its line the same way.
@@ -337,3 +343,33 @@ What each promoted component contract promises today, in the code as it is now. 
 **Promises:** true with `location: home`: the first start installs and later starts of any app or job with the same files reuse the install. With `location: node` every start installs again, and the docs say so.
 **Errors:** none.
 **Since:** 2026-12-02 (nebari-dev/tapas#25)
+
+### Connector policy rules as admins read them: `GET /api/admin/connector-policies` and METADATA `custom.when`
+**Owner:** `internal/connectors/policy/opa` (`describe`, `Engine.Rules`), `internal/gateway/connectors` (`registerPolicies`) · **Consumers:** `ui/src/features/settings/admin/AdminPolicies.tsx`; rule authors (verified: `rg -n 'connector-policies|custom.when|RuleIDs' internal ui/src site`)
+**Promises:** the list names each `deny` and `require_approval` rule by `id` (`file:line`, unique in a rule set), with its METADATA title and description, package, effect, the `connectors` and `tools` its un-negated checks name (empty: any), its `conditions` and its Rego. `conditions` are the rule's METADATA `custom.when`, a list of strings, when it has one; else one per body line, each with `rego` and, for the usual shapes, `text` in words. A rule's checks never change a decision. `failed` names a newer version of the files that did not load; `revision` empty means none loaded and every call is denied. `POST .../evaluate` builds the input as the broker would for the same call and phase (approved: `apply` with an approval; else `read` for a read tool, `propose` for a write), answers through `policy.Evaluate` so it fails closed the same way, and names the deciding rules with their ids. With `rule` (an id) it also answers `trace`: whether that rule fired (`held`) and, unless its conditions are its `custom.when`, each check's state in order (`held`, `failed`, `skipped` after a failed one, `unknown` when it cannot be asked on its own), found by asking the first check, then the first two, and so on. It sends nothing to the connector and records nothing.
+**Errors:** 409 while connectors are off; 403 for anyone but a platform admin; 422 when `arguments` is not a JSON object or `rule` is not in the loaded rules. A `custom.when` that is not a list of non-empty strings is ignored, and the steps are read off the body.
+**Since:** 2026-12-03 (nebari-dev/tapas#94)
+
+### Connector broker: structured content of a policy denial
+**Owner:** `internal/connectors/broker` (`deniedByPolicy`, `DeniedOutcome`) · **Consumers:** MCP clients of `/mcp`; `pod/files/agents/chat-results.mjs`; `internal/chatbridge` (`toolMetadata`) (verified: `rg -n 'denied_policy|DeniedOutcome' internal pod/files`)
+**Promises:** a connector tool call the policy denies, in any phase and including a policy that could not be asked (fail closed), is a tool error whose text is unchanged ("Not allowed by the platform's policy: ...") and whose `structuredContent` is `{"outcome": "denied_policy", "message": <that text>}`. A plan held for approval keeps its existing shape, `{"planId", "state": "awaiting_approval", "approveUrl"}`, not an error. No other result carries `outcome`.
+**Errors:** none. A client that reads only the text sees what it saw before.
+**Since:** 2026-12-03 (nebari-dev/tapas#79)
+
+### `javo chat-bridge --pi-extension` and `chat-start.sh` (implicit)
+**Owner:** `internal/cli/podcmd` (`NewChatBridge`), `internal/chatbridge` (`Command.Extensions`), `pod/files/agents/chat-start.sh` · **Consumers:** the chat template's command (verified: `rg -n 'pi-extension|chat-results' internal pod/files`)
+**Promises:** each `--pi-extension` (repeatable) is passed to every pi the bridge starts as `--extension <path>`, after its own arguments. `chat-start.sh` passes `$JAVO_FILES_DIR/agents/chat-results.mjs` (default `/opt/javo`) before the template's arguments, so the template is unchanged. A chat app started before an update keeps its old bridge, without the extension, until it restarts.
+**Errors:** pi refuses to start a conversation when the file is missing; the bridge reports that as it does any pi that failed to start.
+**Since:** 2026-12-03 (nebari-dev/tapas#79)
+
+### pi tool result `details.structuredContent` and held-plan note for Tapas marks (implicit)
+**Owner:** `pod/files/agents/chat-results.mjs` · **Consumers:** `internal/chatbridge` (`Messages`, `toolMetadata`) (verified: `rg -n 'structuredContent' pod/files/agents internal/chatbridge`)
+**Promises:** for a tool of the MCP server named `tapas` (pi's `details.server`), when the server's structured content is a plan waiting for approval (`state` `awaiting_approval` with a `planId`) or a policy denial (`outcome` `denied_policy` with a `message`), the saved tool result's `details` gain `structuredContent` with that object. A held plan's `content`, what the model reads, also gains one text block after the server's (`HELD_NOTE`): the chat shows the change as a card and tells pi the decision, so the model is told not to send the approve link. A denial's content is unchanged. Other results, and other servers', are left as pi made them. Pi 1.4.0 saves `content` and `details` only, so this is the one place a reloaded conversation can read the mark.
+**Errors:** none. A conversation saved without the extension shows those calls as plain results.
+**Since:** 2026-12-03 (nebari-dev/tapas#79)
+
+### Chat stream `toolMetadata.tapas` on tool outputs
+**Owner:** `internal/chatbridge` (`toolMetadata`, `MarkApproval`, `MarkDenied`) · **Consumers:** `ui/src/features/chat/ToolCall.tsx` (`markOf`) (verified: `rg -n 'toolMetadata' internal/chatbridge ui/src/features/chat`)
+**Promises:** on a `tool-output-available` chunk, and on the saved `dynamic-tool` part, of a `tapas` server tool whose result holds a plan waiting for approval, `toolMetadata` is `{"tapas": {"kind": "approval", "planId", "approveUrl"?}}`. On a `tool-output-error` chunk or saved part of a policy denial it is `{"tapas": {"kind": "denied", "message"}}`. Every other tool output has no `toolMetadata`. The output and `errorText` are unchanged. Only the `tapas` server's results are read, so another MCP server cannot claim a Tapas plan; the UI acts on `planId` through the plans API, never on `approveUrl`.
+**Errors:** a mark with a missing field is not sent.
+**Since:** 2026-12-03 (nebari-dev/tapas#79)

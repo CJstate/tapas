@@ -780,6 +780,11 @@ config:
   # page.
   chat:
     enabled: true
+    # Opening Home starts a person's stopped chat app in the background, so
+    # pi is ready before their first message and their conversations list.
+    # It never creates one. Idle stop stops it again when unused. False
+    # waits for the first message, for large or tight clusters.
+    startOnHome: true
   # Proposed changes wait this long for approval.
   plans:
     ttl: 10m

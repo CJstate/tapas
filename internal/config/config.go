@@ -522,10 +522,17 @@ type ConnectorPolicyCfg struct {
 // other /api/chat route answers 404.
 type ChatCfg struct {
 	Enabled *bool `json:"enabled,omitempty"`
+	// StartOnHome starts a person's stopped chat app in the background when
+	// they open Home, so pi is ready before their first message. It never
+	// creates one. On by default; false waits for the first message.
+	StartOnHome *bool `json:"startOnHome,omitempty"`
 }
 
 // IsEnabled reports whether chat is on.
 func (c ChatCfg) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// StartsOnHome reports whether Home starts a stopped chat app.
+func (c ChatCfg) StartsOnHome() bool { return c.StartOnHome == nil || *c.StartOnHome }
 
 // AgentsCfg configures coding-agent apps (templates of category agents).
 type AgentsCfg struct {

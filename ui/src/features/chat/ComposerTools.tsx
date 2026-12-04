@@ -1,8 +1,8 @@
 // The controls along the foot of the chat's composer: files from the home
-// folder, the person's connected accounts, the model pi uses, and voice
-// input. The chat API takes text only, so a file goes as its path, which pi
+// folder, the person's connected accounts, what pi remembers about them, the
+// model pi uses, and voice input. The chat API takes text only, so a file goes as its path, which pi
 // can open: it works in the same home folder.
-import { ChevronDown, FileText, Mic, Plug, Plus, X } from 'lucide-react'
+import { Brain, ChevronDown, FileText, Mic, Plug, Plus, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { usePromptInputController } from '@/components/ai-elements/prompt-input'
-import { useMyConnectors } from '../../lib/queries'
+import { useMemories, useMyConnectors } from '../../lib/queries'
 import { useAgentStatus } from '../ai/ai'
 
 // The file picker and its tree load the first time + is used.
@@ -109,6 +109,49 @@ export function ConnectorsChip() {
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem render={<Link to="/settings/connections" />}>Manage connected accounts</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** What a message starts with to be stored as written (internal/ai/agentproxy). */
+export const REMEMBER = 'remember: '
+
+/**
+ * Memory · n: how much pi remembers about the person, a way to save something
+ * on purpose, and where to see and delete it. It is left out when memory is
+ * off on the platform (the list answers 404) and when pi runs on the person's
+ * own key, which never reaches the platform's memory.
+ */
+export function MemoryChip() {
+  const { textInput } = usePromptInputController()
+  const memories = useMemories()
+  const mode = useAgentStatus().data?.mode
+  if (mode !== 'platform' || !memories.data) return null
+  const n = memories.data.length
+  const remember = () => {
+    if (!textInput.value.toLowerCase().startsWith(REMEMBER.trim())) textInput.setInput(REMEMBER + textInput.value)
+    // After the menu has closed and given focus back to its trigger.
+    setTimeout(() => {
+      const box = document.querySelector<HTMLTextAreaElement>('.chat-composer textarea')
+      box?.focus()
+      box?.setSelectionRange(box.value.length, box.value.length)
+    })
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<button type="button" className="composer-chip" aria-label={`Memory: ${n} remembered`} />}>
+        <Brain size={12} aria-hidden="true" />
+        Memory · {n}
+        <ChevronDown size={12} aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="composer-menu">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>{n === 0 ? 'Nothing remembered yet' : `Pi remembers ${n} ${n === 1 ? 'thing' : 'things'} about you`}</DropdownMenuLabel>
+          <DropdownMenuItem onClick={remember}>Remember something</DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem render={<Link to="/settings/memories" />}>Manage memories</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

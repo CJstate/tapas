@@ -58,6 +58,9 @@ type piMessage struct {
 	ToolCallID   string          `json:"toolCallId"`
 	ToolName     string          `json:"toolName"`
 	IsError      bool            `json:"isError"`
+	// Details is a tool result's details: for a Tapas tool, its mark
+	// (toolMetadata).
+	Details json.RawMessage `json:"details"`
 }
 
 // piBlock is one content block of a message.
@@ -101,7 +104,9 @@ type piEvent struct {
 	ToolCallID string `json:"toolCallId"`
 	ToolName   string `json:"toolName"`
 	Result     *struct {
-		Content json.RawMessage `json:"content"`
+		Content           json.RawMessage `json:"content"`
+		Details           json.RawMessage `json:"details"`
+		StructuredContent json.RawMessage `json:"structuredContent"`
 	} `json:"result"`
 	IsError bool `json:"isError"`
 	Aborted bool `json:"aborted"`
@@ -225,18 +230,23 @@ func (t *Translator) Event(line []byte) []Chunk {
 			t.tools[e.ToolCallID] = id
 			emit(Chunk{"type": "tool-input-available", "toolCallId": id, "toolName": e.ToolName, "input": map[string]any{}, "dynamic": true})
 		}
-		var content json.RawMessage
+		var content, details, structured json.RawMessage
 		if e.Result != nil {
-			content = e.Result.Content
+			content, details, structured = e.Result.Content, e.Result.Details, e.Result.StructuredContent
 		}
 		if len(content) == 0 {
 			content = json.RawMessage("[]")
 		}
+		var c Chunk
 		if e.IsError {
-			emit(Chunk{"type": "tool-output-error", "toolCallId": id, "errorText": errorText(content), "dynamic": true})
+			c = Chunk{"type": "tool-output-error", "toolCallId": id, "errorText": errorText(content), "dynamic": true}
 		} else {
-			emit(Chunk{"type": "tool-output-available", "toolCallId": id, "output": toolOutput{Content: content}, "dynamic": true})
+			c = Chunk{"type": "tool-output-available", "toolCallId": id, "output": toolOutput{Content: content}, "dynamic": true}
 		}
+		if meta := toolMetadata(e.ToolName, e.IsError, details, structured); meta != nil {
+			c["toolMetadata"] = meta
+		}
+		emit(c)
 	case "agent_settled":
 		t.closeParts(emit)
 		reason := finishReason(t.stop)

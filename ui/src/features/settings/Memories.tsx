@@ -1,5 +1,5 @@
 import { Trash2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { MemoryView } from '../../api'
 import { Banner } from '../../components/Banner'
 import { Button } from '../../components/Button'
@@ -8,8 +8,15 @@ import { Confirm } from '../../components/Confirm'
 import { EmptyState } from '../../components/EmptyState'
 import { ApiError, problemText } from '../../lib/http'
 import { useDeleteMemory, useMemories } from '../../lib/queries'
+import { useAgentStatus } from '../ai/ai'
 
 const HINT = 'Tell an agent "remember: ..." to add one.'
+
+/** From this many memories on, the list gets a filter. */
+const FILTER_FROM = 8
+
+/** Whether both times fall on the same day as the list shows it. */
+const sameDay = (a: string, b: string) => day(a) === day(b)
 
 /** "27 Nov 2026". */
 function day(iso: string): string {
@@ -31,6 +38,12 @@ function MemoryRow({ m }: { m: MemoryView }) {
           <dt>Saved</dt>
           <dd>{day(m.createdAt)}</dd>
         </div>
+        {!sameDay(m.createdAt, m.updatedAt) && (
+          <div>
+            <dt>Updated</dt>
+            <dd>{day(m.updatedAt)}</dd>
+          </div>
+        )}
       </dl>
       <div className="tok-act sec-act row">
         <Button ref={btn} size="sm" variant="ghost" icon={Trash2} aria-label={`Delete the memory: ${m.text}`} onClick={() => setAsking(true)}>
@@ -40,7 +53,7 @@ function MemoryRow({ m }: { m: MemoryView }) {
       {asking && (
         <Confirm
           title="Delete this memory?"
-          body={`Agents will no longer remember: ${m.text}`}
+          body={`Agents stop recalling this within 2 minutes: ${m.text}`}
           confirm="Delete"
           icon={Trash2}
           danger
@@ -61,12 +74,27 @@ function MemoryRow({ m }: { m: MemoryView }) {
 /** Settings, Memories: what the platform's memory service holds about the signed-in person, each of which they can delete. */
 export function Memories() {
   const memories = useMemories()
+  // On their own key a person's agents never reach the platform's memory.
+  const own = useAgentStatus().data?.mode === 'own'
+  const [query, setQuery] = useState('')
+  const filterId = useId()
   const list = memories.data ?? []
+  const q = query.trim().toLowerCase()
+  const shown = q ? list.filter((m) => m.text.toLowerCase().includes(q)) : list
+  const filtering = list.length >= FILTER_FROM
   return (
     <section className="section" aria-label="Memories">
       <div className="section-head tok-head">
-        <p className="sub tok-intro">What your coding agents remember about you. {HINT}</p>
+        <p className="sub tok-intro">
+          What your coding agents remember about you. They pick up lasting things you tell them, such as your role and the tools you prefer, and use them in later
+          conversations. {HINT}
+        </p>
       </div>
+      {own && !memories.isError && (
+        <div className="section-sm">
+          <Banner tone="info" title="Your agents run on your own key, so they do not use or add memories." />
+        </div>
+      )}
       <div className="section-sm">
         {memories.isError ? (
           <Banner tone={memories.error instanceof ApiError && memories.error.status === 404 ? 'info' : 'err'} title={problemText(memories.error)} />
@@ -75,13 +103,32 @@ export function Memories() {
         ) : list.length === 0 ? (
           <EmptyState title="Nothing remembered yet." body={HINT} />
         ) : (
-          <Card>
-            <ul className="tok-list" aria-label="Memories">
-              {list.map((m) => (
-                <MemoryRow key={m.id} m={m} />
-              ))}
-            </ul>
-          </Card>
+          <>
+            <div className="mem-bar">
+              <span className="muted small" role="status">
+                {q ? `${shown.length} of ${list.length} memories` : `${list.length} ${list.length === 1 ? 'memory' : 'memories'}`}
+              </span>
+              {filtering && (
+                <>
+                  <label htmlFor={filterId} className="sr-only">
+                    Filter memories
+                  </label>
+                  <input id={filterId} type="search" className="input mem-filter" placeholder="Filter memories" value={query} onChange={(e) => setQuery(e.target.value)} />
+                </>
+              )}
+            </div>
+            {shown.length === 0 ? (
+              <p className="muted">No memory matches "{query.trim()}".</p>
+            ) : (
+              <Card>
+                <ul className="tok-list" aria-label="Memories">
+                  {shown.map((m) => (
+                    <MemoryRow key={m.id} m={m} />
+                  ))}
+                </ul>
+              </Card>
+            )}
+          </>
         )}
       </div>
     </section>

@@ -16,6 +16,9 @@ herdr = "==0.9.5"
 pi-coding-agent = "==1.4.0"
 # ssh-agent and ssh-add for the agent apps' SSH sidecar, and ssh for git.
 openssh = "==10.5p1"
+# For pi to check what it builds and serves (curl localhost:PORT). The same
+# version as the libcurl git already pulls in.
+curl = "==8.23.0"
 
 # Claude Code stays at the version package-lock.json pins and DEPENDENCIES.md
 # records: its own updater would replace it in the home folder with whatever

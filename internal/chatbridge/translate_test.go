@@ -70,8 +70,8 @@ var chunkFields = map[string]struct{ required, optional []string }{
 	"tool-input-start":      {[]string{"toolCallId", "toolName"}, []string{"dynamic"}},
 	"tool-input-delta":      {[]string{"toolCallId", "inputTextDelta"}, nil},
 	"tool-input-available":  {[]string{"toolCallId", "toolName", "input"}, []string{"dynamic"}},
-	"tool-output-available": {[]string{"toolCallId", "output"}, []string{"dynamic"}},
-	"tool-output-error":     {[]string{"toolCallId", "errorText"}, []string{"dynamic"}},
+	"tool-output-available": {[]string{"toolCallId", "output"}, []string{"dynamic", "toolMetadata"}},
+	"tool-output-error":     {[]string{"toolCallId", "errorText"}, []string{"dynamic", "toolMetadata"}},
 	"error":                 {[]string{"errorText"}, nil},
 	"finish":                {nil, []string{"finishReason", "messageMetadata"}},
 }
@@ -458,5 +458,130 @@ func TestHistoryWithAFailedToolCall(t *testing.T) {
 	p := msgs[1].Parts[1]
 	if p["state"] != "output-error" || p["errorText"] != "exit status 1" {
 		t.Errorf("failed tool call %v", p)
+	}
+}
+
+// tapasResult replaces bash_1's result in the recorded reply with a result
+// of the Tapas MCP tool notion__create, as pi's MCP adapter gives it: the
+// server's whole result in structuredContent, its name in details.
+func tapasResult(t *testing.T, server, structured string, isError bool) [][]byte {
+	t.Helper()
+	in := lines(t, "reply-with-tool.jsonl")
+	ev := `{"type":"tool_execution_end","toolCallId":"bash_1","toolName":"mcp__` + server + `__notion__create",` +
+		`"result":{"content":[{"type":"text","text":"shown to the model"}],"details":{"server":"` + server + `","tool":"notion__create"},` +
+		`"structuredContent":{"content":[{"type":"text","text":"shown to the model"}],"structuredContent":` + structured + `}},` +
+		`"isError":` + map[bool]string{true: "true", false: "false"}[isError] + `}`
+	for i, l := range in {
+		if bytes.Contains(l, []byte(`"type":"tool_execution_end","toolCallId":"bash_1"`)) {
+			in[i] = []byte(ev)
+			return in
+		}
+	}
+	t.Fatal("no result of bash_1 in the recording")
+	return nil
+}
+
+const (
+	heldPlan   = `{"planId":"p-1","state":"awaiting_approval","approveUrl":"https://tapas.example.org/approvals/p-1"}`
+	policyDeny = `{"outcome":"denied_policy","message":"Not allowed by the platform's policy: No duplicates."}`
+)
+
+func outputOf(t *testing.T, chunks []Chunk, typ string) Chunk {
+	t.Helper()
+	for _, c := range ofType(chunks, typ) {
+		if c["toolCallId"] == "r1-1-bash_1" {
+			return c
+		}
+	}
+	t.Fatalf("no %s for bash_1", typ)
+	return nil
+}
+
+func TestAPlanWaitingForApprovalIsMarked(t *testing.T) {
+	chunks, _ := reply(t, NewTranslator("r1"), tapasResult(t, TapasServer, heldPlan, false))
+	checkStream(t, chunks)
+	c := outputOf(t, chunks, "tool-output-available")
+	want := `{"tapas":{"approveUrl":"https://tapas.example.org/approvals/p-1","kind":"approval","planId":"p-1"}}`
+	if got := encode(t, c["toolMetadata"]); got != want {
+		t.Fatalf("toolMetadata %s, want %s", got, want)
+	}
+	// The model's text is still the output.
+	if !strings.Contains(encode(t, c["output"]), "shown to the model") {
+		t.Errorf("output %v", c["output"])
+	}
+}
+
+func TestAPolicyDenialIsMarked(t *testing.T) {
+	chunks, _ := reply(t, NewTranslator("r1"), tapasResult(t, TapasServer, policyDeny, true))
+	checkStream(t, chunks)
+	c := outputOf(t, chunks, "tool-output-error")
+	want := `{"tapas":{"kind":"denied","message":"Not allowed by the platform's policy: No duplicates."}}`
+	if got := encode(t, c["toolMetadata"]); got != want {
+		t.Fatalf("toolMetadata %s, want %s", got, want)
+	}
+}
+
+func TestOnlyTapasMarksCount(t *testing.T) {
+	cases := []struct {
+		name, server, structured string
+		isError                  bool
+		typ                      string
+	}{
+		{"another server's plan", "elsewhere", heldPlan, false, "tool-output-available"},
+		{"a plan that failed", TapasServer, heldPlan, true, "tool-output-error"},
+		{"a denial that did not fail", TapasServer, policyDeny, false, "tool-output-available"},
+		{"a connector's own result", TapasServer, `{"results":[{"id":"page"}]}`, false, "tool-output-available"},
+		{"no structured content", TapasServer, `null`, false, "tool-output-available"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			chunks, _ := reply(t, NewTranslator("r1"), tapasResult(t, tc.server, tc.structured, tc.isError))
+			if c := outputOf(t, chunks, tc.typ); c["toolMetadata"] != nil {
+				t.Fatalf("marked: %v", c["toolMetadata"])
+			}
+		})
+	}
+	// Bash's results have no mark.
+	chunks, _ := reply(t, NewTranslator("r1"), lines(t, "reply-with-tool.jsonl"))
+	for _, c := range ofType(chunks, "tool-output-available") {
+		if c["toolMetadata"] != nil {
+			t.Errorf("bash result marked: %v", c)
+		}
+	}
+}
+
+func TestHistoryKeepsMarksFromDetails(t *testing.T) {
+	msgs := Messages([]json.RawMessage{
+		json.RawMessage(`{"role":"user","content":"make a page, then copy one"}`),
+		json.RawMessage(`{"role":"assistant","content":[` +
+			`{"type":"toolCall","id":"c1","name":"mcp__tapas__notion__create","arguments":{}},` +
+			`{"type":"toolCall","id":"c2","name":"mcp__tapas__notion__duplicate","arguments":{}},` +
+			`{"type":"toolCall","id":"c3","name":"mcp__tapas__notion__search","arguments":{}}],"stopReason":"toolUse"}`),
+		// What chat-results.mjs saves: the mark in the details.
+		json.RawMessage(`{"role":"toolResult","toolCallId":"c1","toolName":"mcp__tapas__notion__create","content":[{"type":"text","text":"held"}],` +
+			`"details":{"server":"tapas","tool":"notion__create","structuredContent":` + heldPlan + `},"isError":false}`),
+		json.RawMessage(`{"role":"toolResult","toolCallId":"c2","toolName":"mcp__tapas__notion__duplicate","content":[{"type":"text","text":"denied"}],` +
+			`"details":{"server":"tapas","tool":"notion__duplicate","structuredContent":` + policyDeny + `},"isError":true}`),
+		// Saved without the extension: no mark to read.
+		json.RawMessage(`{"role":"toolResult","toolCallId":"c3","toolName":"mcp__tapas__notion__search","content":[{"type":"text","text":"hits"}],` +
+			`"details":{"server":"tapas","tool":"notion__search"},"isError":false}`),
+	})
+	parts := msgs[1].Parts
+	if got := encode(t, parts[1]["toolMetadata"]); got != `{"tapas":{"approveUrl":"https://tapas.example.org/approvals/p-1","kind":"approval","planId":"p-1"}}` {
+		t.Errorf("held plan %s", got)
+	}
+	if got := encode(t, parts[2]["toolMetadata"]); got != `{"tapas":{"kind":"denied","message":"Not allowed by the platform's policy: No duplicates."}}` {
+		t.Errorf("denial %s", got)
+	}
+	if parts[3]["toolMetadata"] != nil {
+		t.Errorf("search marked: %v", parts[3])
+	}
+}
+
+func TestPiLoadsTheExtensions(t *testing.T) {
+	c := Command{Path: "pi", Sessions: "/s", Extensions: []string{"/opt/javo/agents/chat-results.mjs"}}
+	want := []string{"--mode", "rpc", "--session-dir", "/s", "--session-id", "c1", "--extension", "/opt/javo/agents/chat-results.mjs"}
+	if got := c.args("c1"); !slices.Equal(got, want) {
+		t.Fatalf("args %q, want %q", got, want)
 	}
 }

@@ -1,5 +1,5 @@
 /* Shell. The sidebar follows the Intelligence Hub concept: a 248px panel with labels, or a 64px icon rail. */
-.app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh;transition:grid-template-columns .2s ease}
+.app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh;transition:grid-template-columns var(--duration-base) var(--ease-standard)}
 .app-col{min-width:0}
 /* Above the sticky top bar, so the account menu opens over it. */
 .side{position:sticky;top:0;z-index:6;height:100vh;padding:16px 12px;border-right:1px solid var(--border);background:color-mix(in srgb,var(--chrome) 75%,transparent);display:flex;flex-direction:column;gap:2px}
@@ -13,18 +13,25 @@
 :root[data-theme="dark"] .brand-logo-light{display:none}
 :root[data-theme="dark"] .brand-logo-dark{display:block}
 .brand-name{font-weight:600;font-size:var(--fs-md)}
-/* The person at the top: their avatar and name open the account menu. */
+/* The header: the ring and the product's short name, or the install's logo, then the collapse toggle. */
 .side-head{display:flex;align-items:center;gap:10px;padding:4px 0;margin-bottom:12px}
-.side-head .user-menu{flex:1;min-width:0}
-.side-account{display:flex;align-items:center;gap:10px;width:100%;min-width:0;padding:0;border:none;border-radius:var(--radius-lg);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.side-brand{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden}
+.side-brand-mark{width:32px;height:32px;flex:none}
+.side-brand-logo{height:28px;width:auto;max-width:160px;object-fit:contain;object-position:left center;flex:none}
+.side-brand-name{font-size:var(--fs-sm);font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The person at the foot: avatar, name and detail, and a "more" mark; the account menu opens upward. */
+.side-foot{margin-top:auto;padding-top:8px;flex:none}
+.side-foot .user-menu{width:100%}
+.side-account{display:flex;align-items:center;gap:10px;width:100%;min-width:0;height:38px;padding:0;border:none;border-radius:var(--radius-lg);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .side-account:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .side-avatar{width:32px;height:32px;flex:none;border-radius:50%}
-.side-who{display:flex;flex-direction:column;min-width:0}
+.side-who{display:flex;flex-direction:column;flex:1;min-width:0}
 .side-name,.side-detail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.side-name{font-size:var(--fs-sm);font-weight:500;line-height:17px;color:var(--text)}
-.side-detail{font-size:var(--fs-2xs);line-height:15px;color:var(--text-3)}
-.side-head .menu{left:0;right:auto;top:calc(100% + 6px)}
-.collapse-btn{margin-left:auto;width:32px;height:32px;border-radius:var(--radius-md);border:none;background:transparent;color:var(--text-2);display:grid;place-items:center;flex:none;padding:0;cursor:pointer;transition:background .12s,color .12s}
+.side-name{font-size:var(--fs-sm);font-weight:500;line-height:20px;color:var(--text)}
+.side-detail{font-size:var(--fs-2xs);line-height:18px;color:var(--text-3)}
+.side-more{flex:none;margin-right:6px;color:var(--text-2)}
+.side-foot .menu{left:0;right:auto;top:auto;bottom:calc(100% + 6px);width:100%}
+.collapse-btn{margin-left:auto;width:28px;height:28px;border-radius:var(--radius-md);border:none;background:transparent;color:var(--text-2);display:grid;place-items:center;flex:none;padding:0;cursor:pointer;transition:background var(--duration-fast) var(--ease-standard),color var(--duration-fast) var(--ease-standard)}
 .collapse-btn:hover{color:var(--text)}
 .collapse-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* Sidebar items: links and the Search button share one shape. */
@@ -36,14 +43,13 @@
 .side-divider{width:100%;height:1px;margin:6px 0;border:0;background:var(--border)}
 .nav.sliding{position:relative}
 .nav.sliding>:is(a,.side-item){position:relative;z-index:1}
-.nav-tint{position:absolute;left:0;right:0;top:0;border-radius:var(--radius-lg);background:var(--hover);opacity:0;pointer-events:none;transition:transform .18s ease,height .18s ease,opacity .12s ease}
-.nav-tint[data-jump]{transition:opacity .12s ease}
+.nav-tint{position:absolute;left:0;right:0;top:0;border-radius:var(--radius-lg);background:var(--hover);opacity:0;pointer-events:none;transition:transform var(--duration-base) var(--ease-standard),height var(--duration-base) var(--ease-standard),opacity var(--duration-fast) var(--ease-standard)}
+.nav-tint[data-jump]{transition:opacity var(--duration-fast) var(--ease-standard)}
 .nav.sliding>:is(a,.side-item):hover{background-image:none!important}
-@media (prefers-reduced-motion:reduce){.nav-tint{transition:opacity .12s ease}}
+@media (prefers-reduced-motion:reduce){.nav-tint{transition:opacity var(--duration-fast) var(--ease-standard)}}
 /* The current page: the accent's soft fill, as the Intelligence Hub sidebar marks it. */
 .nav a.active{background:var(--accent-soft);color:var(--text)}
 .nav a.active svg{color:var(--text)}
-.nav-foot{margin-top:auto;align-self:flex-start}
 /* Conversations under the sections: "All" with search and the full list, then the conversations by day.
  * The expanded panel only, as the rail has no room for titles; the list scrolls when it is long. */
 .side-chats{display:flex;flex-direction:column;gap:2px;padding-top:20px;min-height:0;overflow-y:auto;flex:0 1 auto}
@@ -78,15 +84,17 @@
 @media (min-width:761px){
 .app.collapsed{grid-template-columns:64px minmax(0,1fr)}
 .app.collapsed .side{padding:20px 14px;align-items:center;gap:6px}
-.app.collapsed :is(.side-who,.nav .lbl,.side-keys){display:none}
+.app.collapsed :is(.side-who,.side-more,.side-brand-name,.nav .lbl,.side-keys){display:none}
 .app.collapsed .side-head{flex-direction:column;gap:6px;padding:0;margin-bottom:0}
-.app.collapsed .side-account{justify-content:center}
+.app.collapsed .side-account{justify-content:center;width:32px}
+.app.collapsed .side-brand{flex:none}
+.app.collapsed .side-foot .menu{width:auto;min-width:220px}
 .app.collapsed .collapse-btn{margin:0;width:36px;height:36px}
 .app.collapsed .nav{align-items:center;gap:6px}
 .app.collapsed .nav :is(a,.side-item){justify-content:center;width:36px;height:36px;padding:0}
 .app.collapsed .side-divider{width:24px;margin:0}
 .app.collapsed .side-chats{display:none}
-.app.collapsed .nav-foot{align-self:center}
+.app.collapsed .side-foot{padding-top:0}
 }
 .main{padding:32px 32px 64px;max-width:1440px;width:100%;margin-inline:auto}
 /* No top bar: the menu button that opens the sidebar on phones sits in the page's corner. */
@@ -99,7 +107,7 @@
 .app-col>.menu-btn{display:inline-grid}
 .collapse-btn{display:none}
 /* On phones the sidebar is a drawer, always the labeled panel. */
-.side{position:fixed;top:0;left:0;bottom:0;width:min(280px,85vw);height:100dvh;z-index:30;padding:16px 12px;background:var(--chrome);transform:translateX(-100%);visibility:hidden;transition:transform .2s ease,visibility .2s;box-shadow:var(--shadow-lg)}
+.side{position:fixed;top:0;left:0;bottom:0;width:min(280px,85vw);height:100dvh;z-index:30;padding:16px 12px;background:var(--chrome);transform:translateX(-100%);visibility:hidden;transition:transform var(--duration-base) var(--ease-standard),visibility var(--duration-base) var(--ease-standard);box-shadow:var(--shadow-lg)}
 .side.open{transform:none;visibility:visible}
 .nav-backdrop{display:block;position:fixed;inset:0;z-index:29;background:var(--scrim)}
 }
@@ -109,7 +117,7 @@
 .kbd{font-family:var(--font-sans);font-size:var(--fs-2xs);font-weight:500;min-width:22px;height:22px;padding:0 6px;display:inline-grid;place-items:center;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-2);color:var(--text-2);box-shadow:0 1px 0 var(--key-edge)}
 
 /* Button */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:var(--btn-h);min-width:var(--btn-min-w);padding:0 var(--btn-px);border-radius:var(--radius-md);border:1px solid var(--border);background:var(--surface);color:var(--text);font-weight:500;font-size:var(--fs-xs);line-height:20px;white-space:nowrap;box-shadow:var(--shadow);transition:transform .06s ease,background .12s ease}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:var(--btn-h);min-width:var(--btn-min-w);padding:0 var(--btn-px);border-radius:var(--radius-md);border:1px solid var(--border);background:var(--surface);color:var(--text);font-weight:500;font-size:var(--fs-xs);line-height:20px;white-space:nowrap;box-shadow:var(--shadow);transition:transform var(--duration-fast) var(--ease-standard),background var(--duration-fast) var(--ease-standard)}
 .btn:active{transform:translateY(1px);box-shadow:none}
 .btn svg{color:var(--text-2);flex:none}
 .btn.primary{background:var(--ink);border-color:var(--ink);color:var(--on-ink);box-shadow:none}
@@ -132,6 +140,14 @@
 .menu-item{display:flex;align-items:center;gap:10px;width:100%;height:var(--btn-h-sm);padding:0 10px;border:none;border-radius:var(--radius-md);background:none;color:var(--text);font:inherit;font-size:var(--fs-sm);cursor:pointer;text-align:left}
 .menu-item svg{color:var(--text-2)}
 .menu-item:focus-visible{outline:none}
+/* Appearance in the account menu: its name, then System, Light and Dark as one segmented row. */
+.menu-theme{display:flex;align-items:center;gap:10px;height:var(--btn-h-sm);padding:0 4px 0 10px;font-size:var(--fs-sm);color:var(--text)}
+.menu-theme>svg{flex:none;color:var(--text-2)}
+.menu-theme-label{flex:1}
+.menu-theme-seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--radius-md);background:var(--idle-soft)}
+.menu-theme-option{display:inline-grid;place-items:center;width:24px;height:20px;padding:0;border:0;border-radius:var(--radius-sm);background:none;color:var(--text-2);cursor:pointer}
+.menu-theme-option[aria-checked="true"]{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
+.menu-theme-option:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
 /* Segmented */
 .seg{display:inline-flex;align-items:center;padding:3px;gap:2px;border-radius:var(--radius-lg);background:var(--surface-2);border:1px solid var(--border)}
@@ -143,8 +159,8 @@
 /* In a form field the track lines up with the labels and inputs, not its focus padding. */
 .field>.switch{align-self:flex-start;margin-left:-4px}
 .switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.switch-track{position:relative;flex:none;width:32px;height:18px;border-radius:var(--radius-full);background:var(--border-strong);transition:background .15s}
-.switch-thumb{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.switch-track{position:relative;flex:none;width:32px;height:18px;border-radius:var(--radius-full);background:var(--border-strong);transition:background var(--duration-base) var(--ease-standard)}
+.switch-thumb{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform var(--duration-base) var(--ease-standard)}
 .switch[aria-checked="true"] .switch-track{background:var(--accent)}
 .switch[aria-checked="true"] .switch-thumb{transform:translateX(14px)}
 @media (prefers-reduced-motion:reduce){.switch-track,.switch-thumb{transition:none}}
@@ -171,7 +187,7 @@
 /* More */
 .more-toggle{text-align:left;border:0;background:transparent;cursor:pointer;display:inline-flex;align-items:center;gap:6px;min-height:var(--btn-h-sm);color:var(--text-2);font-weight:500;font-size:var(--fs-sm);padding:0;user-select:none}
 .more-toggle:hover{color:var(--text)}
-.more-chevron{transition:transform .15s ease;flex:none}
+.more-chevron{transition:transform var(--duration-base) var(--ease-standard);flex:none}
 .more-chevron.open{transform:rotate(90deg)}
 /* One rule for every Show more: 12px under the list, grid or box it follows (18px to the text), none when it opens a container. */
 .more{margin-top:12px}
@@ -257,7 +273,7 @@
 .ansi-bold{font-weight:600}.ansi-dim{color:var(--log-dim)}.ansi-italic{font-style:italic}.ansi-underline{text-decoration:underline}
 
 /* LogView: the one log viewer. A framed surface with its own header bar. */
-.lv{display:flex;flex-direction:column;min-width:0;background:var(--log-bg);border:1px solid var(--border);border-radius:var(--radius-lg);transition:border-color .12s ease,box-shadow .12s ease}
+.lv{display:flex;flex-direction:column;min-width:0;background:var(--log-bg);border:1px solid var(--border);border-radius:var(--radius-lg);transition:border-color var(--duration-fast) var(--ease-standard),box-shadow var(--duration-fast) var(--ease-standard)}
 .lv:has(.lv-body:focus-visible){border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
 .lv-head{display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 8px 6px 14px;background:var(--log-head);border-bottom:1px solid var(--border);border-radius:calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0}
 .lv.card-lv{border-radius:var(--radius-xl);box-shadow:var(--shadow)}
@@ -294,7 +310,7 @@
 @media (max-width:760px){.lv-count{display:none}}
 
 /* IconButton: a quiet key with only an icon; its label is the tooltip. */
-.icon-btn{position:relative;display:inline-grid;place-items:center;flex:none;width:var(--btn-h-sm);height:var(--btn-h-sm);padding:0;border-radius:var(--radius-md);border:1px solid transparent;background:transparent;color:var(--text-2);transition:background .12s ease,color .12s ease}
+.icon-btn{position:relative;display:inline-grid;place-items:center;flex:none;width:var(--btn-h-sm);height:var(--btn-h-sm);padding:0;border-radius:var(--radius-md);border:1px solid transparent;background:transparent;color:var(--text-2);transition:background var(--duration-fast) var(--ease-standard),color var(--duration-fast) var(--ease-standard)}
 .icon-btn:hover{background:var(--surface);border-color:var(--border);color:var(--text);box-shadow:0 1px 0 var(--key-edge)}
 .icon-btn[aria-pressed="true"]{background:var(--surface);border-color:var(--border-strong);color:var(--text);box-shadow:inset 0 1px 0 var(--key-hi),0 1px 0 var(--key-edge)}
 .icon-btn.danger,.icon-btn.danger:hover{color:var(--err)}
@@ -345,7 +361,7 @@
 /* HomeTree: a place of the person's files as a tree, the one look of the file picker and of what an agent can access. */
 .tree{display:flex;flex-direction:column;gap:2px;min-width:0;container-type:inline-size}
 .tree .empty-state{border:0;box-shadow:none;background:transparent;grid-template-columns:auto minmax(0,1fr)}
-.tree-row{--tree-in:calc(var(--tree-level,0)*20px);border-radius:var(--radius-md);transition:background-color .15s,box-shadow .15s}
+.tree-row{--tree-in:calc(var(--tree-level,0)*20px);border-radius:var(--radius-md);transition:background-color var(--duration-base) var(--ease-standard),box-shadow var(--duration-base) var(--ease-standard)}
 .tree-row:not(.lit):not(.sel):not(.dim):hover{background:var(--hover)}
 .tree-row.sel{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
 .tree-row.dim{opacity:.45;cursor:not-allowed}
@@ -353,11 +369,11 @@
 .tree-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-height:40px;padding:6px 12px 6px calc(8px + var(--tree-in))}
 .tree-twist{flex:none;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--radius-sm);background:none;color:var(--text-3)}
 button.tree-twist:hover{background:var(--hover);color:var(--text)}
-.tree-twist svg{transition:transform .15s}
+.tree-twist svg{transition:transform var(--duration-base) var(--ease-standard)}
 .tree-row[aria-expanded="true"]>.tree-line>.tree-twist svg{transform:rotate(90deg)}
 .tree-icon{flex:none;color:var(--text-3)}
 .tree-name{flex:1 1 160px;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;color:var(--text)}
-.tree-name .mono{overflow-wrap:anywhere;transition:color .15s}
+.tree-name .mono{overflow-wrap:anywhere;transition:color var(--duration-base) var(--ease-standard)}
 .tree-note{font-size:var(--fs-xs);color:var(--text-2)}
 .tree-tag{color:var(--accent-text)}
 .tree-meta{flex:none;display:flex;gap:16px;font-size:var(--fs-xs);color:var(--text-3);white-space:nowrap}
@@ -525,7 +541,7 @@ button.tree-twist:hover{background:var(--hover);color:var(--text)}
 
 /* The steps of an app that just started fold away smoothly. */
 .started-ok{flex:none;color:var(--ok)}
-.fold{display:grid;grid-template-rows:0fr;transition:grid-template-rows .4s ease}
+.fold{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--duration-slow) var(--ease-standard)}
 .fold[data-open="true"]{grid-template-rows:1fr}
 /* The clip reaches past the content by the toggle tint's pad, so full-row toggles inside keep their tint's ends and corners. */
 .fold-inner{overflow:hidden;min-height:0;padding-inline:var(--more-pad);margin-inline:calc(-1 * var(--more-pad))}
@@ -604,7 +620,7 @@ button.tree-twist:hover{background:var(--hover);color:var(--text)}
 .rq .btn.danger svg,.bnr .btn.danger svg,.confirm .btn.danger svg{color:var(--on-ink)}
 .det-btn{display:inline-flex;gap:6px;align-items:center;font:inherit;font-size:var(--fs-xs);font-weight:500;color:var(--text-2);background:none;border:0;padding:8px 4px;cursor:pointer;border-radius:var(--radius-sm)}
 .det-btn:hover{color:var(--text)}
-.det-btn svg{transition:transform .2s cubic-bezier(.16,1,.3,1)}
+.det-btn svg{transition:transform var(--duration-base) var(--ease-emphasized)}
 .det-btn[aria-expanded="true"] svg{transform:rotate(180deg)}
 .det{display:grid;gap:10px}
 .det dl{margin:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 18px;font-size:var(--fs-xs);background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px 14px}
@@ -638,7 +654,7 @@ button.tree-twist:hover{background:var(--hover);color:var(--text)}
 .bnr-text{display:grid;gap:8px;min-width:0}
 .bnr .bar{padding:0;flex-wrap:nowrap}
 /* The toast repeats what a decision did. */
-.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);opacity:0;pointer-events:none;background:var(--ink);color:var(--on-ink);padding:12px 18px;border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);display:flex;gap:10px;align-items:center;font-size:var(--fs-sm);max-width:min(560px,calc(100vw - 32px));transition:opacity .2s cubic-bezier(.16,1,.3,1),transform .3s cubic-bezier(.16,1,.3,1);z-index:80}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);opacity:0;pointer-events:none;background:var(--ink);color:var(--on-ink);padding:12px 18px;border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);display:flex;gap:10px;align-items:center;font-size:var(--fs-sm);max-width:min(560px,calc(100vw - 32px));transition:opacity var(--duration-base) var(--ease-emphasized),transform var(--duration-slow) var(--ease-emphasized);z-index:80}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast svg{flex:none}
 @media (prefers-reduced-motion:reduce){.toast,.det-btn svg{transition:none}}

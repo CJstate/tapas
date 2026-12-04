@@ -410,8 +410,16 @@ func TestChatStatus(t *testing.T) {
 	}
 	got = chatStatus(t, f, f.Session("bob-1"))
 	app, _ := got["app"].(map[string]any)
-	if got["enabled"] != true || app["name"] != "chat" || app["phase"] != "Stopped" {
+	if got["enabled"] != true || app["name"] != "chat" || app["phase"] != "Stopped" || got["startOnHome"] != true {
 		t.Errorf("bob, with a stopped chat app: %v", got)
+	}
+}
+
+// chat.startOnHome false leaves the start to the first message.
+func TestChatStatusWithoutStartOnHome(t *testing.T) {
+	f := apitest.New(t, apitest.Options{NoChatStartOnHome: true}, chatTemplate(), chatApp("bob-1", "chat", "Stopped"))
+	if got := chatStatus(t, f, f.Session("bob-1")); got["enabled"] != true || got["startOnHome"] != nil {
+		t.Errorf("status with startOnHome off: %v", got)
 	}
 }
 
@@ -431,7 +439,7 @@ func TestChatTurnedOff(t *testing.T) {
 	f := apitest.New(t, apitest.Options{ChatOff: true, AppAddr: func(context.Context, workload.Ref, int32) (string, error) { return "127.0.0.1:1", nil }},
 		chatTemplate(), chatApp(apitest.LocalAlice(), "chat", "Running"))
 	c := f.LoginAlice()
-	if got := chatStatus(t, f, c); got["enabled"] != false || got["app"] != nil {
+	if got := chatStatus(t, f, c); got["enabled"] != false || got["app"] != nil || got["startOnHome"] != nil {
 		t.Errorf("status with chat off: %v", got)
 	}
 	conv := "/api/chat/conversations/" + chatConv

@@ -76,9 +76,21 @@ type Engine struct {
 type ruleSet struct {
 	query    rego.PreparedEvalQuery
 	revision string
+	files    []policy.RuleFile
+	rules    []policy.Rule
+	// ids is each rule's id by what a decision knows of it: its package,
+	// effect and title.
+	ids map[ruleKey]string
+	// compiler compiled the rules, and traces is what tracing each rule
+	// needs, by id.
+	compiler *ast.Compiler
+	traces   map[string]traceable
 }
 
-var _ policy.Checker = (*Engine)(nil)
+// ruleKey is a rule as a decision sees it.
+type ruleKey struct{ pkg, effect, title string }
+
+var _ policy.Describer = (*Engine)(nil)
 
 // New is an Engine with no rules loaded: it denies until Reload or Start
 // loads some.
@@ -165,7 +177,7 @@ func (e *Engine) load(ctx context.Context) error {
 	if rev == e.failed {
 		return &stillBroken{e.failedErr}
 	}
-	q, err := compile(ctx, files)
+	q, c, rules, traces, err := compile(ctx, files)
 	if err != nil {
 		if ctx.Err() == nil { // the files' fault, not a load cut short
 			e.failed, e.failedErr = rev, err
@@ -173,7 +185,17 @@ func (e *Engine) load(ctx context.Context) error {
 		return err
 	}
 	e.failed, e.failedErr = "", nil
-	e.cur.Store(&ruleSet{query: q, revision: rev})
+	rs := &ruleSet{query: q, revision: rev, rules: rules, ids: map[ruleKey]string{}, compiler: c, traces: traces}
+	for _, f := range files {
+		rs.files = append(rs.files, policy.RuleFile{Name: f.name, Source: string(f.src)})
+	}
+	for _, r := range rules {
+		k := ruleKey{r.Package, string(r.Effect), r.Title}
+		if _, dup := rs.ids[k]; !dup {
+			rs.ids[k] = r.ID
+		}
+	}
+	e.cur.Store(rs)
 	slog.Info("connector policy rules loaded", "dir", e.dir, "revision", rev, "files", len(files))
 	return nil
 }
@@ -297,32 +319,36 @@ var schemas = sync.OnceValue(func() *ast.SchemaSet {
 	return ss
 })
 
-// compile parses, checks and prepares files as one rule set.
-func compile(ctx context.Context, files []ruleFile) (rego.PreparedEvalQuery, error) {
+// compile parses, checks and prepares files as one rule set, and
+// describes its rules.
+func compile(ctx context.Context, files []ruleFile) (rego.PreparedEvalQuery, *ast.Compiler, []policy.Rule, map[string]traceable, error) {
 	modules := map[string]*ast.Module{}
 	effects := 0
 	for _, f := range files {
 		m, err := ast.ParseModuleWithOpts(f.name, string(f.src), ast.ParserOptions{ProcessAnnotation: true, RegoVersion: ast.RegoV1})
 		if err != nil {
-			return rego.PreparedEvalQuery{}, err
+			return rego.PreparedEvalQuery{}, nil, nil, nil, err
 		}
 		n, err := checkModule(f.name, m)
 		if err != nil {
-			return rego.PreparedEvalQuery{}, err
+			return rego.PreparedEvalQuery{}, nil, nil, nil, err
 		}
 		effects += n
 		modules[f.name] = m
 	}
 	if effects == 0 {
-		return rego.PreparedEvalQuery{}, errors.New("no deny or require_approval rule: rules that decide nothing are taken for rules that did not load")
+		return rego.PreparedEvalQuery{}, nil, nil, nil, errors.New("no deny or require_approval rule: rules that decide nothing are taken for rules that did not load")
 	}
+	// Described before compiling: the compiler rewrites the bodies.
+	rules, traces := describe(files, modules)
 	c := ast.NewCompiler().WithCapabilities(capabilities()).WithStrict(true).WithSchemas(schemas())
 	if c.Compile(modules); c.Failed() {
-		return rego.PreparedEvalQuery{}, c.Errors
+		return rego.PreparedEvalQuery{}, nil, nil, nil, c.Errors
 	}
-	return rego.New(
+	q, err := rego.New(
 		rego.Query(query), rego.Compiler(c), rego.Capabilities(capabilities()), rego.StrictBuiltinErrors(true), rego.SetRegoVersion(ast.RegoV1),
 	).PrepareForEval(ctx)
+	return q, c, rules, traces, err
 }
 
 // checkModule refuses a module outside the rules' packages, and a deny or
@@ -409,12 +435,30 @@ func (e *Engine) Check(ctx context.Context, in policy.Input) (policy.Decision, e
 	if err != nil {
 		return policy.Decision{}, fmt.Errorf("evaluate the rules (revision %s): %s", rs.revision, evalFailure(err))
 	}
-	d, err := decide(rs2)
+	d, fired, err := decide(rs2)
 	if err != nil {
 		return policy.Decision{}, fmt.Errorf("rules revision %s: %w", rs.revision, err)
 	}
 	d.Revision = rs.revision
+	for _, r := range fired {
+		d.RuleIDs = append(d.RuleIDs, rs.ids[ruleKey{r.pkg, string(d.Effect), r.title}])
+	}
 	return d, nil
+}
+
+// Rules is the rule set loaded now, and the newer files that did not load
+// if there are any.
+func (e *Engine) Rules() policy.RuleSet {
+	var out policy.RuleSet
+	if rs := e.cur.Load(); rs != nil {
+		out.Revision, out.Files, out.Rules = rs.revision, rs.files, rs.rules
+	}
+	e.reload.Lock()
+	if e.failed != "" && e.failedErr != nil {
+		out.Failed = &policy.LoadFailure{Revision: e.failed, Error: e.failedErr.Error()}
+	}
+	e.reload.Unlock()
+	return out
 }
 
 // evalFailure says what went wrong evaluating, by its kind and where in
@@ -457,24 +501,24 @@ func inputValue(in policy.Input) (ast.Value, error) {
 
 // decide reads the query's one answer: deny beats require_approval, which
 // beats allow. Any answer of another shape is an error.
-func decide(rs rego.ResultSet) (policy.Decision, error) {
+func decide(rs rego.ResultSet) (policy.Decision, []rule, error) {
 	if len(rs) != 1 {
-		return policy.Decision{}, fmt.Errorf("%d answers, want 1", len(rs))
+		return policy.Decision{}, nil, fmt.Errorf("%d answers, want 1", len(rs))
 	}
 	out, ok := rs[0].Bindings["out"].([]any)
 	if !ok {
-		return policy.Decision{}, errors.New("no answer")
+		return policy.Decision{}, nil, errors.New("no answer")
 	}
 	var deny, ask []rule
 	for _, row := range out {
 		r, _ := row.([]any)
 		if len(r) != 4 {
-			return policy.Decision{}, errors.New("an answer of the wrong shape")
+			return policy.Decision{}, nil, errors.New("an answer of the wrong shape")
 		}
 		ns, pkg, name := r[0], r[1], r[2]
-		rules, err := rulesOf(r[3])
+		rules, err := rulesOf(fmt.Sprintf("tapas.%v.%v", ns, pkg), r[3])
 		if err != nil {
-			return policy.Decision{}, fmt.Errorf("tapas.%v.%v.%v: %w", ns, pkg, name, err)
+			return policy.Decision{}, nil, fmt.Errorf("tapas.%v.%v.%v: %w", ns, pkg, name, err)
 		}
 		if name == ruleDeny {
 			deny = append(deny, rules...)
@@ -487,19 +531,19 @@ func decide(rs rego.ResultSet) (policy.Decision, error) {
 	slices.SortFunc(ask, byTitle)
 	switch {
 	case len(deny) > 0:
-		return policy.Decision{Effect: policy.Deny, Reason: reasonOf(deny), Rules: titles(deny)}, nil
+		return policy.Decision{Effect: policy.Deny, Reason: reasonOf(deny), Rules: titles(deny)}, deny, nil
 	case len(ask) > 0:
-		return policy.Decision{Effect: policy.RequireApproval, Reason: reasonOf(ask), Rules: titles(ask)}, nil
+		return policy.Decision{Effect: policy.RequireApproval, Reason: reasonOf(ask), Rules: titles(ask)}, ask, nil
 	}
-	return policy.Decision{Effect: policy.Allow}, nil
+	return policy.Decision{Effect: policy.Allow}, nil, nil
 }
 
-// rule is one rule that fired.
-type rule struct{ title, description string }
+// rule is one rule that fired, and its package.
+type rule struct{ pkg, title, description string }
 
-// rulesOf reads a deny or require_approval set: objects with a non-empty
-// string title and description.
-func rulesOf(v any) ([]rule, error) {
+// rulesOf reads a deny or require_approval set of package pkg: objects
+// with a non-empty string title and description.
+func rulesOf(pkg string, v any) ([]rule, error) {
 	elems, ok := v.([]any)
 	if !ok {
 		return nil, errors.New("not a set")
@@ -512,7 +556,7 @@ func rulesOf(v any) ([]rule, error) {
 		if strings.TrimSpace(title) == "" || strings.TrimSpace(desc) == "" {
 			return nil, errors.New("an element without a title and description (use rego.metadata.rule())")
 		}
-		out = append(out, rule{title: title, description: desc})
+		out = append(out, rule{pkg: pkg, title: title, description: desc})
 	}
 	return out, nil
 }

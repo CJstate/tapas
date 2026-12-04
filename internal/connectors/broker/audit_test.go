@@ -16,6 +16,7 @@ import (
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/authz"
 	"github.com/nebari-dev/javo/internal/connectors"
+	"github.com/nebari-dev/javo/internal/connectors/broker"
 	"github.com/nebari-dev/javo/internal/connectors/client"
 	"github.com/nebari-dev/javo/internal/connectors/connectorstest"
 	"github.com/nebari-dev/javo/internal/connectors/policy"
@@ -130,7 +131,12 @@ func TestEachOutcomeWritesOneRow(t *testing.T) {
 			if c.Propose != nil {
 				c.Propose = planWith(f)
 			}
-			call(t, f, c, tc.tool, tc.args)
+			res := call(t, f, c, tc.tool, tc.args)
+			// A policy denial is marked in every phase, and only a denial is.
+			m, _ := res.StructuredContent.(map[string]any)
+			if denied := tc.detail["outcome"] == "denied_policy"; denied != (m["outcome"] == broker.DeniedOutcome) || denied && m["message"] != text(t, res) {
+				t.Errorf("structured content %#v", res.StructuredContent)
+			}
 			rows := callRows(t, f.db)
 			if len(rows) != 1 {
 				t.Fatalf("%d rows: %+v", len(rows), rows)

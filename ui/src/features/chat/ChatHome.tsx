@@ -22,8 +22,8 @@ import { Banner } from '../../components/Banner'
 import { BrandLogo } from '../../components/BrandLogo'
 import { useAgentStatus } from '../ai/ai'
 import type { ChatControls } from './ChatSession'
-import { conversationsKey, newConversationId, noteStarted, useChatStatus } from './queries'
-import { AttachButton, Attachments, ConnectorsChip, ModelChip, VoiceButton, withFiles } from './ComposerTools'
+import { conversationsKey, newConversationId, noteStarted, useChatStatus, useWarmChatApp } from './queries'
+import { AttachButton, Attachments, ConnectorsChip, MemoryChip, ModelChip, VoiceButton, withFiles } from './ComposerTools'
 import { titleOf, useChatTitle, withTransition } from './shell'
 import { SUGGESTIONS } from './suggestions'
 
@@ -45,6 +45,8 @@ interface ComposerProps {
 
 function Composer({ controls, focus, onSend }: ComposerProps) {
   const { textInput } = usePromptInputController()
+  // Writing a message starts the chat app, or creates it, so the message waits less.
+  const warm = useWarmChatApp()
   // Files of the home folder going with the next message, by their path.
   const [files, setFiles] = useState<string[]>([])
   const busy = controls?.busy ?? false
@@ -72,12 +74,17 @@ function Composer({ controls, focus, onSend }: ComposerProps) {
           placeholder="Ask or build anything"
           autoFocus={focus}
           // Load the conversation's code now, so the move to it does not wait on a download.
-          onFocus={() => void loadSession()}
+          onFocus={() => {
+            void loadSession()
+            warm()
+          }}
+          onInput={warm}
         />
       </PromptInputBody>
       <PromptInputFooter className="composer-bar">
         <AttachButton onAdd={(f) => setFiles((fs) => (fs.includes(f) ? fs : [...fs, f]))} />
         <ConnectorsChip />
+        <MemoryChip />
         <span className="composer-spacer" />
         <ModelChip />
         <VoiceButton />

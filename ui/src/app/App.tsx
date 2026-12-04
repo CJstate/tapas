@@ -7,16 +7,17 @@ import { Login } from '../features/auth/Login'
 import { NewApp } from '../features/apps/NewApp'
 import { PlanPage } from '../features/ai/PlanPage'
 import { SessionGuard } from './SessionGuard'
+import { About } from '../features/settings/About'
 import { ConnectionCallback } from '../features/settings/ConnectionCallback'
 import { Connections } from '../features/settings/Connections'
 import { Memories } from '../features/settings/Memories'
-import { General } from '../features/settings/General'
 import { Secrets } from '../features/settings/Secrets'
 import { ApiTokens, Settings } from '../features/settings/Settings'
 import { AdminAI } from '../features/settings/admin/AdminAI'
 import { AdminAgents } from '../features/settings/admin/AdminAgents'
 import { AdminApps } from '../features/settings/admin/AdminApps'
 import { AdminConnectors } from '../features/settings/admin/AdminConnectors'
+import { AdminPolicies, AdminPolicy } from '../features/settings/admin/AdminPolicies'
 import { Backups } from '../features/settings/admin/Backups'
 import { Storage } from '../features/settings/admin/Storage'
 import { Usage } from '../features/settings/admin/Usage'
@@ -51,19 +52,23 @@ export function AppRoutes() {
           path: 'settings',
           element: <Settings />,
           children: [
-            { index: true, element: <General /> },
+            // Settings opens on its first section.
+            { index: true, element: <Navigate to="tokens" replace /> },
             { path: 'tokens', element: <ApiTokens /> },
             { path: 'secrets', element: <Secrets /> },
             { path: 'connections', element: <Connections /> },
             { path: 'connections/callback/:slug', element: <ConnectionCallback /> },
             { path: 'memories', element: <Memories /> },
+            { path: 'ai', element: <AdminAI /> },
+            { path: 'connectors', element: <AdminConnectors /> },
+            { path: 'policies', element: <AdminPolicies /> },
+            { path: 'policies/:id', element: <AdminPolicy /> },
+            { path: 'agents', element: <AdminAgents /> },
             { path: 'apps', element: <AdminApps /> },
             { path: 'usage', element: <Usage /> },
-            { path: 'backups', element: <Backups /> },
             { path: 'storage', element: <Storage /> },
-            { path: 'ai', element: <AdminAI /> },
-            { path: 'agents', element: <AdminAgents /> },
-            { path: 'connectors', element: <AdminConnectors /> },
+            { path: 'backups', element: <Backups /> },
+            { path: 'about', element: <About /> },
           ],
         },
         { path: 'plans/:id', element: <PlanPage /> },

@@ -12,6 +12,8 @@ import {
   adminSetAiSettings,
   adminBackUpNow,
   adminConnectorCatalog,
+  adminConnectorPolicies,
+  adminTryConnectorPolicy,
   adminCreateConnector,
   adminDeleteConnector,
   adminListConnectors,
@@ -30,6 +32,7 @@ import {
   stopWorkspace,
   type AdminSetAiSettingsData,
   type ConnectorInput,
+  type PolicyTry,
   type RestoreScope,
   type RunRequestBody,
 } from '../../../api'
@@ -45,6 +48,7 @@ const keys = {
   agentAccessOf: (name: string) => ['admin', 'agent-access', name] as const,
   connectors: ['admin', 'connectors'] as const,
   catalog: ['admin', 'connectors', 'catalog'] as const,
+  policies: ['admin', 'connector-policies'] as const,
 }
 
 /** Whether the signed-in person is a platform admin (GET /api/me roles). */
@@ -362,4 +366,21 @@ export function useRefreshConnectorTools() {
 export function useReloadConnectors() {
   const qc = useQueryClient()
   return () => void qc.invalidateQueries({ queryKey: keys.connectors })
+}
+
+/** The connector policy rules the gateway has loaded; asked again every minute, as a ConfigMap change reaches the gateway in about one. */
+export function useConnectorPolicies(enabled = true) {
+  return useQuery({
+    queryKey: keys.policies,
+    queryFn: async () => (await adminConnectorPolicies({ throwOnError: true })).data,
+    enabled,
+    refetchInterval: 60_000,
+  })
+}
+
+/** What the loaded rules decide for a call; nothing is sent to the connector. */
+export function useTryConnectorPolicy() {
+  return useMutation({
+    mutationFn: async (body: PolicyTry) => (await adminTryConnectorPolicy({ body, throwOnError: true })).data,
+  })
 }

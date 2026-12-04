@@ -4,7 +4,7 @@
 // /chat/{id}, and the composer moves to the bottom as the reply streams in.
 // The composer stays mounted through that move, and so does the open
 // conversation (ChatSession), which owns the stream. /chat?prompt= fills the
-// composer without sending, for Home's starter ideas.
+// composer without sending, for links that open a chat with a prompt.
 import { ArrowUp } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
@@ -197,7 +197,7 @@ export function ChatHome() {
       ) : (
         <div className="chat-intro">
           <div className="chat-mark" aria-hidden="true">
-            <BrandLogo />
+            <BrandLogo animated />
           </div>
           <h1 className="chat-hello">How can I help?</h1>
         </div>

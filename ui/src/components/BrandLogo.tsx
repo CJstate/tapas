@@ -1,10 +1,14 @@
 import { brand, shortName } from '../lib/brand'
+import { HubMark } from './HubMark'
 import { RingMark } from './RingMark'
 
-/** The install's logo, with the dark theme's own when it has one; the ring mark without branding. */
-export function BrandLogo() {
+/**
+ * The install's logo, with the dark theme's own when it has one. Without
+ * branding it is the ring mark, or the animated Hub mark when `animated`.
+ */
+export function BrandLogo({ animated = false }: { animated?: boolean }) {
   const { logoLight, logoDark } = brand()
-  if (!logoLight) return <RingMark />
+  if (!logoLight) return animated ? <HubMark /> : <RingMark />
   if (!logoDark) return <img className="brand-logo" src={logoLight} alt="" />
   return (
     <>

@@ -40,7 +40,7 @@ export function isChatPath(pathname: string): boolean {
   return pathname === '/chat' || pathname.startsWith('/chat/')
 }
 
-/** The chat with prompt waiting in its composer, unsent: where Home's starter ideas and briefs lead. */
+/** The chat with prompt waiting in its composer, unsent: where Home's day list leads. */
 export function chatWithPrompt(prompt: string): string {
   return `/chat?prompt=${encodeURIComponent(prompt)}`
 }

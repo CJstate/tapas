@@ -43,6 +43,39 @@ import {
   ws,
 } from '../src/test/fixtures'
 
+// Workflows that run today, relative to the clock, so Home's "Today" has rows.
+function todayJobs() {
+  const hour = (h: number) => {
+    const d = new Date()
+    d.setHours(h, 0, 0, 0)
+    return d.toISOString()
+  }
+  const now = new Date().getHours()
+  const done = Math.max(0, now - 2)
+  return [
+    {
+      ...weeklyView,
+      name: 'daily-brief',
+      displayName: 'Your daily brief',
+      schedule: { cron: `0 ${done} * * *`, timeZone: 'UTC', concurrency: 'Forbid', paused: false },
+      lastRun: { id: 'brief-1', trigger: 'schedule', outcome: 'Succeeded', scheduledTime: hour(done), startTime: hour(done), finishTime: new Date(Date.parse(hour(done)) + 95_000).toISOString(), outputs: ['jobs/daily-brief/brief.html'] },
+      nextRuns: [new Date(Date.parse(hour(done)) + 86_400_000).toISOString()],
+      problem: undefined,
+      recent: ['Succeeded', 'Succeeded', 'Succeeded'],
+    },
+    {
+      ...weeklyView,
+      name: 'pipeline-sync',
+      displayName: 'Pipeline sync',
+      schedule: { cron: `0 ${Math.min(23, now + 1)},${Math.min(23, now + 4)} * * *`, timeZone: 'UTC', concurrency: 'Forbid', paused: false },
+      lastRun: undefined,
+      nextRuns: [hour(Math.min(23, now + 1)), hour(Math.min(23, now + 4))],
+      problem: undefined,
+      recent: [],
+    },
+  ]
+}
+
 // Every template kind, so each logo can be looked at.
 const allTemplates = [
   ...templates,
@@ -1551,7 +1584,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (key === 'GET /api/engines') return reply(200, { items: engines })
   if (key === 'POST /api/jobs') return reply(201, printTimeDetail)
-  if (key === 'GET /api/jobs') return reply(200, { items: [weeklyView, printTimeDetail] })
+  // ?jobs=none: no workflows, for Home's empty "Today".
+  if (key === 'GET /api/jobs') return reply(200, { items: aiParams.get('jobs') === 'none' ? [] : [weeklyView, printTimeDetail, ...todayJobs()] })
   if (key === 'GET /api/jobs/weekly-report') return reply(200, weekly)
   if (key === 'PUT /api/jobs/weekly-report/env') {
     weekly.env = (await req.json()).env

@@ -25,6 +25,23 @@ var ErrRevoked = errors.New("sign-in revoked")
 // session stays until the outage grace period ends.
 var ErrUnavailable = errors.New("sign-in provider unavailable")
 
+// ErrExchangeRefused means the provider answered a token exchange with an
+// error (Q51).
+var ErrExchangeRefused = errors.New("token exchange refused")
+
+// ErrUnverifiable means the token a provider issued did not verify, or its
+// subject is not the refreshed token's (Q51).
+var ErrUnverifiable = errors.New("issued token unverifiable")
+
+// ErrPersonUnknown is a Mounter's answer to WantsOfflineToken or
+// KeepOfflineToken when the host knows no person who signs in as the
+// claims' issuer and subject.
+var ErrPersonUnknown = errors.New("no person for this issuer and subject")
+
+// ErrBlocked is a Mounter's answer to KeepOfflineToken when an admin has
+// blocked the person's agent access (Q46): nothing was kept.
+var ErrBlocked = errors.New("agent access blocked for this person")
+
 // Login option kinds.
 const (
 	KindPassword = "password"
@@ -96,6 +113,17 @@ type Mounter interface {
 	// ends the session this browser had, creates s for that Identity and
 	// returns the cookie. s.Principal is filled in by the host.
 	Complete(ctx context.Context, c identity.Claims, s session.Session) (Signed, error)
+	// WantsOfflineToken asks, after Complete and before any request for an
+	// offline token, whether the host would keep one for the person who
+	// signs in as c's issuer and subject: false when agent tokens are off
+	// or the person is blocked, so nothing is created at the identity
+	// provider (Q60). An error (an unknown subject, a store failure) means
+	// no request either.
+	WantsOfflineToken(ctx context.Context, c identity.Claims) (bool, error)
+	// KeepOfflineToken stores offline for the person who signs in as c's
+	// issuer and subject. An error means nothing was kept; the sign-in
+	// stands either way (Q4). No error names the token.
+	KeepOfflineToken(ctx context.Context, c identity.Claims, offline string) error
 	// Now is the host's clock.
 	Now() time.Time
 }
@@ -106,4 +134,30 @@ type Mounter interface {
 // the provider has no such endpoint.
 type LogoutRedirector interface {
 	LogoutURL(s session.Session) string
+}
+
+// Minted is what OfflineMinter.Mint gives back.
+type Minted struct {
+	Token    string    // the access token for the audience asked for
+	Expires  time.Time // its exp
+	Audience []string  // its aud, as issued
+	Offline  string    // the offline token to keep; "" when the refresh did not happen
+}
+
+// OfflineMinter is implemented by providers that can turn a person's offline
+// token into a token for one service.
+type OfflineMinter interface {
+	// Mint refreshes with offline, exchanges the fresh access token for one
+	// whose requested audience is audience and requested scope is scope,
+	// verifies the issued token's signature, issuer and expiry and that its
+	// subject is the refreshed token's, and returns it with its aud and exp
+	// as issued; it does not judge the audience. Offline is set whenever the
+	// refresh succeeded, also with an error from the exchange. Errors:
+	// ErrRevoked (the refresh answered invalid_grant), ErrUnavailable,
+	// ErrExchangeRefused, ErrUnverifiable. No error text carries a response
+	// body or a token.
+	Mint(ctx context.Context, offline, audience, scope string) (Minted, error)
+	// RevokeOffline: nil for a 2xx; a plain error when there is no revocation endpoint; otherwise
+	// ErrUnavailable, wrapped with a text naming the HTTP status when an answer came (Q102).
+	RevokeOffline(ctx context.Context, offline string) error
 }

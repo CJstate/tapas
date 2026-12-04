@@ -16,12 +16,16 @@ import (
 // What an app with API access (model.APIAccessOf not None) gets: a Secret in
 // its namespace, labelled with the app's id and deleted with it, holding its
 // token (APITokenKey, read into
-// JAVO_TOKEN) and the API guide (APIGuideKey, mounted read-only at
-// APIGuidePath and at each of the template's apiGuidePaths).
+// JAVO_TOKEN) and two API guides (APIGuideKey and APIGuideFramesKey, one of
+// them mounted read-only at APIGuidePath and at each of the template's
+// apiGuidePaths: see addAPIToken).
 const (
-	APITokenKey  = "token"
-	APIGuideKey  = "AGENTS.md"
-	APIGuidePath = "/opt/javo/AGENTS.md"
+	APITokenKey = "token"
+	APIGuideKey = "AGENTS.md"
+	// APIGuideFramesKey holds the guide followed by the Frames part: the one
+	// an app gets while Inputs.Frames is set.
+	APIGuideFramesKey = "AGENTS-frames.md"
+	APIGuidePath      = "/opt/javo/AGENTS.md"
 
 	apiGuideVolume = "javo-api-guide"
 	envURL         = "JAVO_URL"
@@ -31,6 +35,14 @@ const (
 
 //go:embed agents_guide.md
 var apiGuide []byte
+
+//go:embed agents_guide_frames.md
+var framesGuide []byte
+
+// apiGuideWithFrames is what APIGuideFramesKey holds.
+func apiGuideWithFrames() []byte {
+	return append(bytes.Clone(apiGuide), framesGuide...)
+}
 
 // TokenMinter stores a new API token and returns its text, and reads a
 // token's record. The controller never lists tokens.
@@ -47,8 +59,10 @@ func APITokenSecretName(objectName string) string {
 }
 
 // addAPIToken gives the main unit the owner's API token from the app's
-// bundle as JAVO_TOKEN, the UI's public URL as JAVO_URL and the API guide.
-// With access None it does nothing. The token is never in the Spec and
+// bundle as JAVO_TOKEN, the UI's public URL as JAVO_URL and the API guide:
+// the one with the Frames part when in.Frames, the same value that sets
+// JAVO_FRAMES_URL (addAgentHelper), so the two never disagree. With access
+// None it does nothing. The token is never in the Spec and
 // never a file.
 func addAPIToken(s *workload.Spec, t *model.Template, in Inputs, at places) {
 	if token.ScopeFor(in.APIAccess) == "" {
@@ -67,11 +81,15 @@ func addAPIToken(s *workload.Spec, t *model.Template, in Inputs, at places) {
 		// container can do.
 		return
 	}
+	guide := APIGuideKey
+	if in.Frames {
+		guide = APIGuideFramesKey
+	}
 	for _, p := range append([]string{APIGuidePath}, t.Spec.APIGuidePaths...) {
-		app.Mounts = append(app.Mounts, workload.Mount{Volume: apiGuideVolume, Path: p, SubPath: APIGuideKey, ReadOnly: true})
+		app.Mounts = append(app.Mounts, workload.Mount{Volume: apiGuideVolume, Path: p, SubPath: guide, ReadOnly: true})
 	}
 	s.Volumes = append(s.Volumes, workload.Volume{Name: apiGuideVolume, Secret: &workload.SecretFiles{
-		Bundle: APITokenSecretName(s.Ref.Name), Keys: []string{APIGuideKey},
+		Bundle: APITokenSecretName(s.Ref.Name), Keys: []string{guide},
 	}})
 }
 
@@ -109,11 +127,13 @@ func (r *Reconciler) ensureAPIToken(ctx context.Context, app *model.App, scope t
 			}
 		}
 		if live {
-			if bytes.Equal(have.Data[APIGuideKey], apiGuide) {
+			withFrames := apiGuideWithFrames()
+			if bytes.Equal(have.Data[APIGuideKey], apiGuide) && bytes.Equal(have.Data[APIGuideFramesKey], withFrames) {
 				return name, nil
 			}
-			// A newer guide ships with this controller; the token stays.
+			// Newer guides ship with this controller; the token stays.
 			have.Data[APIGuideKey] = apiGuide
+			have.Data[APIGuideFramesKey] = withFrames
 			return name, r.Secrets.Put(ctx, ref, name, *have)
 		}
 	}
@@ -125,7 +145,7 @@ func (r *Reconciler) ensureAPIToken(ctx context.Context, app *model.App, scope t
 		return "", fmt.Errorf("make the app's API token: %w", err)
 	}
 	err = r.Secrets.Put(ctx, ref, name, executor.Bundle{
-		Data: map[string][]byte{APITokenKey: []byte(text), APIGuideKey: apiGuide},
+		Data: map[string][]byte{APITokenKey: []byte(text), APIGuideKey: apiGuide, APIGuideFramesKey: apiGuideWithFrames()},
 		Meta: map[string]string{model.AnnotationTokenID: tok.ID, model.AnnotationTokenScope: string(scope)},
 	})
 	if err != nil {

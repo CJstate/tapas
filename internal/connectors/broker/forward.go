@@ -45,7 +45,7 @@ func (b *Broker) forward(ctx context.Context, c *call) *sdk.CallToolResult {
 	var res *sdk.CallToolResult
 	var err error
 	c.bearer, err = b.withToken(ctx, c.caller, c.conn, c.bearer, func(bearer string) error {
-		res, err = b.c.Forwarder.CallTool(ctx, client.Target{URL: c.conn.URL}, bearer, c.tool, c.args)
+		res, err = b.c.Forwarder.CallTool(ctx, client.Target{URL: c.conn.URL, Approved: c.phase == phaseApply}, bearer, c.tool, c.args)
 		return err
 	})
 	if err != nil && c.phase == phaseApply {

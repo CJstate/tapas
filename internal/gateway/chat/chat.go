@@ -71,6 +71,10 @@ type API struct {
 	// Activity records chat as use of the chat app, for "Stop when idle".
 	// Nil records nothing.
 	Activity *activity.Tracker
+	// Models is the models a message may name: the admin's allowed agent
+	// models now (apps.AgentConfig.Models). Nil, or an empty answer, allows
+	// none: a message then names no model.
+	Models func(ctx context.Context) []string
 	// Client calls the chat app. Nil is a client of its own.
 	Client *http.Client
 	Log    *slog.Logger
@@ -129,6 +133,7 @@ type ChatUsage struct {
 // ChatMessageMetadata is a reply's metadata.
 type ChatMessageMetadata struct {
 	Usage ChatUsage `json:"usage"`
+	Model string    `json:"model,omitempty" doc:"The model that answered, as pi names it"`
 }
 
 // ChatMessage is a message as the AI SDK's useChat keeps it (a UIMessage).
@@ -166,7 +171,8 @@ type idInput struct {
 type sendInput struct {
 	ID   string `path:"id" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" doc:"The conversation's id: a UUID in lower case. A new id starts a new conversation."`
 	Body struct {
-		Text string `json:"text" minLength:"1" maxLength:"100000" doc:"The message. Only the new message is sent: pi keeps the conversation."`
+		Text  string `json:"text" minLength:"1" maxLength:"100000" doc:"The message. Only the new message is sent: pi keeps the conversation."`
+		Model string `json:"model,omitempty" maxLength:"200" doc:"The model that answers: one of models in GET /api/ai/agent. The conversation stays on it until a message names another. Left out, the conversation's model does not change."`
 	}
 }
 
@@ -224,9 +230,11 @@ func (a *API) Register(api huma.API) {
 		OperationID: "sendChatMessage", Method: http.MethodPost, Path: Route + "/conversations/{id}/messages",
 		Summary: "Send a message and stream pi's reply", Tags: tags,
 		Description: "The reply is the AI SDK's UI message stream (server-sent events, protocol v1), which useChat reads. " +
-			"A message to a new id starts a conversation. A message while a reply streams is refused (409).",
+			"A message to a new id starts a conversation. A message while a reply streams is refused (409). " +
+			"With model, that model answers, and the conversation's later messages too; a model the admin does not " +
+			"allow is refused (422), and one the chat app has not learned of yet is refused (409) until the app restarts.",
 		MaxBodyBytes: 6*chatbridge.MaxMessage + 1024,
-		Errors:       []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusTooManyRequests, http.StatusBadGateway},
+		Errors:       []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusBadGateway},
 		Responses: map[string]*huma.Response{"200": {
 			Description: "Server-sent events, each one chunk of the UI message stream, ending with data: [DONE]",
 			Content:     map[string]*huma.MediaType{"text/event-stream": {Schema: &huma.Schema{Type: "string"}}},
@@ -438,6 +446,8 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 		return nil, chatProblem(http.StatusConflict, reasons.MsgChatBusy)
 	case chatbridge.CodeTooMany:
 		return nil, chatProblem(http.StatusTooManyRequests, reasons.MsgChatTooMany)
+	case chatbridge.CodeNoModel:
+		return nil, chatProblem(http.StatusConflict, reasons.MsgChatModelUnavailable)
 	case chatbridge.CodeBadRequest:
 		return nil, problem.FieldError("body.text", reasons.MsgChatMessageInvalid, chatbridge.MaxMessage)
 	}
@@ -507,7 +517,7 @@ func (a *API) get(ctx context.Context, in *idInput) (*historyOutput, error) {
 		}
 		if m.Metadata != nil {
 			u := m.Metadata.Usage
-			cm.Metadata = &ChatMessageMetadata{Usage: ChatUsage{
+			cm.Metadata = &ChatMessageMetadata{Model: m.Metadata.Model, Usage: ChatUsage{
 				InputTokens: u.Input, OutputTokens: u.Output, ReasoningTokens: u.Reasoning,
 				CacheReadTokens: u.CacheRead, CacheWriteTokens: u.CacheWrite, TotalTokens: u.Total,
 			}}
@@ -551,11 +561,16 @@ func (a *API) send(ctx context.Context, in *sendInput) (*huma.StreamResponse, er
 	if strings.TrimSpace(in.Body.Text) == "" {
 		return nil, problem.FieldError("body.text", reasons.MsgChatMessageInvalid, chatbridge.MaxMessage)
 	}
+	// Only a model the admin allows now is passed on: the chat app would
+	// take any name its pi was once given.
+	if m := in.Body.Model; m != "" && (a.Models == nil || !slices.Contains(a.Models(ctx), m)) {
+		return nil, problem.FieldError("body.model", reasons.MsgChatModelNotAllowed)
+	}
 	t, err := a.chatApp(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := a.call(ctx, t, http.MethodPost, "/v1/conversations/"+in.ID+"/messages", chatbridge.SendBody{Text: in.Body.Text})
+	resp, err := a.call(ctx, t, http.MethodPost, "/v1/conversations/"+in.ID+"/messages", chatbridge.SendBody{Text: in.Body.Text, Model: in.Body.Model})
 	if err != nil {
 		return nil, err
 	}

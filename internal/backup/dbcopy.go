@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -114,6 +115,19 @@ func (c DatabaseCopier) copy(ctx context.Context, file, run string) (DatabaseCop
 	if err != nil {
 		return DatabaseCopy{}, err
 	}
+	// A SQLite file is checked, reading only, to hold no offline token
+	// before anything is uploaded (Q82). Store.Backup writes every file
+	// Tapas makes that way; this refuses one put there by hand. A file that
+	// is not SQLite (a pg_dump file) is uploaded as it is.
+	sqlite, err := isSQLite(f)
+	if err != nil {
+		return DatabaseCopy{}, err
+	}
+	if sqlite {
+		if err := store.CheckNoOfflineTokens(ctx, file); err != nil {
+			return DatabaseCopy{}, fmt.Errorf("backup: not copied to the bucket: %w", err)
+		}
+	}
 	if err := c.Repo.Ensure(ctx); err != nil {
 		return DatabaseCopy{}, err
 	}
@@ -128,6 +142,23 @@ func (c DatabaseCopier) copy(ctx context.Context, file, run string) (DatabaseCop
 	got, err := c.Repo.ForgetCount(ctx, restic.Keep{Last: max(c.Keep, 1)}, DatabaseTag)
 	return DatabaseCopy{Snapshot: sum.SnapshotID, Size: fi.Size(), Added: sum.DataAdded, Uploaded: sum.DataAddedPacked,
 		Took: sum.TotalDuration, Kept: got.Kept, Removed: got.Removed}, err
+}
+
+// sqliteHeader is how every SQLite database file begins.
+const sqliteHeader = "SQLite format 3\x00"
+
+// isSQLite reports whether f begins with SQLite's file header, and leaves f
+// at its start.
+func isSQLite(f *os.File) (bool, error) {
+	head := make([]byte, len(sqliteHeader))
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return false, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return false, err
+	}
+	return n == len(head) && string(head) == sqliteHeader, nil
 }
 
 // Fetch writes the copy snap to the file dest, which must not exist: under

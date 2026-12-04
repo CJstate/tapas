@@ -59,6 +59,17 @@ func (o *gatewayOptions) sessionsKeyOf(ctx context.Context, c client.Client, nam
 	return k, nil
 }
 
+// agentTokensKey refuses agentTokens.enabled without --sessions-key-secret
+// (Q13): the offline tokens are sealed with the sessions key, and a key
+// made at start would leave every stored token unopenable after a
+// restart, and different in each replica.
+func (o *gatewayOptions) agentTokensKey(platform config.Platform) error {
+	if platform.AgentTokens.Enabled && o.sessionsKeySecret == "" {
+		return errors.New("agentTokens.enabled needs a sessions key that outlives the process: set --sessions-key-secret (Helm: secrets.existingSessionsKeySecret, or let the chart make the Secret)")
+	}
+	return nil
+}
+
 // clusterParts is what the gateway takes from the cluster the kubeconfig
 // names: a client, its nodes, the file picker pods and Tapas's keys, which
 // are Secrets of the release namespace.
@@ -67,6 +78,9 @@ func (o *gatewayOptions) clusterParts(ctx context.Context, common *commonFlags, 
 	wsNamespace, namespace := common.workspaceNamespace, common.namespace
 	if namespace == "" {
 		return none, errors.New("--namespace is required (or set POD_NAMESPACE)")
+	}
+	if err := o.agentTokensKey(platform); err != nil {
+		return none, err
 	}
 	restCfg, err := ctrlconfig.GetConfig()
 	if err != nil {

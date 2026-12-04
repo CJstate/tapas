@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/tink-crypto/tink-go/v2/tink"
 
 	"github.com/nebari-dev/javo/internal/activity"
 	"github.com/nebari-dev/javo/internal/ai/agentproxy"
@@ -26,9 +27,13 @@ import (
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/connectors"
 	"github.com/nebari-dev/javo/internal/connectors/vault"
+	"github.com/nebari-dev/javo/internal/core/registry"
+	"github.com/nebari-dev/javo/internal/ext/authprovider"
 	"github.com/nebari-dev/javo/internal/features/authlocal"
+	"github.com/nebari-dev/javo/internal/frames"
 	"github.com/nebari-dev/javo/internal/gateway"
 	"github.com/nebari-dev/javo/internal/gateway/admin"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/branding"
@@ -245,6 +250,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		memoriesAPI = &memories.API{Memories: svc, Cache: cache}
 		go memory.WaitReady(ctx, svc, platform.Memory.URL)
 	}
+	probeFrames(ctx, platform)
 	proposals := &plans.Service{DB: db, TTL: platform.Plans.TTL.Duration}
 	go proposals.RunJanitor(ctx, time.Minute)
 	go apps.TrustJanitor{DB: db, Policy: apps.TrustPolicy{Config: platform.Agents.TrustedAllowed(), DB: db}, Now: time.Now}.Run(ctx, time.Minute)
@@ -261,7 +267,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 	// latest any replica wrote. The app proxy and the chat routes record it.
 	used := activity.NewTracker(nil)
 	go used.Run(ctx, db.Apps(), activity.FlushEvery)
-	srv := gateway.NewServer(gateway.Config{
+	srv, err := newGateway(ctx, gateway.Config{
 		Cluster:           on.cluster,
 		Store:             db,
 		Tokens:            tokens,
@@ -311,7 +317,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		AgentModel:      wiring.AgentModel(ctx, platform.AI, aiLive, mem, cache, platform.Memory.RecallTimeout.Duration),
 		AISettings:      aiLive,
 		InternalHost:    on.internalHost,
-		Agent:           apps.AgentConfig{Model: agentModelOf(aiLive), Template: platform.AI.Agent.Template},
+		Agent:           apps.AgentConfig{Model: agentModelOf(aiLive), More: platform.AI.Agent.Models, Template: platform.AI.Agent.Template},
 		AIFeatures:      platform.AI.Features,
 		AIIncludeOwners: platform.AI.Admin.IncludeOwners,
 		MCP:             platform.MCP,
@@ -325,10 +331,14 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		DeviceLoginOff:  !platform.Auth.DeviceLogin.IsEnabled(),
 		Environments:    wiring.EnvironmentSource(platform),
 		NebiTokens:      nebi,
+		Frames:          platform.Frames,
 		Activity:        used,
 		ChatOff:         !platform.Chat.IsEnabled(),
 		ChatStartOnHome: platform.Chat.StartsOnHome(),
-	})
+	}, platform, sessionsKey, defaultAgentTokenRuns)
+	if err != nil {
+		return err
+	}
 	srv.Apps(proxy.New(proxy.Config{
 		Store: db, Sessions: sessions, Activity: used,
 		Exposure: exp, Roles: platform.Roles, URLs: platform.URLs, Sharing: platform.Sharing, Revalidator: revalidator,
@@ -350,6 +360,64 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		handler = own.ready(handler)
 	}
 	return serve(ctx, o.listen, own.listener, telemetry.Handler(handler))
+}
+
+// probeFrames checks Frames beside start when Frames is on: frames.ready or
+// frames.unreachable. It never holds start: the check runs on its own, and
+// its client gives up at frames.timeout.
+func probeFrames(ctx context.Context, platform config.Platform) {
+	if !wiring.FramesOn(platform) {
+		return
+	}
+	f := platform.Frames
+	go func() { _ = frames.Probe(ctx, f.URL, &http.Client{Timeout: f.Timeout.Duration}) }()
+}
+
+// agentTokenRuns is when the broker's janitor sweeps and how Purge waits
+// for the minter; a test makes them short.
+type agentTokenRuns struct {
+	janitorFirst, janitorEvery time.Duration
+	purge                      agenttoken.PurgeOptions
+}
+
+// defaultAgentTokenRuns are Q72's, Q75's and Q110's values.
+var defaultAgentTokenRuns = agentTokenRuns{
+	janitorFirst: agenttoken.JanitorFirst, janitorEvery: agenttoken.JanitorEvery,
+}
+
+// startAgentTokens builds the agent token broker when agentTokens.enabled
+// and starts its janitor in every replica (Q75, Q106); a missing setting
+// fails start, naming it (Journey 10). With the switch off it answers nil
+// and starts Purge, which ends the tokens collected while the switch was
+// on (Q41). Neither holds start: both run beside it, as memory.Probe does
+// (Q43), so an identity provider that does not answer never keeps the
+// gateway from serving.
+func startAgentTokens(ctx context.Context, platform config.Platform, db *store.Store, key tink.AEAD, providers *registry.Registry[authprovider.Provider], runs agentTokenRuns) (*agenttoken.Broker, error) {
+	broker, err := wiring.AgentTokenBroker(platform, db, key, providers)
+	if err != nil {
+		return nil, err
+	}
+	if broker != nil {
+		go broker.RunJanitor(ctx, runs.janitorFirst, runs.janitorEvery)
+		return broker, nil
+	}
+	go func() {
+		_ = agenttoken.Purge(ctx, db.OfflineTokens(), key, wiring.OfflineMinter(providers), runs.purge)
+	}()
+	return nil, nil
+}
+
+// newGateway builds the gateway over cfg. It is where the agent token
+// broker reaches the gateway: startAgentTokens over cfg.Providers gives
+// cfg.AgentTokens, nil with the switch off (and Purge started beside
+// start).
+func newGateway(ctx context.Context, cfg gateway.Config, platform config.Platform, key tink.AEAD, runs agentTokenRuns) (*gateway.Server, error) {
+	agentTokens, err := startAgentTokens(ctx, platform, cfg.Store, key, cfg.Providers, runs)
+	if err != nil {
+		return nil, err
+	}
+	cfg.AgentTokens = agentTokens
+	return gateway.NewServer(cfg), nil
 }
 
 // minProxySecret is the shortest proxy secret accepted: it must not be

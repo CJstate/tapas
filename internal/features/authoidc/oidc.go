@@ -56,6 +56,11 @@ type discovered struct {
 	endSession string
 	// userInfo is the UserInfo endpoint; "" when the provider has none.
 	userInfo string
+	// access verifies access tokens (Mint): signature, issuer and expiry,
+	// with no client id check, since their aud is another client.
+	access *oidc.IDTokenVerifier
+	// revocation is the revocation endpoint; "" when the provider has none.
+	revocation string
 }
 
 // Provider signs people in through one OpenID Connect provider.
@@ -68,6 +73,10 @@ type Provider struct {
 	ctx                context.Context
 	cancel             context.CancelFunc
 	ready              chan struct{}
+
+	// offline is WithOfflineTokens: each sign-in the host wants it for is
+	// followed by the second request, which collects an offline token.
+	offline bool
 
 	mu            sync.RWMutex
 	host          authprovider.Mounter
@@ -88,6 +97,13 @@ type Option func(*Provider)
 // initial and doubles up to max (default 1 second and 1 minute).
 func WithRetryBackoff(initial, max time.Duration) Option {
 	return func(p *Provider) { p.retryMin, p.retryMax = initial, max }
+}
+
+// WithOfflineTokens turns on the second request after each sign-in: an
+// offline token collected with prompt=none and handed to the host
+// (agentTokens.enabled).
+func WithOfflineTokens() Option {
+	return func(p *Provider) { p.offline = true }
 }
 
 // New returns the provider and starts discovery in the background, so the
@@ -210,6 +226,7 @@ func (p *Provider) build(prov *oidc.Provider) *discovered {
 	var meta struct {
 		EndSession string `json:"end_session_endpoint"`
 		UserInfo   string `json:"userinfo_endpoint"`
+		Revocation string `json:"revocation_endpoint"`
 	}
 	if err := prov.Claims(&meta); err != nil {
 		slog.Warn("oidc discovery document unreadable for end_session_endpoint", "err", err)
@@ -217,7 +234,8 @@ func (p *Provider) build(prov *oidc.Provider) *discovered {
 	return &discovered{
 		provider:   prov,
 		verifier:   prov.Verifier(&oidc.Config{ClientID: p.cfg.ClientID, Now: p.now}),
-		endSession: meta.EndSession, userInfo: meta.UserInfo,
+		access:     prov.Verifier(&oidc.Config{SkipClientIDCheck: true, Now: p.now}),
+		endSession: meta.EndSession, userInfo: meta.UserInfo, revocation: meta.Revocation,
 	}
 }
 
@@ -254,20 +272,37 @@ func (p *Provider) Mount(m authprovider.Mounter) {
 	m.Handle("GET "+callbackPath, http.HandlerFunc(p.callback))
 }
 
-// flow is what one sign-in attempt keeps in its cookie.
-type flow struct{ state, verifier, nonce, next string }
+// flow is what one sign-in attempt keeps in its cookie. step, the cookie's
+// k, is "" for a sign-in and stepOffline for the second request that
+// collects an offline token. subject, the cookie's u, is set for the second
+// request only: the subject the sign-in signed in, which the second ID
+// token must name.
+type flow struct{ state, verifier, nonce, next, step, subject string }
+
+// stepOffline marks the second request's flow.
+const stepOffline = "offline"
 
 func (f flow) encode() string {
-	return url.Values{"s": {f.state}, "v": {f.verifier}, "n": {f.nonce}, "x": {f.next}}.Encode()
+	v := url.Values{"s": {f.state}, "v": {f.verifier}, "n": {f.nonce}, "x": {f.next}}
+	if f.step != "" {
+		v.Set("k", f.step)
+	}
+	if f.subject != "" {
+		v.Set("u", f.subject)
+	}
+	return v.Encode()
 }
 
+// decodeFlow reads a flow cookie. A cookie without k is a sign-in; one with
+// k=offline must carry u, the subject; any other k is not a flow.
 func decodeFlow(v string) (flow, bool) {
 	q, err := url.ParseQuery(v)
 	if err != nil {
 		return flow{}, false
 	}
-	f := flow{state: q.Get("s"), verifier: q.Get("v"), nonce: q.Get("n"), next: q.Get("x")}
-	return f, f.state != "" && f.verifier != "" && f.nonce != ""
+	f := flow{state: q.Get("s"), verifier: q.Get("v"), nonce: q.Get("n"), next: q.Get("x"), step: q.Get("k"), subject: q.Get("u")}
+	return f, f.state != "" && f.verifier != "" && f.nonce != "" &&
+		(f.step == "" || f.step == stepOffline && f.subject != "")
 }
 
 // scheme is the platform's (urls.URLScheme, https unless set): never the
@@ -299,6 +334,33 @@ func contains(l []string, s string) bool {
 	for _, e := range l {
 		if e == s {
 			return true
+		}
+	}
+	return false
+}
+
+// scopeLists reports whether the space-separated scope string has want as one
+// of its items. Any run of whitespace separates items, and only a whole item
+// matches.
+func scopeLists(scope, want string) bool {
+	return contains(strings.Fields(scope), want)
+}
+
+// responseScopeLists reports whether a token response's scope lists want.
+// RFC 6749 makes it a space-separated string, read with scopeLists. A JSON
+// array is read as a list (owner, 2026-12-02): it lists want when one of its
+// string items does, each item read with scopeLists too. A scope of any other
+// JSON type (number, object, bool, null), or none, is read as no scope, as
+// before.
+func responseScopeLists(scope any, want string) bool {
+	switch v := scope.(type) {
+	case string:
+		return scopeLists(v, want)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && scopeLists(s, want) {
+				return true
+			}
 		}
 	}
 	return false
@@ -394,6 +456,10 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		renderPage(w, http.StatusBadRequest, reasons.SignInLinkExpired, true)
 		return
 	}
+	if f.step == stepOffline {
+		p.offlineCallback(w, r, f)
+		return
+	}
 	if e := q.Get("error"); e != "" {
 		slog.Info("identity provider refused the sign-in", "error", e)
 		renderPage(w, http.StatusBadRequest, reasons.SignInLinkExpired, true)
@@ -457,6 +523,15 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		renderPage(w, http.StatusBadRequest, reasons.SignInLinkExpired, true)
 		return
 	}
+	// A sign-in must not keep an offline token in the browser's session, so
+	// a token response that lists offline_access makes no session (Q92).
+	// Neither the token nor the response body is logged.
+	if responseScopeLists(tok.Extra("scope"), "offline_access") {
+		slog.Warn("auth.offline_access_in_sign_in",
+			"detail", "the token response lists offline_access, so the sign-in is refused: keep offline_access an optional scope of the client, not a default one")
+		renderPage(w, http.StatusBadRequest, reasons.SignInLinkExpired, true)
+		return
+	}
 	claims.Issuer = p.cfg.Issuer
 	signed, err := p.host.Complete(r.Context(), claims, session.Session{
 		Provider: ID, Kind: session.KindUI, Refresh: tok.RefreshToken, IDToken: rawID,
@@ -468,6 +543,20 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &signed.Cookie)
+	// The host is asked before the second request starts, so a person it
+	// keeps no token for (switch off at the host, blocked) creates nothing
+	// at the identity provider (Q60). A failure only skips the collection
+	// (Q4).
+	if p.offline {
+		wanted, err := p.host.WantsOfflineToken(r.Context(), identity.Claims{Issuer: claims.Issuer, Subject: claims.Subject})
+		switch {
+		case err != nil:
+			collectFailed(err)
+		case wanted:
+			p.startOffline(w, r, f.next, claims.Subject)
+			return
+		}
+	}
 	http.Redirect(w, r, f.next, http.StatusFound)
 }
 

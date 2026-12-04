@@ -741,6 +741,194 @@ func TestDeviceLoginDefaultsToOn(t *testing.T) {
 	}
 }
 
+// offline_access in auth.oidc.scopes would put an offline token in every
+// browser session, so the config fails to load, naming the setting, with the
+// agentTokens switch on and off (Q92, Q99). A list without it loads.
+func TestLoadRefusesOfflineAccessInScopes(t *testing.T) {
+	switchOn := "agentTokens:\n  enabled: true\n  services:\n    - {name: frames, audience: frames-mcp}\n"
+	for _, sw := range []struct{ name, base, tail string }{
+		{"switch off", oidcOn, ""},
+		{"switch on", oidcWithSecret, switchOn},
+	} {
+		for _, tc := range []struct {
+			name, scopes string
+			refused      bool
+		}{
+			{"offline_access with openid", "[openid, offline_access]", true},
+			{"offline_access alone", "[offline_access]", true},
+			{"offline_access inside one space-separated item", `["openid offline_access"]`, true},
+			{"offline_access among doubled spaces in one item", `["email  offline_access openid"]`, true},
+			{"no offline_access", "[openid, email]", false},
+			{"a longer word holding offline_access", "[openid, offline_access_extra]", false},
+		} {
+			t.Run(sw.name+"/"+tc.name, func(t *testing.T) {
+				_, err := load(t, sw.base+"    scopes: "+tc.scopes+"\n"+sw.tail)
+				if !tc.refused {
+					if err != nil {
+						t.Fatalf("load failed: %v", err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("loaded a config whose auth.oidc.scopes lists offline_access")
+				}
+				if !strings.Contains(err.Error(), "auth.oidc.scopes") || !strings.Contains(err.Error(), "offline_access") {
+					t.Fatalf("err = %v, want it to name auth.oidc.scopes and offline_access", err)
+				}
+				if strings.Contains(err.Error(), "sekrit-value") {
+					t.Fatalf("err prints the secret file path: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// oidcWithSecret is an OIDC platform that holds a client secret file, which
+// agentTokens needs once it is on.
+const oidcWithSecret = oidcOn + "    clientSecretFile: /run/secrets/sekrit-value\n"
+
+func TestAgentTokensAreOffByDefault(t *testing.T) {
+	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.AgentTokens.Enabled || len(p.AgentTokens.Services) != 0 {
+		t.Fatalf("agentTokens = %+v, want off and empty", p.AgentTokens)
+	}
+}
+
+func TestLoadAgentTokensFillsServiceDefaults(t *testing.T) {
+	p, err := load(t, oidcWithSecret+"agentTokens:\n  enabled: true\n  services:\n    - {name: frames, audience: frames-mcp}\n    - {name: other, audience: o, scope: 'openid email o-audience', minTokenScope: read}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := p.AgentTokens.Services
+	if len(got) != 2 {
+		t.Fatalf("services = %+v", got)
+	}
+	if got[0].Scope != "openid email" || got[0].MinTokenScope != "read-write" {
+		t.Errorf("defaults = %+v, want scope %q and minTokenScope read-write", got[0], "openid email")
+	}
+	if got[1].Scope != "openid email o-audience" || got[1].MinTokenScope != "read" {
+		t.Errorf("explicit values changed: %+v", got[1])
+	}
+}
+
+func TestLoadRejectsBadAgentTokens(t *testing.T) {
+	svc := "    - {name: frames, audience: frames-mcp}\n"
+	on := "agentTokens:\n  enabled: true\n  services:\n"
+	cases := []struct{ name, yaml, key string }{
+		{"enabled without oidc", "auth:\n  local:\n    enabled: true\nagentTokens:\n  enabled: true\n  services:\n" + svc, "auth.oidc"},
+		{"enabled without a client secret file", oidcOn + on + svc, "auth.oidc.clientSecretFile"},
+		{"enabled without services", oidcWithSecret + "agentTokens:\n  enabled: true\n", "agentTokens.services"},
+		{"empty name", oidcWithSecret + on + "    - {audience: a}\n", "agentTokens.services[0].name"},
+		{"repeated name", oidcWithSecret + on + svc + svc, "agentTokens.services[1].name"},
+		{"empty audience", oidcWithSecret + on + "    - {name: frames}\n", "agentTokens.services[0].audience"},
+		{"admin minTokenScope", oidcWithSecret + on + "    - {name: frames, audience: a, minTokenScope: admin}\n", "agentTokens.services[0].minTokenScope"},
+		{"unknown minTokenScope", oidcWithSecret + on + "    - {name: frames, audience: a, minTokenScope: root}\n", "agentTokens.services[0].minTokenScope"},
+		{"malformed service while off", "auth:\n  local:\n    enabled: true\nagentTokens:\n  enabled: false\n  services:\n    - {name: frames}\n", "agentTokens.services[0].audience"},
+		{"bad minTokenScope while off", "auth:\n  local:\n    enabled: true\nagentTokens:\n  services:\n    - {name: frames, audience: a, minTokenScope: admin}\n", "agentTokens.services[0].minTokenScope"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := load(t, tc.yaml)
+			if err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("err = %v, want it to name %q", err, tc.key)
+			}
+			if strings.Contains(err.Error(), "sekrit-value") {
+				t.Fatalf("err prints the secret file path: %v", err)
+			}
+		})
+	}
+}
+
+func TestAgentTokensOffNeedsNothingElse(t *testing.T) {
+	if _, err := load(t, "auth:\n  local:\n    enabled: true\nagentTokens:\n  enabled: false\n  services:\n    - {name: frames, audience: a}\n"); err != nil {
+		t.Fatalf("a well-formed list with the switch off needs no oidc: %v", err)
+	}
+}
+
+// framesAgentTokens is an agentTokens section whose frames service is the
+// one Frames takes: a read-capable token with the frames audience.
+const framesAgentTokens = "agentTokens:\n  enabled: true\n  services:\n    - {name: frames, audience: frames-mcp, scope: 'openid email frames-audience', minTokenScope: read}\n"
+
+// framesOn is a frames section that is on with only what is required.
+const framesOn = "frames:\n  enabled: true\n  url: http://nebari-frames.frames.svc:8080\n"
+
+func TestFramesAreOffByDefault(t *testing.T) {
+	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Frames.Enabled || p.Frames.URL != "" {
+		t.Fatalf("frames = %+v, want off", p.Frames)
+	}
+	if p.Frames.Timeout.Duration != 10*time.Second || p.Frames.Service != "frames" {
+		t.Fatalf("frames defaults = %+v, want 10s and frames", p.Frames)
+	}
+}
+
+func TestLoadReadsFramesAndKeepsExplicitValues(t *testing.T) {
+	cases := []struct {
+		name, yaml, service string
+		timeout             time.Duration
+	}{
+		{"defaults", oidcWithSecret + framesAgentTokens + framesOn, "frames", 10 * time.Second},
+		{"explicit", oidcWithSecret + "agentTokens:\n  enabled: true\n  services:\n    - {name: org-frames, audience: f, minTokenScope: read}\n" +
+			framesOn + "  timeout: 3s\n  service: org-frames\n", "org-frames", 3 * time.Second},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := load(t, tc.yaml)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := p.Frames
+			if !f.Enabled || f.URL != "http://nebari-frames.frames.svc:8080" || f.Timeout.Duration != tc.timeout || f.Service != tc.service {
+				t.Fatalf("frames = %+v", f)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsBadFramesConfig(t *testing.T) {
+	local := "auth:\n  local:\n    enabled: true\n"
+	frames := func(url string) string { return "frames:\n  enabled: true\n  url: " + url + "\n" }
+	svc := func(minScope string) string {
+		return "agentTokens:\n  enabled: true\n  services:\n    - {name: frames, audience: a" + minScope + "}\n"
+	}
+	cases := []struct{ name, yaml, key string }{
+		{"no url", oidcWithSecret + framesAgentTokens + "frames:\n  enabled: true\n", "frames.url"},
+		{"url not http", oidcWithSecret + framesAgentTokens + frames("ftp://x"), "frames.url"},
+		{"url without host", oidcWithSecret + framesAgentTokens + frames("http://"), "frames.url"},
+		{"url with user and password", oidcWithSecret + framesAgentTokens + frames("http://admin:hunter2@frames:8080"), "frames.url"},
+		{"url with user only", oidcWithSecret + framesAgentTokens + frames("http://admin@frames:8080"), "frames.url"},
+		{"url with password and bad port", oidcWithSecret + framesAgentTokens + frames("http://u:hunter2@frames:badport"), "frames.url"},
+		{"url with secret in query", oidcWithSecret + framesAgentTokens + frames("http://frames/?token=hunter2"), "frames.url"},
+		{"url with fragment", oidcWithSecret + framesAgentTokens + frames("http://frames:8080/#frag"), "frames.url"},
+		{"negative timeout", oidcWithSecret + framesAgentTokens + framesOn + "  timeout: -1s\n", "frames.timeout"},
+		{"agentTokens off", oidcWithSecret + framesOn, "agentTokens.enabled"},
+		{"agentTokens enabled without the service", oidcWithSecret + "agentTokens:\n  enabled: true\n  services:\n    - {name: other, audience: a, minTokenScope: read}\n" + framesOn, "frames.service"},
+		{"named service missing", oidcWithSecret + framesAgentTokens + framesOn + "  service: nope\n", "frames.service"},
+		{"minTokenScope left out", oidcWithSecret + svc("") + framesOn, "agentTokens.services[].minTokenScope"},
+		{"minTokenScope propose", oidcWithSecret + svc(", minTokenScope: propose") + framesOn, "agentTokens.services[].minTokenScope"},
+		{"minTokenScope read-write", oidcWithSecret + svc(", minTokenScope: read-write") + framesOn, "agentTokens.services[].minTokenScope"},
+		{"frames under docker", local + "executor: docker\nkeysDir: /k\ndocker:\n  gateway: javo\n" + frames("http://frames:8080"), "frames"},
+		{"frames under process", local + "executor: process\nkeysDir: /h/keys\nprocess:\n  stateDir: /h/state\n  homesDir: /h/homes\n" + frames("http://frames:8080"), "frames"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := load(t, tc.yaml)
+			if err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("err = %v, want it to name %q", err, tc.key)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Fatalf("err = %v, must not echo a secret from the config", err)
+			}
+		})
+	}
+}
+
 func TestConnectorsAreOffByDefaultAndNeedAPublicURLAndMCP(t *testing.T) {
 	p, err := load(t, "auth:\n  local:\n    enabled: true\n")
 	if err != nil {

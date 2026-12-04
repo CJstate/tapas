@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/json"
 	"sigs.k8s.io/yaml"
 
+	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/backup/restic"
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/podspec"
@@ -78,6 +79,13 @@ type Platform struct {
 	Branding BrandingCfg `json:"branding"`
 	// Limits caps what one person may have and run at a time.
 	Limits LimitsCfg `json:"limits"`
+	// AgentTokens lets the gateway hand a coding agent a short-lived token
+	// for another service on the person's behalf; off by default.
+	AgentTokens AgentTokensCfg `json:"agentTokens"`
+	// Frames connects the gateway to the organization's Frames service, whose
+	// token the agent token broker mints; off by default, and only for
+	// executor kubernetes.
+	Frames FramesCfg `json:"frames"`
 	// Workloads is the extra isolation of people's pods (apps, previews and
 	// job runs); off by default.
 	Workloads WorkloadsCfg `json:"workloads"`
@@ -88,6 +96,81 @@ type Platform struct {
 	KeysDir  string     `json:"keysDir,omitempty"`
 	Docker   DockerCfg  `json:"docker"`
 	Process  ProcessCfg `json:"process"`
+}
+
+// AgentTokensCfg turns on the agent token broker and lists the services it
+// may mint tokens for.
+type AgentTokensCfg struct {
+	Enabled  bool                `json:"enabled"`
+	Services []AgentTokenService `json:"services,omitempty"`
+}
+
+// AgentTokenService is one service an agent may ask for a token for.
+type AgentTokenService struct {
+	Name     string `json:"name"`            // what callers ask for: "frames"
+	Audience string `json:"audience"`        // sent as the exchange's audience, and what aud must equal
+	Scope    string `json:"scope,omitempty"` // sent as the exchange's scope (Q54); empty means "openid email" (Q62)
+	// MinTokenScope is the lowest scope of an agent's Tapas token this service is minted for:
+	// "read", "propose" or "read-write"; empty means "read-write" (Q77).
+	MinTokenScope string `json:"minTokenScope,omitempty"`
+}
+
+// FramesCfg turns on the Frames integration. While Enabled is false the
+// gateway never talks to Frames.
+type FramesCfg struct {
+	Enabled bool `json:"enabled"`
+	// URL is Frames' address, such as http://nebari-frames.frames.svc:8080;
+	// the gateway calls URL + "/mcp".
+	URL string `json:"url"`
+	// Timeout bounds one call to Frames; default 10s.
+	Timeout metav1.Duration `json:"timeout"`
+	// Service names the agentTokens.services entry whose token Frames takes;
+	// default "frames".
+	Service string `json:"service"`
+}
+
+// DefaultAgentTokenScope is the scope an exchange asks for when a service
+// sets none.
+const DefaultAgentTokenScope = "openid email"
+
+func (c *AgentTokensCfg) applyDefaults() {
+	for i := range c.Services {
+		setStr(&c.Services[i].Scope, DefaultAgentTokenScope)
+		setStr(&c.Services[i].MinTokenScope, string(token.ScopeReadWrite))
+	}
+}
+
+// validate checks the services' shape always, and what the switch needs only
+// when it is on. No message prints a value: auth.oidc holds a secret's path.
+func (c AgentTokensCfg) validate(oidc *OIDC, bad func(key, format string, a ...any)) {
+	if c.Enabled {
+		switch {
+		case oidc == nil:
+			bad("auth.oidc", "required with agentTokens.enabled: the broker exchanges the person's sign-in token at the identity provider")
+		case oidc.ClientSecretFile == "":
+			bad("auth.oidc.clientSecretFile", "required with agentTokens.enabled: the token exchange authenticates with the client secret")
+		}
+		if len(c.Services) == 0 {
+			bad("agentTokens.services", "enabled needs at least one service: tokens would be collected that nothing may use")
+		}
+	}
+	seen := map[string]bool{}
+	for i, s := range c.Services {
+		key := fmt.Sprintf("agentTokens.services[%d].", i)
+		switch {
+		case s.Name == "":
+			bad(key+"name", "required")
+		case seen[s.Name]:
+			bad(key+"name", "repeats an earlier service")
+		}
+		seen[s.Name] = true
+		if s.Audience == "" {
+			bad(key+"audience", "required: the identity provider's client id for the service")
+		}
+		if m := token.Scope(s.MinTokenScope); !m.Valid() || m == token.ScopeAdmin {
+			bad(key+"minTokenScope", "must be read, propose or read-write (admin tokens are made only by a person in the browser)")
+		}
+	}
 }
 
 // LimitsCfg is the admin's caps per person, so one person cannot fill the
@@ -976,6 +1059,7 @@ func (p *Platform) applyDefaults() {
 	}
 	p.Branding.applyDefaults()
 	p.Limits.applyDefaults()
+	p.AgentTokens.applyDefaults()
 	if p.Backup.S3 != nil {
 		p.Backup.S3.applyDefaults()
 	}
@@ -990,6 +1074,8 @@ func (p *Platform) applyDefaults() {
 	setDur(&p.Memory.RecallTimeout, 2*time.Second)
 	setStr(&p.Memory.APIKeySecret.Name, "mem0-admin-key")
 	setStr(&p.Memory.APIKeySecret.Key, "api-key")
+	setDur(&p.Frames.Timeout, 10*time.Second)
+	setStr(&p.Frames.Service, "frames")
 	setDur(&p.Plans.TTL, 10*time.Minute)
 	if p.AI.DailyTokensPerUser == 0 {
 		p.AI.DailyTokensPerUser = 200000
@@ -1133,6 +1219,34 @@ func (p Platform) Validate() error {
 			bad("memory.apiKeySecret.namespace", "%q is not a valid namespace name: %s", ns, strings.Join(msgs, "; "))
 		}
 	}
+	if f := p.Frames; f.Enabled {
+		if u, err := url.Parse(f.URL); f.URL == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			bad("frames.url", "enabled needs Frames' http or https address with a host (the value is not shown: it may hold a credential)")
+		} else if u.User != nil {
+			// Not echoed: the value may hold a password, and Go would send it to Frames as Basic auth.
+			bad("frames.url", "must not carry a user name or password: Frames is called with the agent's token")
+		} else if strings.ContainsAny(f.URL, "?#") {
+			bad("frames.url", "must be Frames' address only, without a query or fragment (the value is not shown: it may hold a token)")
+		}
+		positive("frames.timeout", f.Timeout)
+		if !p.AgentTokens.Enabled {
+			bad("agentTokens.enabled", "required with frames.enabled: Frames is called with a token the broker mints")
+		} else {
+			found := false
+			for _, s := range p.AgentTokens.Services {
+				if s.Name != f.Service {
+					continue
+				}
+				found = true
+				if token.Scope(s.MinTokenScope) != token.ScopeRead {
+					bad("agentTokens.services[].minTokenScope", "must be read for the service frames.service names: an agent with a read token may use Frames")
+				}
+			}
+			if !found {
+				bad("frames.service", "must name an entry of agentTokens.services: the broker mints Frames' token from it")
+			}
+		}
+	}
 	if !p.Auth.Local.Enabled && p.Auth.OIDC == nil {
 		bad("auth", "no way to sign in: enable auth.local or configure auth.oidc")
 	}
@@ -1148,6 +1262,12 @@ func (p Platform) Validate() error {
 		}
 		positive("auth.oidc.revalidateInterval", o.RevalidateInterval)
 		positive("auth.oidc.outageGrace", o.OutageGrace)
+		// A sign-in must not ask for an offline token: the browser's session
+		// would keep it (Q92, Q99). The items are joined with spaces into the
+		// request's scope, so a word inside an item counts too.
+		if slices.Contains(strings.Fields(strings.Join(o.Scopes, " ")), "offline_access") {
+			bad("auth.oidc.scopes", "must not list offline_access: a sign-in would keep an offline token in the browser's session; remove it")
+		}
 	}
 	switch p.URLs.Mode {
 	case "path":
@@ -1238,6 +1358,7 @@ func (p Platform) Validate() error {
 	}
 	p.Branding.validate(bad)
 	p.Limits.validate(bad)
+	p.AgentTokens.validate(p.Auth.OIDC, bad)
 	p.validateExecutor(bad)
 	if p.Limits.Namespace.IsSet() && p.Namespaces.Mode == "shared" {
 		bad("limits.namespace", "only applies when namespaces.mode is per-user or per-team: in the shared namespace one quota would cap everyone together")

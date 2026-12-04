@@ -5,6 +5,7 @@
 package wiring
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/nebari-dev/javo/internal/ai/redact"
 	"github.com/nebari-dev/javo/internal/auth/local"
 	"github.com/nebari-dev/javo/internal/auth/session"
+	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/backup"
 	"github.com/nebari-dev/javo/internal/backup/restic"
 	"github.com/nebari-dev/javo/internal/buildinfo"
@@ -51,6 +53,7 @@ import (
 	storageperuser "github.com/nebari-dev/javo/internal/features/storage/peruser"
 	storageshared "github.com/nebari-dev/javo/internal/features/storage/shared"
 	"github.com/nebari-dev/javo/internal/gateway/admin"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	gwconnectors "github.com/nebari-dev/javo/internal/gateway/connectors"
 	"github.com/nebari-dev/javo/internal/gateway/nebi"
 	"github.com/nebari-dev/javo/internal/identity"
@@ -101,15 +104,95 @@ func ClusterFlag(f *pflag.FlagSet) func() (executor string, onCluster bool, err 
 
 // AuthProviders registers the sign-in providers the config enables. link,
 // when not nil, also signs a local account in through a link (javo local).
+// The OIDC provider collects an offline token at sign-in only with
+// agentTokens.enabled.
 func AuthProviders(p config.Platform, users local.Users, link *authlocal.Link) *registry.Registry[authprovider.Provider] {
 	r := registry.New[authprovider.Provider]()
 	if p.Auth.Local.Enabled {
 		r.Register(authlocal.New(authlocal.Config{Users: users, Link: link}))
 	}
 	if p.Auth.OIDC != nil {
-		r.Register(oidcProvider(*p.Auth.OIDC, p.URLs))
+		r.Register(oidcProvider(*p.Auth.OIDC, p.URLs, p.AgentTokens.Enabled))
 	}
 	return r
+}
+
+// AgentTokenBroker is the agent token broker when agentTokens.enabled, or
+// nil when the switch is off. It seals with key, the sessions key, mints
+// through the registered provider that is an authprovider.OfflineMinter
+// (OfflineMinter), uses a stored token for api.tokens.groupsMaxAge after
+// its collection (Q75), and lists each service with its minTokenScope
+// (Q77). With the switch on it fails, naming the setting and printing no
+// value, when there is no sessions key, auth.oidc is absent, the client
+// secret file cannot be read or is empty, or no provider can mint
+// (Journey 10).
+func AgentTokenBroker(p config.Platform, db *store.Store, key tink.AEAD, providers *registry.Registry[authprovider.Provider]) (*agenttoken.Broker, error) {
+	if !p.AgentTokens.Enabled {
+		return nil, nil
+	}
+	if key == nil {
+		return nil, errors.New("agentTokens.enabled: no sessions key to seal the offline tokens with; set --sessions-key-secret")
+	}
+	if p.Auth.OIDC == nil {
+		return nil, errors.New("agentTokens.enabled: auth.oidc is required: the broker exchanges the person's sign-in token at the identity provider")
+	}
+	if err := clientSecretThere(p.Auth.OIDC.ClientSecretFile); err != nil {
+		return nil, err
+	}
+	minter := OfflineMinter(providers)
+	if minter == nil {
+		return nil, errors.New("agentTokens.enabled: no sign-in provider can mint agent tokens; configure auth.oidc")
+	}
+	services := make([]agenttoken.Service, 0, len(p.AgentTokens.Services))
+	for _, s := range p.AgentTokens.Services {
+		services = append(services, agenttoken.Service{
+			Name: s.Name, Audience: s.Audience, Scope: s.Scope, MinScope: token.Scope(s.MinTokenScope),
+		})
+	}
+	b, err := agenttoken.New(agenttoken.Config{
+		Services: services,
+		Rows:     db.OfflineTokens(),
+		Key:      key,
+		Minter:   minter,
+		MaxAge:   p.API.Tokens.GroupsMaxAge.Duration,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("agentTokens.enabled: %w", err)
+	}
+	return b, nil
+}
+
+// clientSecretThere checks that the client secret file can be read and is
+// not empty. Its error names auth.oidc.clientSecretFile and neither the
+// path nor the content.
+func clientSecretThere(path string) error {
+	const setting = "agentTokens.enabled: auth.oidc.clientSecretFile"
+	if path == "" {
+		return errors.New(setting + " is required: the token exchange authenticates with the client secret")
+	}
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return errors.New(setting + " names a file that does not exist")
+	case err != nil:
+		return errors.New(setting + " cannot be read")
+	case len(bytes.TrimSpace(b)) == 0:
+		return errors.New(setting + " is empty")
+	}
+	return nil
+}
+
+// OfflineMinter is the registered provider that can mint agent tokens
+// (the first by id, as providers.All lists them), found by what it does
+// and not by its id, or a nil interface when
+// none can: Purge revokes only when its minter is not nil.
+func OfflineMinter(providers *registry.Registry[authprovider.Provider]) authprovider.OfflineMinter {
+	for _, p := range providers.All() {
+		if m, ok := p.(authprovider.OfflineMinter); ok {
+			return m
+		}
+	}
+	return nil
 }
 
 // Exposure picks the exposure that urls.mode names; config validation
@@ -176,6 +259,10 @@ func Memory(c config.MemoryCfg, key string) *memory.Service {
 		memory.WithInstructions(extractionInstructions))
 	return memory.NewService(client, ssnCheck)
 }
+
+// FramesOn is whether the Frames integration is on: off, the gateway never
+// calls Frames and no app is given its server.
+func FramesOn(p config.Platform) bool { return p.Frames.Enabled }
 
 // EnvironmentSource is the environment manager apps and jobs may pick a
 // pixi environment from: Nebi when nebi.enabled, else none (nil keeps the

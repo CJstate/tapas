@@ -23,6 +23,7 @@ import (
 
 	"github.com/nebari-dev/javo/internal/ai/agentproxy"
 	"github.com/nebari-dev/javo/internal/capacity/nodes"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/clusterview/kubeview"
 	"github.com/nebari-dev/javo/internal/gateway/memories"
@@ -101,6 +102,9 @@ type Fixture struct {
 	ConnectorPolicy *opa.Engine
 	// Revalidator is the gateway's, for a proxy mounted on it.
 	Revalidator *authn.Revalidator
+	// AgentTokens is the gateway's agent token broker, with
+	// Options.AgentTokens; nil otherwise (the switch off).
+	AgentTokens *agenttoken.Broker
 	secure      bool
 }
 
@@ -242,6 +246,24 @@ type Options struct {
 	NoChatStartOnHome bool
 	// Activity is Config.Activity: where the use of apps is recorded.
 	Activity *activity.Tracker
+	// AgentTokens, when set, turns agentTokens.enabled on: the gateway gets
+	// a broker over this minter, sealing with a new key, for the service
+	// AgentTokensService, with MaxAge GroupsMaxAge (Fixture.AgentTokens).
+	// nil leaves the switch off.
+	AgentTokens authprovider.OfflineMinter
+	// AgentTokenServices are the services the broker lists with
+	// AgentTokens; nil lists AgentTokensService alone.
+	AgentTokenServices []agenttoken.Service
+	// Frames is Config.Frames, the frames section (defaults not applied).
+	Frames config.FramesCfg
+	// InternalHost is Config.InternalHost, the host pods call the gateway at.
+	InternalHost string
+}
+
+// AgentTokensService is the one service a fixture's broker lists: Frames,
+// open to agents of every scope from read.
+var AgentTokensService = agenttoken.Service{
+	Name: "frames", Audience: "frames-api", Scope: "openid email frames-audience", MinScope: token.ScopeRead,
 }
 
 // New builds a gateway over a test database and a fake cluster.
@@ -346,6 +368,7 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 			o.Agent.Model = live.AgentModel
 		}
 	}
+	var broker *agenttoken.Broker
 	var conns *connreg.Registry
 	var vlt *vault.Vault
 	var signIn *oauth.Service
@@ -382,6 +405,23 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		connPolicy = opa.New(opa.Config{Dir: o.ConnectorRules})
 		_ = connPolicy.Reload(context.Background()) // rules that do not load deny: some tests mean that
 		checker = connPolicy
+	}
+	if o.AgentTokens != nil {
+		key, err := secrets.NewKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		services := o.AgentTokenServices
+		if services == nil {
+			services = []agenttoken.Service{AgentTokensService}
+		}
+		broker, err = agenttoken.New(agenttoken.Config{
+			Services: services, Rows: db.OfflineTokens(), Key: key,
+			Minter: o.AgentTokens, MaxAge: api.Tokens.GroupsMaxAge.Duration, Now: o.Now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	if o.Memory != nil && o.AgentModel != nil {
 		o.AgentModel.Memory, o.AgentModel.Recall = o.Memory, agentproxy.NewRecallCache()
@@ -423,8 +463,9 @@ func New(t *testing.T, o Options, objs ...any) *Fixture {
 		TrustedAgents: !o.NoTrustedAgents, DeviceLoginOff: o.NoDeviceLogin, Connectors: conns,
 		ConnectorTokens: o.ConnectorTokens, ConnectorPolicy: checker, ConnectorHTTP: o.ConnectorHTTP, ConnectorVault: vlt, ConnectorSignIn: signInOf(signIn),
 		AppAddr: o.AppAddr, ChatOff: o.ChatOff, ChatStartOnHome: !o.NoChatStartOnHome, Activity: o.Activity,
+		AgentTokens: broker, Frames: o.Frames, InternalHost: o.InternalHost,
 	})
-	return &Fixture{AI: live, Connectors: conns, Vault: vlt, ConnectorPolicy: connPolicy, T: t, Client: c, Db: db, People: people, Store: sessions, Tokens: tokens, Srv: srv, Revalidator: rv, secure: o.Urls.SecureCookies(o.Secure)}
+	return &Fixture{AI: live, Connectors: conns, Vault: vlt, ConnectorPolicy: connPolicy, T: t, Client: c, Db: db, People: people, Store: sessions, Tokens: tokens, Srv: srv, Revalidator: rv, AgentTokens: broker, secure: o.Urls.SecureCookies(o.Secure)}
 }
 
 // signInOf keeps a nil sign-in a nil interface.
@@ -502,6 +543,7 @@ func Decode[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 // Problem is the JSON of a problem answer.
 type Problem struct {
 	Title  string `json:"title"`
+	Detail string `json:"detail"`
 	Status int    `json:"status"`
 	Errors []struct {
 		Location string `json:"location"`
@@ -596,4 +638,31 @@ func (f *Fixture) GetWorkspace(owner, short string) *model.App {
 		f.T.Fatalf("get %s: %v", short, err)
 	}
 	return &app
+}
+
+// CodingAgentTemplate is a coding agent's template, "coder": its apps get
+// read and write API access by default, and their own tokens carry
+// coding-agent caps (agentDeploy and agentModel), which the gateway's
+// Authenticator.Agents (apps.AgentTokens) gives on every request while the
+// app is private and its owner may use the template.
+func CodingAgentTemplate() *model.Template {
+	t := AgentTemplate()
+	t.Name, t.Spec.DisplayName, t.Spec.Category = "coder", "coder", model.CategoryAgents
+	t.Spec.AgentDeploy, t.Spec.AgentModel = true, true
+	return t
+}
+
+// AppToken is a new token of app's own, of scope, made as the controller
+// makes it. app is a seeded app; the token works while app wants a token of
+// that scope (its API access).
+func (f *Fixture) AppToken(app *model.App, scope token.Scope) string {
+	f.T.Helper()
+	text, _, err := f.Tokens.Create(context.Background(), model.Actor{System: model.SystemController}, token.Token{
+		Name: app.Name, Owner: app.Owner, Scope: scope,
+		App: &token.App{Namespace: app.Namespace, Name: app.ObjectName(), Short: app.Name},
+	})
+	if err != nil {
+		f.T.Fatal(err)
+	}
+	return text
 }

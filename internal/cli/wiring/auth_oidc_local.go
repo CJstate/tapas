@@ -12,6 +12,6 @@ import (
 // local: none. `javo local` signs its one person in through a link, so
 // the OpenID Connect client is not carried, and the server refuses a
 // config that names an identity provider before it gets here.
-func oidcProvider(config.OIDC, config.URLs) authprovider.Provider {
+func oidcProvider(config.OIDC, config.URLs, bool) authprovider.Provider {
 	panic(buildinfo.LeftOut("single sign-on (auth.oidc)"))
 }

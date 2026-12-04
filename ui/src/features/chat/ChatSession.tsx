@@ -24,6 +24,7 @@ import { keys, useMe } from '../../lib/queries'
 import { StartSteps } from '../apps/AppDetail'
 import { tapasCode } from './highlight'
 import { MemoryNote, rememberText } from './MemoryNote'
+import { modelChanges, useChatModel } from './model'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
 import { ToolCall } from './ToolCall'
@@ -209,6 +210,9 @@ export default function ChatSession({ id, first, onControls }: Props) {
   const ready = app.state.phase === 'ready'
   // Whether the last GET .../stream found a reply to follow (204: none).
   const resumed = useRef(false)
+  // The model picked in the composer, read when a message goes.
+  const picked = useRef<string | undefined>(undefined)
+  picked.current = useChatModel().model
   const transport = useMemo(
     () =>
       new DefaultChatTransport<UIMessage>({
@@ -220,7 +224,9 @@ export default function ChatSession({ id, first, onControls }: Props) {
         api: `/api/chat/conversations/${id}/messages`,
         headers: HEADERS,
         // Pi keeps the conversation: only the new message is sent.
-        prepareSendMessagesRequest: ({ messages }) => ({ body: { text: textOf(messages.at(-1)) } }),
+        prepareSendMessagesRequest: ({ messages }) => ({
+          body: { text: textOf(messages.at(-1)), ...(picked.current ? { model: picked.current } : {}) },
+        }),
         // A reply streaming now is followed from its start.
         prepareReconnectToStreamRequest: () => ({ api: `/api/chat/conversations/${id}/stream` }),
       }),
@@ -420,6 +426,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
   const shown: UIMessage[] = [...messages, ...pending.map((text, i): UIMessage => ({ id: `pending-${i}`, role: 'user', parts: [{ type: 'text', text }] }))]
   const last = shown.at(-1)
   const lastAsked = [...shown].reverse().find((m) => m.role === 'user')
+  const changed = modelChanges(shown)
   const missing = history.error instanceof ApiError && history.error.status === 404
 
   return (
@@ -432,6 +439,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
               const said = m.role === 'user' ? rememberText(textOf(m)) : undefined
               return (
                 <Message key={m.id} from={m.role as 'user' | 'assistant'}>
+                  {changed.has(m.id) && <p className="msg-note model-note">Answered by {changed.get(m.id)}</p>}
                   <MessageContent>
                     <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
                   </MessageContent>

@@ -36,7 +36,7 @@ DB_PACKAGES = ./internal/store/... ./internal/ai/... ./internal/backup/... ./int
 
 # The packages whose code differs between SQLite and Postgres (queries, the
 # change feed, backups); CI and `make test` run only these on Postgres too.
-PG_PACKAGES = ./internal/store/... ./internal/backup/...
+PG_PACKAGES = ./internal/store/... ./internal/backup/... ./internal/gateway/agenttoken/...
 
 # Some of these packages (internal/controller) have envtest tests, so both lines get the envtest binaries.
 test-db: $(SETUP_ENVTEST) $(RESTIC)

@@ -133,7 +133,6 @@ COPY --from=build /out/javo /out/javo-sandbox /linux_${TARGETARCH}/
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99
 ARG TARGETARCH
-COPY --from=javo-bin /linux_${TARGETARCH}/javo /javo
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 # Not a pod file: only pods of apps with Nebi access copy it.
 COPY --from=nebi /out/nebi /opt/javo-nebi-files/nebi
@@ -148,5 +147,9 @@ COPY --chmod=755 pod/bin/ /opt/javo-files/bin/
 # The coding agents start through it when they are locked in with Landlock
 # (pod/files/agents/agent-lock.sh).
 COPY --from=javo-bin /linux_${TARGETARCH}/javo-sandbox /opt/javo-files/bin/javo-sandbox
+# Last and --link, as it changes with every commit: the layers above stay
+# cached, and a build from a layer cache adds this one without fetching
+# them or the stages they copy from.
+COPY --link --from=javo-bin /linux_${TARGETARCH}/javo /javo
 USER 65532:65532
 ENTRYPOINT ["/javo"]

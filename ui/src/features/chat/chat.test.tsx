@@ -1,10 +1,11 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentStatus, ChatStatus } from '../../api'
 import { go, location, mockApi, renderApp, type Reply } from '../../test/api'
 import { allReady, me, stepsAt, templates, ws } from '../../test/fixtures'
 import { failureOf, ownAddress } from './ChatSession'
+import { pickChatModel } from './model'
 import { titleOf } from './shell'
 import { SUGGESTIONS } from './suggestions'
 
@@ -895,5 +896,76 @@ describe('titleOf', () => {
   it('is the first line, cut to 80 characters', () => {
     expect(titleOf('  Chart sales\nby month')).toBe('Chart sales')
     expect(titleOf('x'.repeat(100))).toHaveLength(80)
+  })
+})
+
+describe('picking the model', () => {
+  const two: AgentStatus = { ...agent, model: 'admin/default', models: ['admin/default', 'fast/model'] }
+  afterEach(() => pickChatModel(''))
+
+  it('answers the next message with the model picked in the composer, mid-conversation too', async () => {
+    api(running, {}, two)
+    const sent = answerMessages(
+      (n) => `Reply ${n}.`,
+      (id) => ({ id, messages: [asked, answered] }),
+    )
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'One{Enter}')
+    expect(await (await log()).findByText('Reply 1.')).toBeTruthy()
+    await userEvent.click(await screen.findByRole('button', { name: 'Model: admin/default' }))
+    expect((await screen.findByRole('menuitemradio', { name: 'admin/default' })).getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('menuitem', { name: 'Change the model in Settings' })).toBeNull()
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'fast/model' }))
+    expect(await screen.findByRole('button', { name: 'Model: fast/model' })).toBeTruthy()
+    await userEvent.type(await composer(), 'Two{Enter}')
+    expect(await (await log()).findByText('Reply 2.')).toBeTruthy()
+    expect(sent).toEqual([
+      { text: 'One', model: 'admin/default' },
+      { text: 'Two', model: 'fast/model' },
+    ])
+  })
+
+  it('goes back to the default when the pick is no longer allowed, and sends no model when there is one to use', async () => {
+    pickChatModel('gone/model')
+    api(running, {}, two)
+    renderApp('/chat')
+    expect(await screen.findByRole('button', { name: 'Model: admin/default' })).toBeTruthy()
+    cleanup()
+
+    pickChatModel('fast/model')
+    api(running, {}, { ...agent, model: 'admin/default', models: ['admin/default'] })
+    const sent = answerMessages(
+      () => 'Fine.',
+      (id) => ({ id, messages: [asked, answered] }),
+    )
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.click(await screen.findByRole('button', { name: 'Model: admin/default' }))
+    expect(await screen.findByRole('menuitem', { name: 'Change the model in Settings' })).toBeTruthy()
+    expect(screen.queryByRole('menuitemradio')).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.type(await composer(), 'Hello{Enter}')
+    expect(await (await log()).findByText('Fine.')).toBeTruthy()
+    expect(sent).toEqual([{ text: 'Hello' }])
+  })
+
+  it('says which model answered where it changes in a conversation, and nowhere else', async () => {
+    const by = (id: string, text: string, model: string) => ({ id, role: 'assistant', parts: [{ type: 'text', text, state: 'done' }], metadata: { model } })
+    const ask = (id: string) => ({ ...asked, id })
+    api(running, {}, two)
+    answerMessages(
+      () => 'unused',
+      (id) => ({
+        id,
+        messages: [ask('u1'), by('a1', 'First.', 'admin/default'), ask('u2'), by('a2', 'Second.', 'admin/default'), ask('u3'), by('a3', 'Third.', 'fast/model')],
+      }),
+    )
+    renderApp(`/chat/${CONV}`)
+    const l = await log()
+    await l.findByText('Third.')
+    const notes = l.getAllByText(/^Answered by/)
+    expect(notes.map((n) => n.textContent)).toEqual(['Answered by fast/model'])
+    expect(notes[0].parentElement?.textContent).toContain('Third.')
   })
 })

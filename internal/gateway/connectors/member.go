@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -245,6 +246,7 @@ func (a *API) registerRefresh(api huma.API, base string) {
 		}
 		tools, err := a.Tools.ListTools(ctx, c, bearer)
 		if err != nil {
+			slog.Warn("list a connector's tools", "connector", c.Slug, "err", err)
 			return nil, problem.New(http.StatusBadGateway, reasons.Msg(reasons.MsgServerError))
 		}
 		if c, err = a.Registry.SetTools(ctx, authn.Actor(ctx), c.ID, tools); err != nil {

@@ -66,7 +66,10 @@ func New(openStore dbflag.Opener) *cobra.Command {
 		Use:   "restore <file>",
 		Short: "Replace the SQLite database with a backup",
 		Long: "Replaces the SQLite database with <file>. Scale the server to 0 first: it refuses while any process has " +
-			"the database open. The database it replaces is kept as <database>.before-restore. Every restored app waits, " +
+			"the database open. The database it replaces is kept as <database>.before-restore, without stored agent tokens: " +
+			"people sign in again for their agents to resume. If those tokens cannot be removed, the restore still finishes " +
+			"and the command fails with an error naming <database>.before-restore: delete that file, and do not run the " +
+			"restore again. Every restored app waits, " +
 			"held under the backup's file name, until a platform admin releases the restored apps under Settings, Backups " +
 			"(or POST /api/admin/restores/{name}/release), so they do not all start at once. For Postgres use pg_restore " +
 			"(see the Backups page of the admin guide).",

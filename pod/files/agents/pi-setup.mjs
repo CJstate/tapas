@@ -3,7 +3,9 @@
 // template's start script, pi-start.sh, runs it):
 //
 //   pi-setup.mjs              point pi at the app's model (JAVO_AGENT_MODE,
-//                             JAVO_AGENT_MODEL, JAVO_AGENT_BASE_URL)
+//                             JAVO_AGENT_MODEL, JAVO_AGENT_BASE_URL) and at
+//                             the other models the admin allows
+//                             (JAVO_AGENT_MODELS)
 //   pi-setup.mjs first-start  exit 0 the first time this app starts with its
 //                             first prompt (JAVO_AGENT_PROMPT), 1 after
 //
@@ -14,7 +16,8 @@
 // models.json is always pi-setup's: it is rewritten on every start, so code
 // that can write the home cannot point it at another server, and no other
 // provider in models.json or auth.json may name $JAVO_AGENT_KEY. Everything
-// else in those files is the person's and is kept. settings.json is written
+// else in those files is the person's and is kept. With JAVO_FRAMES_URL it
+// also makes the frames server in mcp.json (see ownMcp). settings.json is written
 // only when it is missing or still what pi-setup wrote last (its sha256 is
 // kept in .javo-managed.json), and not once pi is signed in (auth.json). No
 // key is written, nor in pi's environment: JAVO_AGENT_BASE_URL is the local
@@ -52,7 +55,7 @@ function wanted(env) {
     baseUrl: env.JAVO_AGENT_BASE_URL,
     api: 'openai-completions',
     apiKey: behindHelper(env.JAVO_AGENT_BASE_URL) || !env[KEY] ? HELPER_KEY : `$${KEY}`,
-    models: [{ id: env.JAVO_AGENT_MODEL, name: env.JAVO_AGENT_MODEL, maxTokens: 16384 }],
+    models: modelIds(env).map((id) => ({ id, name: id, maxTokens: 16384 })),
     // Behind the helper pi cannot tell the provider from the address, so it
     // sends only what every OpenAI-compatible server takes.
     compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false, maxTokensField: 'max_tokens' },
@@ -61,6 +64,24 @@ function wanted(env) {
     provider,
     'settings.json': JSON.stringify({ defaultProvider: PROVIDER, defaultModel: env.JAVO_AGENT_MODEL }, null, 2) + '\n',
   }
+}
+
+// modelIds are the models pi may use: the app's model first, which pi starts
+// on, then the other models the admin allows (JAVO_AGENT_MODELS, a JSON
+// array of names, set only on the admin's model). The chat switches among
+// them (internal/chatbridge); any other name the gateway replaces with the
+// first. A list that does not read as JSON adds nothing.
+function modelIds(env) {
+  let more = []
+  if (env.JAVO_AGENT_MODE === 'platform' && env.JAVO_AGENT_MODELS) {
+    try {
+      const v = JSON.parse(env.JAVO_AGENT_MODELS)
+      if (Array.isArray(v)) more = v.filter((m) => typeof m === 'string' && m !== '')
+    } catch {
+      more = []
+    }
+  }
+  return [...new Set([env.JAVO_AGENT_MODEL, ...more])]
 }
 
 const KEY = 'JAVO_AGENT_KEY'
@@ -223,33 +244,48 @@ const MCP_URL = new URL('mcp', HELPER_URL).href
 // stay hidden, since the agent reaches the API through javo-api.
 const MCP_ENTRY = { url: MCP_URL, exposure: 'hidden', toolExposure: { '*__*': 'direct' } }
 
-// ownMcp sets mcp.json's tapas server, or with on false takes away a tapas
-// server pi-setup wrote, which would point at a helper that is not there. A
-// file pi-setup cannot read as JSON is replaced, its text kept in
-// mcp.json.javo-bak, when the server is set, and left alone otherwise.
-function ownMcp(dir, on) {
+// ownMcp sets mcp.json's tapas server when tapas is true, and with tapas
+// false takes away a tapas server pi-setup wrote, which would point at a
+// helper that is not there. It makes mcpServers.frames (pi 1.4.0
+// docs/mcp.md) exactly {url, exposure: "direct"} when url is set and removes
+// it when not. Both entries are Tapas's, rewritten on every start, and the
+// person's other servers and settings are kept; a file with nothing of
+// Tapas's to change is left byte for byte, and with neither no file is made.
+// A file that is not JSON, not an object, or whose mcpServers is not an
+// object (an array, null, a string) is replaced, its text kept in
+// mcp.json.javo-bak, when an entry is set, and left alone otherwise.
+export function ownMcp(dir, url, tapas) {
   const path = join(dir, 'mcp.json')
   const cur = readText(path)
-  if (cur === undefined && !on) return
-  let mcp
+  if (cur === undefined && !url && !tapas) return
+  let cfg
   try {
-    mcp = cur === undefined ? {} : JSON.parse(stripBom(cur))
+    cfg = cur === undefined ? {} : JSON.parse(stripBom(cur))
   } catch {
-    mcp = undefined
+    cfg = undefined
   }
-  const usable = isObject(mcp) && (mcp.mcpServers === undefined || isObject(mcp.mcpServers))
-  if (!on) {
-    if (!usable || mcp.mcpServers?.[MCP_SERVER]?.url !== MCP_URL) return
-    delete mcp.mcpServers[MCP_SERVER]
-  } else {
-    if (!usable) {
-      if (cur !== undefined) writePrivate(dir, path + '.javo-bak', cur)
-      mcp = {}
-    }
-    mcp.mcpServers ??= {}
-    mcp.mcpServers[MCP_SERVER] = MCP_ENTRY
+  if (!isObject(cfg) || (cfg.mcpServers !== undefined && !isObject(cfg.mcpServers))) {
+    if (!url && !tapas) return
+    if (cur !== undefined) writePrivate(dir, path + '.javo-bak', cur)
+    cfg = {}
   }
-  const content = JSON.stringify(mcp, null, 2) + '\n'
+  let changed = Boolean(url || tapas)
+  if (tapas) {
+    cfg.mcpServers ??= {}
+    cfg.mcpServers[MCP_SERVER] = MCP_ENTRY
+  } else if (cfg.mcpServers?.[MCP_SERVER]?.url === MCP_URL) {
+    delete cfg.mcpServers[MCP_SERVER]
+    changed = true
+  }
+  if (url) {
+    cfg.mcpServers ??= {}
+    cfg.mcpServers.frames = { url, exposure: 'direct' }
+  } else if (cfg.mcpServers?.frames !== undefined) {
+    delete cfg.mcpServers.frames
+    changed = true
+  }
+  if (!changed) return
+  const content = JSON.stringify(cfg, null, 2) + '\n'
   if (content !== cur) writePrivate(dir, path, content)
 }
 
@@ -275,7 +311,7 @@ export function configure(env) {
   }
   const settings = signed ? undefined : nextSettings(dir, want, managed)
   if (settings !== undefined) next['settings.json'] = sha(settings)
-  ownMcp(dir, Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL))
+  ownMcp(dir, env.JAVO_FRAMES_URL, Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL))
   const append = ownAppendSystem(dir, managed)
   if (append !== undefined) next[APPEND_SYSTEM] = sha(append)
   if (Object.keys(next).length > 0 || existsSync(join(dir, MANAGED))) {

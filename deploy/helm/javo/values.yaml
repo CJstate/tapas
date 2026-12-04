@@ -117,8 +117,10 @@ secrets:
   # its own, so a copy of the database holds no live session. By default the
   # gateway makes it on its first start, in the Secret javo-sessions-key
   # (32 random bytes, never changed; the chart does not render it). Losing it
-  # only signs everyone out. Name a Secret whose key "key" holds 32 random
-  # bytes to use that instead; the gateway then only reads it.
+  # only signs everyone out, and with agentTokens on it also loses the
+  # offline tokens it seals, which people then collect again by signing in.
+  # Name a Secret whose key "key" holds 32 random bytes to use that instead;
+  # the gateway then only reads it.
   existingSessionsKeySecret: ""
   # The controller fingerprints each secret value (its length and an
   # HMAC-SHA256) under a key kept outside the database, and the gateway looks
@@ -744,6 +746,7 @@ config:
       # The model agents get; empty means ai.model.
       model: ""
       # More models an agent may ask for; any other is replaced by model.
+      # People pick among model and these in the chat's composer.
       models: []
       # The template "Build with pi" in the search bar starts.
       template: pi
@@ -839,6 +842,31 @@ config:
     #   trustBundle:
     #     configMap: nebari-trust-bundle
     #     key: ca-certificates.crt
+  # Agent tokens: lets a coding agent's app ask for a token of its owner for
+  # another service (such as Frames), exchanged at the identity provider.
+  # Off by default. Needs auth.oidc, and Keycloak set up as the admin docs
+  # say; nothing uses it until Frames is in.
+  # agentTokens:
+  #   enabled: true
+  #   services:
+  #     - name: frames
+  #       audience: frames # a Keycloak client id; Frames' OIDC_MCP_AUDIENCE is the same
+  #       # What the exchange asks for. Each entry names the optional client
+  #       # scope whose audience mapper makes the audience available.
+  #       scope: openid email frames-audience
+  #       # The lowest scope of the agent's Tapas token this service is minted
+  #       # for: read, propose or read-write (the default).
+  #       minTokenScope: read
+  # Frames: lets coding agents read the organization's Frames, through the
+  # gateway, as the person. Off by default. Needs agentTokens (above) with an
+  # entry for frames whose minTokenScope is read, and Keycloak set up as the
+  # admin docs say (site/src/content/docs/admin/frames.md). Running agent apps
+  # pick it up at their next start.
+  # frames:
+  #   enabled: true
+  #   url: https://nebari-frames.example.com # Frames' address, with no user name, query or fragment
+  #   timeout: 10s
+  #   service: frames # the agentTokens entry to use
 
 # The Secret holding the model API key (used only with config.ai.enabled). A
 # key a platform admin saves in Settings > AI is used in its place.

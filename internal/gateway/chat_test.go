@@ -17,6 +17,7 @@ import (
 	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
+	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/gatewaytest"
 	"github.com/nebari-dev/javo/internal/model"
@@ -125,6 +126,13 @@ func chatApp(owner, name, phase string) *model.App {
 // whose pod is their own fake bridge.
 func chatFixture(t *testing.T, objs ...any) (*apitest.Fixture, map[string]*fakeBridge) {
 	t.Helper()
+	return chatFixtureWith(t, nil, objs...)
+}
+
+// chatFixtureWith is chatFixture with the admin's agent models, when agent
+// is set.
+func chatFixtureWith(t *testing.T, agent *apps.AgentConfig, objs ...any) (*apitest.Fixture, map[string]*fakeBridge) {
+	t.Helper()
 	alice, bob := apitest.LocalAlice(), "bob-1"
 	bridges := map[string]*fakeBridge{alice: newFakeBridge(t, alice), bob: newFakeBridge(t, bob)}
 	addr := func(_ context.Context, ref workload.Ref, port int32) (string, error) {
@@ -138,7 +146,54 @@ func chatFixture(t *testing.T, objs ...any) (*apitest.Fixture, map[string]*fakeB
 		return strings.TrimPrefix(b.srv.URL, "http://"), nil
 	}
 	objs = append([]any{chatTemplate(), chatApp(alice, "chat", "Running"), chatApp(bob, "chat", "Running")}, objs...)
-	return apitest.New(t, apitest.Options{AppAddr: addr}, objs...), bridges
+	o := apitest.Options{AppAddr: addr}
+	if agent != nil {
+		o.Agent = *agent
+	}
+	return apitest.New(t, o, objs...), bridges
+}
+
+// A message may name a model the admin allows, which reaches the chat app;
+// any other name is refused before it does.
+func TestChatMessageNamesAnAllowedModel(t *testing.T) {
+	agent := &apps.AgentConfig{Model: apitest.AgentModel("admin/default"), More: []string{"fast/model"}}
+	f, bridges := chatFixtureWith(t, agent)
+	alice := bridges[apitest.LocalAlice()]
+	alice.stream = "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"finish\"}\n\ndata: [DONE]\n\n"
+	c := f.LoginAlice()
+	path := "/api/chat/conversations/" + chatConv + "/messages"
+	for _, body := range []string{`{"text":"hi","model":"other/model"}`, `{"text":"hi","model":"` + strings.Repeat("m", 201) + `"}`} {
+		if w := f.Do("POST", path, body, c); w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%.40s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if got := alice.requests(); len(got) != 0 {
+		t.Fatalf("refused requests reached the pod: %v", got)
+	}
+	for body, want := range map[string]string{
+		`{"text":"hi","model":"fast/model"}`:    `{"text":"hi","model":"fast/model"}`,
+		`{"text":"hi","model":"admin/default"}`: `{"text":"hi","model":"admin/default"}`,
+		`{"text":"hi"}`:                         `{"text":"hi"}`,
+	} {
+		if w := f.Do("POST", path, body, c); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+		alice.mu.Lock()
+		got := alice.body[len(alice.body)-1]
+		alice.mu.Unlock()
+		if got != want {
+			t.Errorf("%s reached the pod as %s", body, got)
+		}
+	}
+
+	// With no admin model (a person's own key), no model may be named.
+	f, bridges = chatFixture(t)
+	if w := f.Do("POST", path, `{"text":"hi","model":"admin/default"}`, f.LoginAlice()); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("with no admin model: %d %s", w.Code, w.Body)
+	}
+	if got := bridges[apitest.LocalAlice()].requests(); len(got) != 0 {
+		t.Errorf("a refused request reached the pod: %v", got)
+	}
 }
 
 func TestChatReachesOnlyTheCallersOwnPod(t *testing.T) {
@@ -329,6 +384,7 @@ func TestChatBridgeErrors(t *testing.T) {
 		{http.StatusTooManyRequests, "too-many", http.StatusTooManyRequests, reasons.Msg(reasons.MsgChatTooMany)},
 		{http.StatusBadGateway, "pi-failed", http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable)},
 		{http.StatusForbidden, "refused", http.StatusBadGateway, reasons.Msg(reasons.MsgChatUnavailable)},
+		{http.StatusConflict, "no-model", http.StatusConflict, reasons.Msg(reasons.MsgChatModelUnavailable)},
 		{http.StatusMethodNotAllowed, "", http.StatusConflict, reasons.Msg(reasons.MsgChatAppOutdated)},
 	} {
 		f, bridges := chatFixture(t)
@@ -367,7 +423,7 @@ func TestChatHistoryLeavesOutWhatTheBrowserDoesNotShow(t *testing.T) {
 		{"id":"m0","role":"system","parts":[{"type":"text","text":"You are an expert coding assistant"}]},
 		{"id":"m1","role":"user","parts":[{"type":"text","text":"hi"}]},
 		{"id":"m2","role":"assistant","parts":[{"type":"step-start"},{"type":"data-x","data":1},{"type":"text","text":"hello","state":"done"}],
-		 "metadata":{"usage":{"inputTokens":5,"outputTokens":2,"totalTokens":7}}}]}`
+		 "metadata":{"usage":{"inputTokens":5,"outputTokens":2,"totalTokens":7},"model":"fast/model","cost":1}}]}`
 	w := f.Do("GET", "/api/chat/conversations/"+chatConv, "", f.LoginAlice())
 	if w.Code != http.StatusOK {
 		t.Fatalf("get: %d %s", w.Code, w.Body)
@@ -379,11 +435,14 @@ func TestChatHistoryLeavesOutWhatTheBrowserDoesNotShow(t *testing.T) {
 		Messages []struct {
 			Role     string
 			Parts    []map[string]any
-			Metadata struct{ Usage struct{ TotalTokens int } }
+			Metadata struct {
+				Usage struct{ TotalTokens int }
+				Model string
+			}
 		}
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &h)
-	if len(h.Messages) != 2 || len(h.Messages[1].Parts) != 2 || h.Messages[1].Metadata.Usage.TotalTokens != 7 {
+	if len(h.Messages) != 2 || len(h.Messages[1].Parts) != 2 || h.Messages[1].Metadata.Usage.TotalTokens != 7 || h.Messages[1].Metadata.Model != "fast/model" {
 		t.Errorf("history %+v", h.Messages)
 	}
 }

@@ -54,6 +54,9 @@ func Messages(pi []json.RawMessage) []Message {
 			}
 			n++
 			reply.Metadata.Usage.add(m.Usage)
+			if m.Model != "" {
+				reply.Metadata.Model = m.Model
+			}
 			reply.Parts = append(reply.Parts, Part{"type": "step-start"})
 			for _, b := range blocks(m.Content) {
 				switch b.Type {

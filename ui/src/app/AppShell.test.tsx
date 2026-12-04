@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { AppShell } from './AppShell'
 import { makeQueryClient } from '../lib/queries'
@@ -181,6 +181,55 @@ describe('AppShell', () => {
     expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull()
     await userEvent.click(await screen.findByRole('button', { name: 'Account: Alice' }))
     expect(screen.getAllByRole('menuitem', { name: 'Sign out' })).toHaveLength(1)
+  })
+
+  describe('sign-out', () => {
+    function Where() {
+      const l = useLocation()
+      return <output data-testid="where">{l.pathname + l.search}</output>
+    }
+    async function signOut(access: object | undefined) {
+      const api = mockApi({
+        'GET /api/me': { body: me },
+        'GET /api/storage': { body: storageView() },
+        'GET /api/info': { body: { apiDocs: false } },
+        ...(access ? { 'GET /api/auth/agent-access': { body: access } } : {}),
+        'POST /api/auth/logout': { status: 204 },
+      })
+      render(
+        <QueryClientProvider client={makeQueryClient()}>
+          <MemoryRouter>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route index element={<p>Home placeholder</p>} />
+                <Route path="login" element={<p>Login placeholder</p>} />
+              </Route>
+            </Routes>
+            <Where />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
+      if (access) await waitFor(() => expect(api.count('GET', '/api/auth/agent-access')).toBe(1))
+      await userEvent.click(await screen.findByRole('button', { name: 'Account: Alice' }))
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }))
+      await screen.findByText('Login placeholder')
+      return screen.getByTestId('where').textContent
+    }
+
+    it.each([
+      ['a token', { enabled: true, active: true, blocked: false }],
+      ['no token', { enabled: true, active: false, blocked: false }],
+    ])('adds agents=1 when the platform switch is on and the person has %s', async (_, access) => {
+      expect(await signOut(access)).toBe('/login?signedOut=1&agents=1')
+    })
+
+    it('is as before when the switch is off', async () => {
+      expect(await signOut({ enabled: false, active: false, blocked: false })).toBe('/login?signedOut=1')
+    })
+
+    it('is as before when the switch state could not be read', async () => {
+      expect(await signOut(undefined)).toBe('/login?signedOut=1')
+    })
   })
 
   it('has no separate sidebar entry for shared apps', () => {

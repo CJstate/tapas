@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +53,7 @@ type op struct {
 	down          bool                 // every request answers 503
 	noEndSession  bool                 // discovery omits end_session_endpoint
 	tokenMod      func(map[string]any) // edits the ID token claims before signing
+	tokenScope    string               // the scope the code grant answers; "" leaves it out
 	refreshStatus int                  // when set, the refresh grant answers this status
 	refreshError  string               // OAuth error code in that answer
 	refreshDelay  time.Duration        // the refresh grant stalls this long
@@ -59,27 +61,73 @@ type op struct {
 	refreshRoles  []string             // a "roles" claim in refreshed ID tokens
 	refreshSub    string               // the sub of refreshed ID tokens; "" means u-alice
 	userinfo      []string             // groups the UserInfo endpoint answers; nil means it has none
+	clientSecret  string               // when set, every grant must authenticate with it (basic or form)
+	// refreshNoRotate leaves refresh_token out of a refresh answer.
+	refreshNoRotate bool
+	// refreshAccessOpaque makes a refresh answer an access token that is not a JWT.
+	refreshAccessOpaque bool
+	exchangeStatus      int                  // when set, the token exchange answers this status
+	exchangeError       string               // OAuth error code in that answer
+	exchangeDelay       time.Duration        // the token exchange stalls this long
+	exchangeAud         any                  // the aud of exchanged tokens; nil means the audience asked for
+	exchangeSub         string               // the sub of exchanged tokens; "" means the subject token's
+	exchangeMod         func(map[string]any) // edits the exchanged token's claims before signing
+	exchangeKey         *rsa.PrivateKey      // signs exchanged tokens; nil means the provider's key
+	exchangeOpaque      bool                 // the exchange answers an access token that is not a JWT
+	exchangeHangUp      bool                 // the exchange closes the connection without an answer
+	exchangeBody        string               // when set, the exchange answers 200 with this body
+	noRevocation        bool                 // discovery omits revocation_endpoint
+	revokeStatus        int                  // when set, the revocation endpoint answers this status
+	revokeDelay         time.Duration        // the revocation endpoint stalls this long
+	revokeHangUp        bool                 // the revocation endpoint closes the connection without an answer
+	revokeRedirect      int                  // when set, the revocation endpoint redirects to /landing with this status
+	exchangeRedirect    int                  // when set, the token exchange redirects to /landing with this status
+	refreshRedirect     int                  // when set, the refresh grant redirects to /landing with this status
+	tokenScopeJSON      json.RawMessage      // when set, the code grant's scope as raw JSON of any type, in place of tokenScope
+	// offlineNoScope leaves offline_access out of the answer to a code whose
+	// authorization request asked for it.
+	offlineNoScope bool
 	// state
 	codes     map[string]grant
 	refresh   string
 	refreshes int
 	issued    []string // every secret value handed out, to prove none is logged
-	pkceSeen  []string
+	// access maps every JWT access token handed out to its subject.
+	access    map[string]string
+	exchanges []url.Values // the form of every token exchange request
+	// refreshAuth is how each refresh request authenticated: its form and
+	// its Authorization header.
+	refreshAuth []refreshRequest
+	revokes     []url.Values // the form of every revocation request that authenticated
+	landings    int          // requests /landing received; a client that follows no redirect sends none
+	lastAccess  string       // the access token of the latest refresh answer
+	pkceSeen    []string
+	// authRequests is the query of every authorization request, in order.
+	authRequests []url.Values
+	// offlineCodes counts the codes redeemed whose authorization request
+	// asked for offline_access.
+	offlineCodes int
 }
 
 type grant struct {
 	challenge, nonce string
-	claims           map[string]any
+	// offline is whether the authorization request's scope listed
+	// offline_access.
+	offline bool
+	claims  map[string]any
 }
 
 func newOP(t *testing.T) *op {
 	t.Helper()
-	o := &op{t: t, codes: map[string]grant{}}
+	o := &op{t: t, codes: map[string]grant{}, access: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", o.discovery)
 	mux.HandleFunc("GET "+opPrefix+"/certs", o.certs)
 	mux.HandleFunc("POST "+opPrefix+"/token", o.token)
 	mux.HandleFunc("GET "+opPrefix+"/userinfo", o.userInfo)
+	mux.HandleFunc("POST "+opPrefix+"/revoke", o.revoke)
+	mux.HandleFunc("GET "+opPrefix+"/landing", o.landing)
+	mux.HandleFunc("POST "+opPrefix+"/landing", o.landing)
 	o.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		o.mu.Lock()
 		down := o.down
@@ -123,6 +171,9 @@ func (o *op) discovery(w http.ResponseWriter, r *http.Request) {
 	if !o.noEndSession {
 		doc["end_session_endpoint"] = opIssuer + "/protocol/openid-connect/logout"
 	}
+	if !o.noRevocation {
+		doc["revocation_endpoint"] = opIssuer + "/revoke"
+	}
 	o.mu.Unlock()
 	writeJSON(w, http.StatusOK, doc)
 }
@@ -146,15 +197,23 @@ func (o *op) authorize(loc string, claims map[string]any) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.pkceSeen = append(o.pkceSeen, q.Get("code_challenge_method"))
+	o.authRequests = append(o.authRequests, q)
 	code := rand.Text()
-	o.codes[code] = grant{challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), claims: claims}
+	offline := slices.Contains(strings.Fields(q.Get("scope")), "offline_access")
+	o.codes[code] = grant{challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), offline: offline, claims: claims}
 	o.issued = append(o.issued, code)
 	return code
 }
 
 func (o *op) idToken(claims map[string]any) string {
 	o.t.Helper()
-	sig, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: signingKey(o.t), KeyID: "k1"}},
+	return o.sign(claims, signingKey(o.t))
+}
+
+// sign makes a JWT of claims signed with key under the provider's key id.
+func (o *op) sign(claims map[string]any, key *rsa.PrivateKey) string {
+	o.t.Helper()
+	sig, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key, KeyID: "k1"}},
 		(&jose.SignerOptions{}).WithType("JWT"))
 	if err != nil {
 		o.t.Fatal(err)
@@ -177,6 +236,10 @@ func baseClaims(sub string) map[string]any {
 func (o *op) token(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if !o.clientAuthenticated(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client"})
 		return
 	}
 	switch r.PostForm.Get("grant_type") {
@@ -202,17 +265,42 @@ func (o *op) token(w http.ResponseWriter, r *http.Request) {
 		o.refresh = rand.Text()
 		refresh := o.refresh
 		id := o.idToken(claims)
-		o.issued = append(o.issued, id, refresh)
+		access := "at-" + rand.Text()
+		o.access[access] = claims["sub"].(string)
+		o.issued = append(o.issued, id, refresh, access)
+		scope, scopeJSON := o.tokenScope, o.tokenScopeJSON
+		if g.offline {
+			o.offlineCodes++
+			// As Keycloak answers it (keycloak-checks C2): the response to a
+			// request that asked for offline_access lists it, and the refresh
+			// token is the offline token.
+			if scope == "" && scopeJSON == nil && !o.offlineNoScope {
+				scope = "openid offline_access"
+			}
+		}
 		o.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{
-			"access_token": "at-" + rand.Text(), "token_type": "Bearer", "expires_in": 300,
+		out := map[string]any{
+			"access_token": access, "token_type": "Bearer", "expires_in": 300,
 			"refresh_token": refresh, "id_token": id,
-		})
+		}
+		switch {
+		case scopeJSON != nil:
+			out["scope"] = scopeJSON
+		case scope != "":
+			out["scope"] = scope
+		}
+		writeJSON(w, http.StatusOK, out)
 	case "refresh_token":
 		o.mu.Lock()
 		o.refreshes++
+		o.refreshAuth = append(o.refreshAuth, refreshRequest{form: cloneForm(r.PostForm), authorization: r.Header.Get("Authorization")})
 		status, code, delay, groups, roles := o.refreshStatus, o.refreshError, o.refreshDelay, o.refreshGroups, o.refreshRoles
+		redirect := o.refreshRedirect
 		o.mu.Unlock()
+		if redirect != 0 {
+			http.Redirect(w, r, opIssuer+"/landing", redirect)
+			return
+		}
 		if delay > 0 {
 			select {
 			case <-time.After(delay):
@@ -221,7 +309,7 @@ func (o *op) token(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if status != 0 {
-			writeJSON(w, status, map[string]string{"error": code})
+			o.writeError(w, status, code)
 			return
 		}
 		o.mu.Lock()
@@ -230,14 +318,28 @@ func (o *op) token(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 			return
 		}
-		o.refresh = rand.Text() // rotation: the old token is dead
-		out := map[string]any{"access_token": "at-" + rand.Text(), "token_type": "Bearer", "expires_in": 300, "refresh_token": o.refresh}
-		o.issued = append(o.issued, o.refresh)
+		sub := o.refreshSub
+		if sub == "" {
+			sub = "u-alice"
+		}
+		// A refreshed access token is a JWT, as Keycloak's are; its aud is not
+		// the client.
+		atClaims := baseClaims(sub)
+		atClaims["aud"], atClaims["azp"], atClaims["typ"] = "account", opClientID, "Bearer"
+		access := o.idToken(atClaims)
+		o.access[access] = sub
+		if o.refreshAccessOpaque {
+			access = "at-" + rand.Text()
+		}
+		o.lastAccess = access
+		o.issued = append(o.issued, access)
+		out := map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 300}
+		if !o.refreshNoRotate {
+			o.refresh = rand.Text() // rotation: the old token is dead
+			out["refresh_token"] = o.refresh
+			o.issued = append(o.issued, o.refresh)
+		}
 		if groups != nil {
-			sub := o.refreshSub
-			if sub == "" {
-				sub = "u-alice"
-			}
 			claims := baseClaims(sub)
 			claims["groups"] = groups
 			if roles != nil {
@@ -249,20 +351,23 @@ func (o *op) token(w http.ResponseWriter, r *http.Request) {
 		}
 		o.mu.Unlock()
 		writeJSON(w, http.StatusOK, out)
+	case grantTokenExchange:
+		o.tokenExchange(w, r)
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_grant_type"})
 	}
 }
 
-// userInfo answers the UserInfo endpoint for any bearer access token.
+// userInfo answers the UserInfo endpoint for an access token it handed out.
 func (o *op) userInfo(w http.ResponseWriter, r *http.Request) {
-	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer at-") {
+	o.mu.Lock()
+	groups := o.userinfo
+	_, known := o.access[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
+	o.mu.Unlock()
+	if !known || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	o.mu.Lock()
-	groups := o.userinfo
-	o.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"sub": "u-alice", "groups": groups})
 }
 
@@ -270,4 +375,194 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+const grantTokenExchange = "urn:ietf:params:oauth:grant-type:token-exchange"
+
+// clientAuthenticated reports whether r carries the client secret, in the
+// Authorization header or the form, when the provider has one set.
+func (o *op) clientAuthenticated(r *http.Request) bool {
+	o.mu.Lock()
+	secret := o.clientSecret
+	o.mu.Unlock()
+	if secret == "" {
+		return true
+	}
+	if id, pw, ok := r.BasicAuth(); ok {
+		id, _ = url.QueryUnescape(id)
+		pw, _ = url.QueryUnescape(pw)
+		return id == opClientID && pw == secret
+	}
+	return r.PostForm.Get("client_id") == opClientID && r.PostForm.Get("client_secret") == secret
+}
+
+// writeError answers an OAuth error whose description is a fresh secret, so a
+// test can prove no response body reaches an error or a log line.
+func (o *op) writeError(w http.ResponseWriter, status int, code string) {
+	desc := "body-" + rand.Text()
+	o.mu.Lock()
+	o.issued = append(o.issued, desc)
+	o.mu.Unlock()
+	writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
+}
+
+// tokenExchange is RFC 8693 as Keycloak answers it: an access token for the
+// audience asked for, with the subject token's subject, and no refresh token.
+func (o *op) tokenExchange(w http.ResponseWriter, r *http.Request) {
+	o.mu.Lock()
+	form := url.Values{}
+	for k, v := range r.PostForm {
+		form[k] = append([]string(nil), v...)
+	}
+	o.exchanges = append(o.exchanges, form)
+	status, code, delay := o.exchangeStatus, o.exchangeError, o.exchangeDelay
+	hangUp, body, redirect := o.exchangeHangUp, o.exchangeBody, o.exchangeRedirect
+	o.mu.Unlock()
+	if redirect != 0 {
+		http.Redirect(w, r, opIssuer+"/landing", redirect)
+		return
+	}
+	if hangUp {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			o.t.Error(err)
+			return
+		}
+		_ = conn.Close()
+		return
+	}
+	if body != "" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+		return
+	}
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if status != 0 {
+		o.writeError(w, status, code)
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	sub, ok := o.access[form.Get("subject_token")]
+	if !ok || form.Get("subject_token_type") != "urn:ietf:params:oauth:token-type:access_token" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		return
+	}
+	claims := baseClaims(sub)
+	claims["aud"], claims["azp"], claims["typ"] = form.Get("audience"), opClientID, "Bearer"
+	claims["email"] = "alice@example.invalid"
+	if o.exchangeAud != nil {
+		claims["aud"] = o.exchangeAud
+	}
+	if o.exchangeSub != "" {
+		claims["sub"] = o.exchangeSub
+	}
+	if o.exchangeMod != nil {
+		o.exchangeMod(claims)
+	}
+	key := o.exchangeKey
+	if key == nil {
+		key = signingKey(o.t)
+	}
+	tok := o.sign(claims, key)
+	if o.exchangeOpaque {
+		tok = "xt-" + rand.Text()
+	}
+	o.issued = append(o.issued, tok)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token": tok, "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+		"token_type": "Bearer", "expires_in": 300,
+	})
+}
+
+// offline gives the provider a live offline token and returns it, as if a
+// sign-in had collected it.
+func (o *op) offline() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.refresh = rand.Text()
+	o.issued = append(o.issued, o.refresh)
+	return o.refresh
+}
+
+// revoke is RFC 7009 as Keycloak 26 answers it (keycloak-checks C9): 401 for
+// a client that does not authenticate, otherwise 200 whether or not the token
+// was live. Revoking the live offline token ends it (C6).
+func (o *op) revoke(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	o.mu.Lock()
+	status, delay, hangUp, redirect := o.revokeStatus, o.revokeDelay, o.revokeHangUp, o.revokeRedirect
+	o.mu.Unlock()
+	if redirect != 0 {
+		http.Redirect(w, r, opIssuer+"/landing", redirect)
+		return
+	}
+	if hangUp {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			o.t.Error(err)
+			return
+		}
+		_ = conn.Close()
+		return
+	}
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if status != 0 {
+		o.writeError(w, status, "server_error")
+		return
+	}
+	if !o.clientAuthenticated(r) {
+		o.writeError(w, http.StatusUnauthorized, "invalid_client")
+		return
+	}
+	o.mu.Lock()
+	form := url.Values{}
+	for k, v := range r.PostForm {
+		form[k] = append([]string(nil), v...)
+	}
+	o.revokes = append(o.revokes, form)
+	if form.Get("token") == o.refresh {
+		o.refresh = "revoked-" + rand.Text() // handed to no one, so no refresh matches it
+	}
+	o.mu.Unlock()
+	w.WriteHeader(http.StatusOK)
+}
+
+// landing is a page an auth proxy might send a redirect to: it answers 200 to
+// anything and counts the requests, so a test can prove none reached it.
+func (o *op) landing(w http.ResponseWriter, _ *http.Request) {
+	o.mu.Lock()
+	o.landings++
+	o.mu.Unlock()
+	w.Header().Set("Content-Type", "text/html")
+	_, _ = w.Write([]byte("<html>login</html>"))
+}
+
+// refreshRequest is what one refresh request sent to authenticate.
+type refreshRequest struct {
+	form          url.Values
+	authorization string
+}
+
+func cloneForm(v url.Values) url.Values {
+	out := url.Values{}
+	for k, vv := range v {
+		out[k] = append([]string(nil), vv...)
+	}
+	return out
 }

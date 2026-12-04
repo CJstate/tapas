@@ -58,6 +58,10 @@ type fakeHost struct {
 	outcomes  []bool
 	completed []identity.Claims
 	sessions  []session.Session
+	// wanted are the claims WantsOfflineToken was asked about; kept the
+	// offline tokens KeepOfflineToken was given, in order.
+	wanted []identity.Claims
+	kept   []string
 	// routes are the browser routes the provider mounted; nil refuses any.
 	routes *http.ServeMux
 }
@@ -88,6 +92,14 @@ func (h *fakeHost) Complete(_ context.Context, c identity.Claims, s session.Sess
 		Cookie: http.Cookie{Name: "javo_session", Value: "tok"},
 		Me:     authprovider.Me{ID: "alice-1", Username: c.Username, Groups: c.Groups, Roles: []string{"member"}},
 	}, nil
+}
+func (h *fakeHost) WantsOfflineToken(_ context.Context, c identity.Claims) (bool, error) {
+	h.wanted = append(h.wanted, c)
+	return true, nil
+}
+func (h *fakeHost) KeepOfflineToken(_ context.Context, _ identity.Claims, offline string) error {
+	h.kept = append(h.kept, offline)
+	return nil
 }
 
 func setup(t *testing.T) (*fakeHost, *fakeUsers, authprovider.Provider) {

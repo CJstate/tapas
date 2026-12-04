@@ -1,6 +1,6 @@
 // The controls along the foot of the chat's composer: files from the home
 // folder, the person's connected accounts, what pi remembers about them, the
-// model pi uses, and voice input. The chat API takes text only, so a file goes as its path, which pi
+// model pi answers with, and voice input. The chat API takes text only, so a file goes as its path, which pi
 // can open: it works in the same home folder.
 import { Brain, ChevronDown, FileText, Mic, Plug, Plus, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
@@ -12,12 +12,15 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { usePromptInputController } from '@/components/ai-elements/prompt-input'
 import { useMemories, useMyConnectors } from '../../lib/queries'
 import { useAgentStatus } from '../ai/ai'
+import { pickChatModel, useChatModel } from './model'
 
 // The file picker and its tree load the first time + is used.
 const HomePicker = lazy(() => import('../files/HomePicker').then((m) => ({ default: m.HomePicker })))
@@ -157,11 +160,38 @@ export function MemoryChip() {
   )
 }
 
-/** The model pi answers with. It is one setting per person, changed in Settings, not per message. */
+/**
+ * The model pi answers with. Where the admin allows more than one, the person
+ * picks here and the next message is answered by the pick (model.ts). With
+ * one, or on the person's own key, it only says which model it is.
+ */
 export function ModelChip() {
   const agent = useAgentStatus().data
-  const model = agent?.model
-  if (!model) return null
+  const { choices, model: picked } = useChatModel()
+  const model = picked ?? agent?.model
+  if (!agent || !model) return null
+  if (choices.length > 0) {
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<button type="button" className="composer-chip quiet" aria-label={`Model: ${model}`} />}>
+          {model}
+          <ChevronDown size={14} aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="composer-menu">
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Answer the next message with</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={model} onValueChange={(m) => pickChatModel(String(m))}>
+              {choices.map((m) => (
+                <DropdownMenuRadioItem key={m} value={m}>
+                  {m}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<button type="button" className="composer-chip quiet" aria-label={`Model: ${model}`} />}>

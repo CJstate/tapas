@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -210,6 +211,33 @@ func TestAToolErrorFailsTheApproval(t *testing.T) {
 	w := f.Do("POST", "/api/plans/"+id+"/approve", "", f.alice)
 	if w.Code != http.StatusUnprocessableEntity || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgConnectorCallFailed) {
 		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+}
+
+// The owner approving a call the connector refused is told what it
+// answered, so they can fix the request; the plan and the audit log keep
+// only Tapas's own words.
+func TestTheOwnerSeesWhyTheConnectorRefusedAnApprovedCall(t *testing.T) {
+	t.Parallel()
+	f := newWritesFixture(t)
+	id := f.propose(t, "propose", map[string]any{"text": "hello"})
+	f.fake.ToolError(true)
+	w := f.Do("POST", "/api/plans/"+id+"/approve", "", f.alice)
+	p := apitest.Decode[apitest.Problem](t, w)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(p.Detail, "channel not found") || !strings.HasPrefix(p.Detail, reasons.Msg(reasons.MsgConnectorCallFailed)) {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+	if got := f.Do("GET", "/api/plans/"+id, "", f.alice).Body.String(); strings.Contains(got, "channel not found") {
+		t.Fatalf("the plan keeps the connector's words: %s", got)
+	}
+	all, err := f.Db.Audit().List(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range all {
+		if strings.Contains(string(r.Detail), "channel not found") {
+			t.Fatalf("audit row %s keeps the connector's words: %s", r.Action, r.Detail)
+		}
 	}
 }
 

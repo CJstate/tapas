@@ -24,6 +24,10 @@ const (
 
 	// envAPISocket tells javo-api to call the API through the helper.
 	envAPISocket = "JAVO_API_SOCKET"
+	// envFramesURL is the helper's Frames route, for the agent's MCP config.
+	envFramesURL = "JAVO_FRAMES_URL"
+	// agentHelperFramesURL holds no credential: the helper adds the token.
+	agentHelperFramesURL = "http://" + agentHelperAddr + agenthelper.FramesPath
 )
 
 // addAgentHelper keeps a coding agent's credentials (a template of
@@ -32,10 +36,12 @@ const (
 // or the owner's own key) move to a step that stays, running the platform's
 // image (runner), which adds them to the calls it forwards. The agent gets
 // JAVO_API_SOCKET, the helper's socket for javo-api, and the helper's local
-// address as its model's base URL; the real one goes to the helper. It runs
+// address as its model's base URL; the real one goes to the helper. With
+// frames (Inputs.Frames) the agent also gets JAVO_FRAMES_URL, the helper's
+// Frames route; it is set only where the helper is added. It runs
 // after the steps that set those variables. An agent with neither
 // credential, and every other template, is left as it is.
-func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image) {
+func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image, frames bool) {
 	if t.Spec.Category != model.CategoryAgents {
 		return
 	}
@@ -60,6 +66,9 @@ func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image) {
 	app.SetEnv(workload.Env{Name: envAPISocket, Value: agentHelperSocket})
 	if slices.ContainsFunc(moved, isBaseURL) {
 		app.SetEnv(workload.Env{Name: envAgentBaseURL, Value: agentHelperModelURL})
+	}
+	if frames {
+		app.SetEnv(workload.Env{Name: envFramesURL, Value: agentHelperFramesURL})
 	}
 
 	s.Pull(runner.PullSecrets)

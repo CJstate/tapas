@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderApp } from '../../../test/api'
@@ -33,5 +33,105 @@ describe('Agents settings', () => {
     renderApp('/settings')
     await screen.findByRole('navigation', { name: 'Settings sections' })
     expect(screen.queryByRole('link', { name: 'Agents' })).toBeNull()
+  })
+})
+
+describe('Agents settings, agent access for a person', () => {
+  const on = { enabled: true, active: true, blocked: false, since: '2026-11-30T09:00:00Z' }
+  const ana = { id: 'ana', displayName: 'Ana Silva', email: 'ana@example.com' }
+  const anb = { id: 'anb', displayName: 'Ana Brown', email: 'anb@corp.example' }
+  const setup = (routes: Parameters<typeof mockApi>[0] = {}) =>
+    mockApi({
+      'GET /api/me': { body: adminMe },
+      'GET /api/admin/agents': { body: { allowTrusted: true, configAllows: true } },
+      'GET /api/auth/agent-access': { body: on },
+      ...routes,
+    })
+  const lookUp = async (text: string) => {
+    await userEvent.type(await screen.findByLabelText('Person'), text)
+    await userEvent.click(screen.getByRole('button', { name: 'Look up' }))
+  }
+
+  it('has no form while the platform switch is off', async () => {
+    setup({ 'GET /api/auth/agent-access': { body: { enabled: false, active: false, blocked: false } } })
+    renderApp('/settings/agents')
+    await screen.findByRole('switch', { name: 'Owners may let their agents act without asking' })
+    await waitFor(() => expect(screen.queryByLabelText('Person')).toBeNull())
+  })
+
+  it('resolves the typed text to a person, then revokes by the identity name', async () => {
+    const api = setup({
+      'GET /api/directory': { body: { people: [ana], groups: [] } },
+      'GET /api/admin/people/ana/agent-access': [{ body: on }, { body: { enabled: true, active: false, blocked: true } }],
+      'DELETE /api/admin/people/ana/agent-access': { status: 204 },
+    })
+    renderApp('/settings/agents')
+    await lookUp('ana@example.com')
+    expect(await screen.findByText(/can act since 30 Nov 2026/)).toBeTruthy()
+    expect(api.calls.find((c) => c.path.startsWith('/api/directory'))?.path).toContain('q=ana%40example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke agent access' }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog.textContent).toContain('signed out')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
+    await waitFor(() => expect(api.count('DELETE', '/api/admin/people/ana/agent-access')).toBe(1))
+    expect(await screen.findByText(/Agent access revoked for Ana Silva\. It stays off until you allow it again\./)).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Allow agent access again' })).toBeTruthy()
+  })
+
+  it('allows it again by the identity name', async () => {
+    const api = setup({
+      'GET /api/directory': { body: { people: [ana], groups: [] } },
+      'GET /api/admin/people/ana/agent-access': [
+        { body: { enabled: true, active: false, blocked: true } },
+        { body: { enabled: true, active: false, blocked: false } },
+      ],
+      'DELETE /api/admin/people/ana/agent-access/block': { status: 204 },
+    })
+    renderApp('/settings/agents')
+    await lookUp('ana')
+    expect(await screen.findByText(/blocked by an admin/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Allow agent access again' }))
+    await waitFor(() => expect(api.count('DELETE', '/api/admin/people/ana/agent-access/block')).toBe(1))
+    expect(await screen.findByText(/Ana Silva gets agent access back at their next sign-in/)).toBeTruthy()
+  })
+
+  it('says when no one matches', async () => {
+    const api = setup({ 'GET /api/directory': { body: { people: [], groups: [] } } })
+    renderApp('/settings/agents')
+    await lookUp('nobody')
+    expect(await screen.findByText(/No one matches “nobody”/)).toBeTruthy()
+    expect(api.calls.some((c) => c.path.includes('/api/admin/people/'))).toBe(false)
+  })
+
+  it('asks for at least 3 characters instead of saying no one matches, and calls no admin route', async () => {
+    const api = setup({ 'GET /api/directory': { body: { people: [], groups: [] } } })
+    renderApp('/settings/agents')
+    await lookUp(' jo ')
+    expect(await screen.findByText('Type at least 3 characters')).toBeTruthy()
+    expect(screen.queryByText(/No one matches/)).toBeNull()
+    expect(api.calls.some((c) => c.path.includes('/api/admin/people/'))).toBe(false)
+  })
+
+  it('asks which person when several match, and calls the routes only for the one chosen', async () => {
+    const api = setup({
+      'GET /api/directory': { body: { people: [ana, anb], groups: [] } },
+      'GET /api/admin/people/anb/agent-access': { body: on },
+    })
+    renderApp('/settings/agents')
+    await lookUp('ana')
+    expect(api.calls.some((c) => c.path.includes('/api/admin/people/'))).toBe(false)
+    await userEvent.click(await screen.findByRole('button', { name: /Ana Brown.*anb@corp\.example/ }))
+    expect(await screen.findByText(/can act since 30 Nov 2026/)).toBeTruthy()
+    expect(api.calls.some((c) => c.path.includes('/api/admin/people/ana/'))).toBe(false)
+  })
+
+  it('shows the problem text when the routes answer 404', async () => {
+    setup({
+      'GET /api/directory': { body: { people: [ana], groups: [] } },
+      'GET /api/admin/people/ana/agent-access': { status: 404, body: { title: 'No such person' } },
+    })
+    renderApp('/settings/agents')
+    await lookUp('ana')
+    expect(await screen.findByText('No such person')).toBeTruthy()
   })
 })

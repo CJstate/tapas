@@ -131,6 +131,30 @@ It ends with a summary table (each step, who, files, size, what was uploaded, ho
 kubectl -n javo-system exec deploy/javo -- /javo backup status
 ```
 
+## Stored agent tokens and backups
+
+When [agent tokens](/admin/agent-tokens/) are on, Tapas stores a sealed offline token for each person who signed in. No backup Tapas makes holds one:
+
+- Every SQLite backup (`javo-<time>.db`) is written with both token tables (`person_offline_tokens` and `person_offline_revocations`) emptied.
+- The copy of a database backup in the bucket is made from such a file. A SQLite file that holds tokens is refused, and the copy fails with an error naming the file. Put only files Tapas wrote in the backups directory. Files the copier cannot inspect, such as a `pg_dump` you ran by hand or a text dump of a SQLite database, are uploaded as they are, so do not put one there if it holds the tables' data.
+- The chart's Postgres dump leaves out the data of both tables (`--exclude-table-data`).
+- `<database>.before-restore`, the database a SQLite restore replaced, has them emptied too.
+
+On a **managed Postgres**, or any dump you take yourself, leave the data of both tables out too:
+
+```sh
+pg_dump --format=custom \
+  --exclude-table-data=person_offline_tokens \
+  --exclude-table-data=person_offline_revocations \
+  ...
+```
+
+`pg_dump` does not fail when a pattern matches no table, for instance because the tables are in another schema than your `search_path`. Check with `pg_restore --list` that the dump has no `TABLE DATA` entry for them.
+
+After a restore nobody has a stored token, so people sign in again to turn agent access on. The tokens the replaced database held are not revoked at Keycloak: they end at the realm's offline session idle time or Offline Session Max, which is why [Keycloak needs the Max](/admin/agent-tokens/#set-up-keycloak). A restore brings back the admins' blocks as the backup had them, so a block set since the backup was taken has to be set again, under **Settings, Agents**: a person blocked after the backup can otherwise get agent access back with their next sign-in, which can happen without a click.
+
+A backup made outside Tapas (Velero, a volume or host backup) is not covered: it holds the stored tokens as they are, sealed under the sessions key. See [Secrets and keys](/admin/secrets-and-keys/#sessions) for keeping that backup apart from the key.
+
 ## Restore
 
 Under **Settings, Backups, Restore**, pick a date (a run of the backup job) and whose files:
@@ -203,7 +227,7 @@ To restore:
        - {name: backups, persistentVolumeClaim: {claimName: javo-backups}}
    ```
 
-   It checks the file is a healthy SQLite database first, refuses while anything has the database open, and keeps the old one as `javo.db.before-restore`; delete it once you are satisfied.
+   It checks the file is a healthy SQLite database first and refuses while anything has the database open. The restored database holds no stored agent token, even when the file is a copy made by hand: they are removed from it before it replaces the old one, and when that fails nothing is restored and the old database is left as it was. The old database is kept as `javo.db.before-restore`, also with its stored agent tokens removed; delete it once you are satisfied. If the restore ends with an error that says the restore is done and names `javo.db.before-restore` as possibly still holding stored agent tokens, the restore took place: delete that file and do not run the restore again, because that would replace the file you could go back to.
 
 3. Read `kubectl -n javo-system logs javo-restore`, delete the pod and scale back:
 

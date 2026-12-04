@@ -58,3 +58,28 @@ func TestReleasedChartPullsTheImageByDigest(t *testing.T) {
 		t.Error("the backup job template does not name the image by digest")
 	}
 }
+
+// A branch build's chart carries a pre-release version naming its commit;
+// a version that is not semver is refused.
+func TestSetChartReleaseTakesABranchVersion(t *testing.T) {
+	t.Parallel()
+	script := filepath.Join("..", "..", "scripts", "release", "set-chart-release.sh")
+	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for version, ok := range map[string]bool{"0.0.0-gabc1234": true, "0.0.0-g": true, "0.0.0-": false, "0.0.0-a_b": false, "0.0.0-a+b": false} {
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "deploy", "helm", "javo"))); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(script, dir, version, "registry.example/javo", digest).CombinedOutput()
+		if (err == nil) != ok {
+			t.Fatalf("%s: %v\n%s", version, err, out)
+		}
+		if !ok {
+			continue
+		}
+		chart, err := os.ReadFile(filepath.Join(dir, "Chart.yaml"))
+		if err != nil || !strings.Contains(string(chart), "\nversion: "+version+"\n") {
+			t.Fatalf("%s: Chart.yaml %s", version, chart)
+		}
+	}
+}

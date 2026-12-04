@@ -6,11 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/nebari-dev/javo/internal/ai/agentproxy"
@@ -18,8 +21,16 @@ import (
 	"github.com/nebari-dev/javo/internal/ai/provider"
 	"github.com/nebari-dev/javo/internal/auth/local"
 	"github.com/nebari-dev/javo/internal/auth/session"
+	"github.com/nebari-dev/javo/internal/auth/token"
 	"github.com/nebari-dev/javo/internal/config"
+	"github.com/nebari-dev/javo/internal/core/registry"
+	"github.com/nebari-dev/javo/internal/ext/authprovider"
+	"github.com/nebari-dev/javo/internal/features/authlocal"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
+	"github.com/nebari-dev/javo/internal/gateway/authn"
+	"github.com/nebari-dev/javo/internal/gateway/gatewaytest"
+	"github.com/nebari-dev/javo/internal/identity"
 	"github.com/nebari-dev/javo/internal/memory"
 	"github.com/nebari-dev/javo/internal/model"
 	"github.com/nebari-dev/javo/internal/secrets"
@@ -308,6 +319,267 @@ func TestMemoryIsNilWhenOffAndTalksToTheConfiguredURLWithTheKeyWhenOn(t *testing
 	}
 	if gotKey != "the-admin-key" || gotPath != "/memories" {
 		t.Errorf("mem0 saw key %q on path %q, want the key on /memories", gotKey, gotPath)
+	}
+}
+
+// minterProvider is a sign-in provider that can mint agent tokens, as
+// authoidc's is; it answers every RevokeOffline with nil.
+type minterProvider struct{ id string }
+
+func (p minterProvider) ID() string { return p.id }
+func (p minterProvider) Option() authprovider.LoginOption {
+	return authprovider.LoginOption{ID: p.id}
+}
+func (minterProvider) Mount(authprovider.Mounter) {}
+func (minterProvider) Revalidate(_ context.Context, s session.Session) (identity.Claims, session.Session, error) {
+	return identity.Claims{}, s, nil
+}
+func (minterProvider) Mint(context.Context, string, string, string) (authprovider.Minted, error) {
+	return authprovider.Minted{}, authprovider.ErrUnavailable
+}
+func (minterProvider) RevokeOffline(context.Context, string) error { return nil }
+
+// agentTokensOn is a platform with agentTokens.enabled and everything the
+// switch needs, its client secret in a file under dir.
+func agentTokensOn(t *testing.T, secret string) config.Platform {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "client-secret")
+	if err := os.WriteFile(file, []byte(secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var p config.Platform
+	p.Auth.OIDC = &config.OIDC{Issuer: "http://idp.test/realms/javo", ClientID: "javo", ClientSecretFile: file}
+	p.AgentTokens = config.AgentTokensCfg{Enabled: true, Services: []config.AgentTokenService{
+		{Name: "frames", Audience: "frames-api", Scope: "openid email frames-audience", MinTokenScope: "read-write"},
+	}}
+	p.API.Tokens.GroupsMaxAge.Duration = 7 * 24 * time.Hour
+	return p
+}
+
+func providersOf(ps ...authprovider.Provider) *registry.Registry[authprovider.Provider] {
+	r := registry.New[authprovider.Provider]()
+	for _, p := range ps {
+		r.Register(p)
+	}
+	return r
+}
+
+// The Start row, Journey 10, Q43: with the switch on, start fails naming
+// the setting that is missing and printing no secret or path; with it
+// off there is no broker whatever else is missing.
+func TestAgentTokenBrokerFollowsTheSwitch(t *testing.T) {
+	const secret = "the-client-secret"
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	password := authlocal.New(authlocal.Config{Users: &local.DBUsers{}})
+	for _, tc := range []struct {
+		name string
+		// platform changes a platform with the switch on and all it needs.
+		platform  func(p *config.Platform)
+		noKey     bool
+		providers []authprovider.Provider
+		wantErr   string // "" means no error
+		wantOn    bool
+	}{
+		{name: "on with all it needs", providers: []authprovider.Provider{minterProvider{"oidc"}}, wantOn: true},
+		{name: "the minter is found by what it does, not by its id", providers: []authprovider.Provider{password, minterProvider{"other"}}, wantOn: true},
+		{
+			name:      "off",
+			platform:  func(p *config.Platform) { p.AgentTokens.Enabled = false },
+			noKey:     true,
+			providers: nil,
+		},
+		{name: "no sessions key", noKey: true, providers: []authprovider.Provider{minterProvider{"oidc"}}, wantErr: "--sessions-key-secret"},
+		{
+			name:      "an empty client secret file",
+			platform:  func(p *config.Platform) { writeFile(t, p.Auth.OIDC.ClientSecretFile, " \n") },
+			providers: []authprovider.Provider{minterProvider{"oidc"}},
+			wantErr:   "auth.oidc.clientSecretFile",
+		},
+		{
+			name:      "a client secret file that is not there",
+			platform:  func(p *config.Platform) { p.Auth.OIDC.ClientSecretFile += ".gone" },
+			providers: []authprovider.Provider{minterProvider{"oidc"}},
+			wantErr:   "auth.oidc.clientSecretFile",
+		},
+		{
+			name:      "no auth.oidc",
+			platform:  func(p *config.Platform) { p.Auth.OIDC = nil },
+			providers: []authprovider.Provider{minterProvider{"oidc"}},
+			wantErr:   "auth.oidc",
+		},
+		{name: "no provider that can mint", providers: []authprovider.Provider{password}, wantErr: "auth.oidc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := agentTokensOn(t, secret)
+			file := p.Auth.OIDC.ClientSecretFile
+			if tc.platform != nil {
+				tc.platform(&p)
+			}
+			k := key
+			if tc.noKey {
+				k = nil
+			}
+			db := storetest.New(t)
+			b, err := AgentTokenBroker(p, db, k, providersOf(tc.providers...))
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("AgentTokenBroker = %v", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("AgentTokenBroker error %v, want one naming %s", err, tc.wantErr)
+			case err != nil && (strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), file)):
+				t.Fatalf("error %q prints the secret or its path", err)
+			}
+			if got := b != nil; got != tc.wantOn {
+				t.Fatalf("broker %v, want one: %v", b, tc.wantOn)
+			}
+		})
+	}
+}
+
+// Q75: the broker's MaxAge is api.tokens.groupsMaxAge.
+func TestAgentTokenBrokerMaxAgeIsGroupsMaxAge(t *testing.T) {
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		maxAge     time.Duration
+		wantActive bool
+	}{
+		{name: "a token younger than groupsMaxAge is active", maxAge: time.Hour, wantActive: true},
+		{name: "a token older than groupsMaxAge is not", maxAge: time.Millisecond, wantActive: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := agentTokensOn(t, "s")
+			p.API.Tokens.GroupsMaxAge.Duration = tc.maxAge
+			b, err := AgentTokenBroker(p, storetest.New(t), key, providersOf(minterProvider{"oidc"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			if err := b.Keep(ctx, "ada", "off-ada"); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(50 * time.Millisecond)
+			s, err := b.Status(ctx, "ada")
+			if err != nil || s.Active != tc.wantActive {
+				t.Fatalf("Status = %+v, %v; want Active %v", s, err, tc.wantActive)
+			}
+		})
+	}
+}
+
+// Slice 16 checkpoint (C2): the broker AgentTokenBroker builds lists each
+// service with its minTokenScope as MinScope (Q77). agentTokensOn's frames
+// asks for read-write: an agent's read token is refused with
+// ErrScopeTooLow, and a read-write token passes the scope check (and then
+// finds no stored token). The requests come from authn.AgentRequest in a
+// handler behind the gateway's RequireUser, over the same database.
+func TestAgentTokenBrokerMinScopeIsMinTokenScope(t *testing.T) {
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := func(short, access string) *model.App {
+		a := gatewaytest.Workspace(short, apitest.LocalAlice(), short)
+		a.Template, a.APIAccess = "coder", access
+		return a
+	}
+	apps := map[string]*model.App{"coder": app("coder", ""), "reader": app("reader", model.APIAccessRead)}
+	f := apitest.New(t, apitest.Options{}, apitest.CodingAgentTemplate(), apps["coder"], apps["reader"])
+	f.LoginAlice() // her apps' tokens act as her, so she must have signed in
+	for _, a := range apps {
+		*a = *f.GetWorkspace(a.Owner, a.Name)
+	}
+	b, err := AgentTokenBroker(agentTokensOn(t, "s"), f.Db, key, providersOf(minterProvider{"oidc"}))
+	if err != nil || b == nil {
+		t.Fatalf("AgentTokenBroker = %v, %v", b, err)
+	}
+	type answer struct{ NoAgent, ScopeTooLow, SignInAgain bool }
+	huma.Register(f.Srv.API, huma.Operation{OperationID: "testMinScope", Method: http.MethodGet, Path: "/api/test/min-scope"},
+		func(ctx context.Context, _ *struct{}) (*struct{ Body answer }, error) {
+			req, err := authn.AgentRequest(ctx, "frames")
+			if err == nil {
+				_, err = b.Token(ctx, req)
+			}
+			return &struct{ Body answer }{Body: answer{
+				NoAgent: errors.Is(err, authn.ErrNoAgent), ScopeTooLow: errors.Is(err, agenttoken.ErrScopeTooLow),
+				SignInAgain: errors.Is(err, agenttoken.ErrSignInAgain),
+			}}, nil
+		})
+	for _, tc := range []struct {
+		name  string
+		app   string
+		scope token.Scope
+		want  answer
+	}{
+		{name: "a read token is below read-write", app: "reader", scope: token.ScopeRead, want: answer{ScopeTooLow: true}},
+		{name: "a read-write token passes", app: "coder", scope: token.ScopeReadWrite, want: answer{SignInAgain: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := f.Bearer(http.MethodGet, "/api/test/min-scope", "", f.AppToken(apps[tc.app], tc.scope), nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			if got := apitest.Decode[answer](t, rec); got != tc.want {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Task 14 review: OfflineMinter is a true nil interface when no provider
+// can mint, so Purge's minter != nil means one is there.
+func TestOfflineMinterIsTheProviderThatCanMint(t *testing.T) {
+	password := authlocal.New(authlocal.Config{Users: &local.DBUsers{}})
+	m := minterProvider{"oidc"}
+	for _, tc := range []struct {
+		name      string
+		providers []authprovider.Provider
+		want      authprovider.OfflineMinter
+	}{
+		{name: "no providers", want: nil},
+		{name: "only local", providers: []authprovider.Provider{password}, want: nil},
+		{name: "one that can mint", providers: []authprovider.Provider{password, m}, want: m},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := OfflineMinter(providersOf(tc.providers...))
+			if tc.want == nil && got != nil {
+				t.Fatalf("OfflineMinter = %#v, want a nil interface", got)
+			}
+			if tc.want != nil && got != tc.want {
+				t.Fatalf("OfflineMinter = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Frames is on for the gateway and the controller only with frames.enabled.
+func TestFramesOnFollowsTheSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		p    config.Platform
+		want bool
+	}{
+		{"off with a url set", config.Platform{Frames: config.FramesCfg{URL: "http://frames:8080"}}, false},
+		{"on", config.Platform{Frames: config.FramesCfg{Enabled: true, URL: "http://frames:8080"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := FramesOn(tc.p); got != tc.want {
+				t.Fatalf("FramesOn = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

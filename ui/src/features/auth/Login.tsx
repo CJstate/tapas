@@ -47,6 +47,8 @@ export function Login() {
   const showForm = options.isError || list.some((o) => o.kind === 'password')
   const linkError = useReasonCopy(params.get('error') === 'SignInLinkExpired' ? 'SignInLinkExpired' : null).data
   const signedOut = params.get('signedOut') === '1'
+  // Set by the app after a sign-out while agents can act for people: signing out does not stop them.
+  const agentsStillAct = signedOut && params.get('agents') === '1'
   // One working provider and no password form: go to it at once. The
   // provider's own session signs the person in without a click. Not right
   // after signing out (the provider would sign them straight back in), and
@@ -83,7 +85,11 @@ export function Login() {
           <BrandName />
         </div>
         <h1>Sign in</h1>
-        {signedOut && <Banner tone="info" title="You signed out." />}
+        {signedOut && (
+          <Banner tone="info" title="You signed out.">
+            {agentsStillAct && 'Agents you allowed can still act for you. Turn that off in Settings.'}
+          </Banner>
+        )}
         {state?.expired && !signIn.isError && (
           <Banner tone="info" title="Your session ended. Sign in again." />
         )}

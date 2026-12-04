@@ -167,13 +167,20 @@ const (
 	MsgTokenExpiryTooLong      MessageCode = "TokenExpiryTooLong" // arg: the most days allowed
 	MsgTokenAdminNotAllowed    MessageCode = "TokenAdminNotAllowed"
 	MsgSignInBusy              MessageCode = "SignInBusy"
-	MsgModeWordsPerUser        MessageCode = "ModeWordsPerUser" // where files are, inside a sentence
-	MsgModeWordsShared         MessageCode = "ModeWordsShared"
-	MsgHomeLabelPerUser        MessageCode = "HomeLabelPerUser" // the sidebar line
-	MsgHomeLabelShared         MessageCode = "HomeLabelShared"
-	MsgPlaceInvalid            MessageCode = "PlaceInvalid"
-	MsgNotFound                MessageCode = "NotFound"
-	MsgHomesPerNode            MessageCode = "HomesPerNode" // args: count, CSI driver
+	// Agent-facing texts of the Frames tools (internal/frames/framesmcp).
+	MsgFramesWritesNeedApproval MessageCode = "FramesWritesNeedApproval"
+	MsgFramesSignInAgain        MessageCode = "FramesSignInAgain"
+	MsgFramesUnavailable        MessageCode = "FramesUnavailable"
+	MsgFramesNotForThisApp      MessageCode = "FramesNotForThisApp"
+	MsgFramesOff                MessageCode = "FramesOff"
+	MsgFramesAnswerTooLarge     MessageCode = "FramesAnswerTooLarge"
+	MsgModeWordsPerUser         MessageCode = "ModeWordsPerUser" // where files are, inside a sentence
+	MsgModeWordsShared          MessageCode = "ModeWordsShared"
+	MsgHomeLabelPerUser         MessageCode = "HomeLabelPerUser" // the sidebar line
+	MsgHomeLabelShared          MessageCode = "HomeLabelShared"
+	MsgPlaceInvalid             MessageCode = "PlaceInvalid"
+	MsgNotFound                 MessageCode = "NotFound"
+	MsgHomesPerNode             MessageCode = "HomesPerNode" // args: count, CSI driver
 	// The first line of the admin storage page: where files are.
 	MsgStorageSummaryOneMachine MessageCode = "StorageSummaryOneMachine"
 	MsgStorageSummaryPerUser    MessageCode = "StorageSummaryPerUser"
@@ -305,6 +312,8 @@ const (
 	MsgChatTooMany            MessageCode = "ChatTooMany"
 	MsgChatMessageInvalid     MessageCode = "ChatMessageInvalid" // arg: the most characters a message may have
 	MsgChatAppExists          MessageCode = "ChatAppExists"      // arg: the display name of the person's chat app
+	MsgChatModelNotAllowed    MessageCode = "ChatModelNotAllowed"
+	MsgChatModelUnavailable   MessageCode = "ChatModelUnavailable"
 	MsgAgentNeedsPerson       MessageCode = "AgentNeedsPerson"
 	MsgAgentBrowserOnly       MessageCode = "AgentBrowserOnly"
 	MsgAgentBaseURLInvalid    MessageCode = "AgentBaseURLInvalid"
@@ -345,6 +354,9 @@ const (
 	MsgEnvValueOrSecret    MessageCode = "EnvValueOrSecret"
 	MsgWebhookUnknown      MessageCode = "WebhookUnknown"
 
+	// Agent access (agentTokens): a person turning it off, and an admin's
+	// look-up, revoke and allow, all in the browser only.
+	MsgAgentAccessSessionOnly MessageCode = "AgentAccessSessionOnly"
 	// Connectors: MCP servers an admin adds and people connect their own
 	// accounts to (internal/connectors and its routes).
 	MsgConnectorNotFound            MessageCode = "ConnectorNotFound"
@@ -375,6 +387,7 @@ const (
 	MsgConnectorArgumentsInvalid    MessageCode = "ConnectorArgumentsInvalid"
 	MsgConnectorNoAnswer            MessageCode = "ConnectorNoAnswer"
 	MsgConnectorCallFailed          MessageCode = "ConnectorCallFailed"
+	MsgConnectorSaid                MessageCode = "ConnectorSaid"
 
 	// Environments picked from an environment manager (internal/ext/envsource).
 	MsgEnvironmentsOff        MessageCode = "EnvironmentsOff"
@@ -537,24 +550,30 @@ var messages = map[MessageCode]string{
 	MsgPortInvalid:             "Use a port from 1 to 65535.",
 	MsgPortNotTaken:            "This template sets its own port. Leave the port empty.",
 
-	MsgTokenInvalid:            "This API token is not valid. It may have been revoked or have expired.",
-	MsgTokenReadOnly:           "This API token can only read. Use a token that can read and write to make changes.",
-	MsgTokenSignInAgain:        "Your API tokens are paused because you have not signed in for a long time. Sign in again to use them.",
-	MsgTokenCannotManageTokens: "API tokens cannot create, list or revoke tokens. Use Settings in the browser.",
-	MsgTokenNotFound:           "No token with that id.",
-	MsgTokenNameInvalid:        "Give the token a name of up to 64 characters.",
-	MsgTokenScopeInvalid:       "Pick read, propose, read and write, or admin.",
-	MsgTokenAdminNotAllowed:    "Only an admin can make an admin token.",
-	MsgSignInBusy:              "Too many sign-ins are being checked right now. Try again in a moment.",
-	MsgTokenExpiryInvalid:      "Pick an expiry of 1 day or more.",
-	MsgTokenExpiryTooLong:      "Tokens here expire within %d days. Pick a shorter expiry.",
-	MsgModeWordsPerUser:        "a private disk",
-	MsgModeWordsShared:         "shared storage",
-	MsgHomeLabelPerUser:        "Files on one machine",
-	MsgHomeLabelShared:         "Files on shared storage",
-	MsgPlaceInvalid:            "Pick your home folder or one of your group folders.",
-	MsgNotFound:                "Not found.",
-	MsgHomesPerNode:            "Up to %d user homes per node (CSINode allocatable count for %s).",
+	MsgTokenInvalid:             "This API token is not valid. It may have been revoked or have expired.",
+	MsgTokenReadOnly:            "This API token can only read. Use a token that can read and write to make changes.",
+	MsgTokenSignInAgain:         "Your API tokens are paused because you have not signed in for a long time. Sign in again to use them.",
+	MsgTokenCannotManageTokens:  "API tokens cannot create, list or revoke tokens. Use Settings in the browser.",
+	MsgTokenNotFound:            "No token with that id.",
+	MsgTokenNameInvalid:         "Give the token a name of up to 64 characters.",
+	MsgTokenScopeInvalid:        "Pick read, propose, read and write, or admin.",
+	MsgTokenAdminNotAllowed:     "Only an admin can make an admin token.",
+	MsgSignInBusy:               "Too many sign-ins are being checked right now. Try again in a moment.",
+	MsgFramesWritesNeedApproval: "Creating or changing a Frame needs a person's approval, which is not available yet. Do not retry. Tell the person you could not save it, and give them the text to save themselves.",
+	MsgFramesSignInAgain:        "Frames needs the person to sign in to Tapas again. Ask them to sign in, then retry.",
+	MsgFramesUnavailable:        "Frames could not be reached or did not answer. Try again in a moment. If it keeps failing, carry on without Frames and say so.",
+	MsgFramesNotForThisApp:      "This app cannot use Frames. Frames is only for apps whose owner has given them agent access. Carry on without Frames.",
+	MsgFramesOff:                "Frames is not turned on here. Carry on without Frames.",
+	MsgFramesAnswerTooLarge:     "This answer from Frames is too large for a tool result. Ask for a single Frame by name, or ask for less.",
+	MsgTokenExpiryInvalid:       "Pick an expiry of 1 day or more.",
+	MsgTokenExpiryTooLong:       "Tokens here expire within %d days. Pick a shorter expiry.",
+	MsgModeWordsPerUser:         "a private disk",
+	MsgModeWordsShared:          "shared storage",
+	MsgHomeLabelPerUser:         "Files on one machine",
+	MsgHomeLabelShared:          "Files on shared storage",
+	MsgPlaceInvalid:             "Pick your home folder or one of your group folders.",
+	MsgNotFound:                 "Not found.",
+	MsgHomesPerNode:             "Up to %d user homes per node (CSINode allocatable count for %s).",
 
 	MsgStorageSummaryOneMachine: "Files are stored on this machine's disk.",
 	MsgStorageSummaryPerUser:    "Each person's files are on the disk of one machine, so their apps run there.",
@@ -696,6 +715,7 @@ var messages = map[MessageCode]string{
 	MsgDeviceDecided:          "This sign-in was already approved or denied.",
 	MsgDeviceNameInvalid:      "Use a name of letters, numbers, punctuation and plain spaces, with no line breaks or hidden characters.",
 	MsgDeviceSessionOnly:      "Only a person signed in in the browser can approve or deny an agent's sign-in. No API token can.",
+	MsgAgentAccessSessionOnly: "Agent access can only be seen or changed in the browser, signed in. No API token can, not even an admin's.",
 	MsgAISettingsOff:          "AI is off in the platform config (ai.enabled), so there is nothing to set here.",
 	MsgAgentPromptNotTaken:    "This kind of app takes no first prompt.",
 	MsgAgentNeedsPerson:       "A coding agent cannot do this itself: the app or job holds a secret, an API token or a Nebi token, belongs to someone else, or the change would give it one. Ask the person to do it in the browser, or propose it as a plan (POST /api/plans) for them to approve.",
@@ -711,6 +731,8 @@ var messages = map[MessageCode]string{
 	MsgChatTooMany:            "Too many conversations are replying at once. Wait for one to finish, then try again.",
 	MsgChatMessageInvalid:     "Write a message of at most %d characters.",
 	MsgChatAppExists:          "You already have a chat app, %q. Chat uses it. To make a new one, delete it in Apps first.",
+	MsgChatModelNotAllowed:    "Choose one of the models your admin allows.",
+	MsgChatModelUnavailable:   "Your chat app does not have this model yet. Stop and start it in Apps, then try again.",
 	MsgWorkloadTokenReadOnly:  "An app's or job's own API token can read, start, stop and run, but cannot change files or create or change apps and jobs. Use the browser, or a personal token from Settings.",
 	MsgRewriteOwnerOnly:       "Only its owner can change what it runs: its command, image, port, file, engine or template. It runs in their home folder, so a change could read or rewrite their files. Ask the owner.",
 	MsgWebhookUnknown:         "This webhook was not made here. Set up the webhook again and paste the new address and secret into GitHub.",
@@ -743,6 +765,7 @@ var messages = map[MessageCode]string{
 	MsgConnectorArgumentsInvalid:    "Give the arguments as a JSON object of at most 64 KiB, each name once.",
 	MsgConnectorNoAnswer:            "The connector gave no answer.",
 	MsgConnectorCallFailed:          "The connector answered that the call failed.",
+	MsgConnectorSaid:                "%s It said: %s",
 
 	MsgEnvironmentsOff:        "Environments are not set up on this platform.",
 	MsgEnvironmentUnknown:     "That environment was not found: it is not yours or shared with you, or it has no version yet.",

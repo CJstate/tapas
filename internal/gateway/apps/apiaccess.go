@@ -122,9 +122,9 @@ type TemplateAccess interface {
 }
 
 // AgentTokens is authn.Authenticator.Agents: what an app token's app may do
-// as a coding agent, its template's agentDeploy and agentModel, and whether
-// its owner trusts it now (trust, at now), while the app is private and its
-// owner may still use the template. It is read on every request, so turning
+// as a coding agent, its template's agentDeploy, agentModel and agentFrames,
+// and whether its owner trusts it now (trust, at now), while the app is
+// private and its owner may still use the template. It is read on every request, so turning
 // any of them off, the end of trust, or taking the template away from the
 // owner, takes effect at once.
 func AgentTokens(db *store.Store, access TemplateAccess, trust TrustPolicy, now func() time.Time) func(context.Context, token.App) (authn.AgentCaps, error) {
@@ -147,7 +147,7 @@ func AgentTokens(db *store.Store, access TemplateAccess, trust TrustPolicy, now 
 		}
 		private := model.MaxSharing(&t) == model.AccessPrivate
 		trusted := trustedNow(&app, &t, now())
-		if !private || (!t.Spec.AgentDeploy && !t.Spec.AgentModel && !trusted) {
+		if !private || (!t.Spec.AgentDeploy && !t.Spec.AgentModel && !t.Spec.AgentFrames && !trusted) {
 			return authn.AgentCaps{}, nil
 		}
 		if ok, err := access.MayUse(ctx, app.Owner, &t); err != nil || !ok {
@@ -158,6 +158,6 @@ func AgentTokens(db *store.Store, access TemplateAccess, trust TrustPolicy, now 
 				return authn.AgentCaps{}, err
 			}
 		}
-		return authn.AgentCaps{Deploy: t.Spec.AgentDeploy, Model: t.Spec.AgentModel, Trusted: trusted}, nil
+		return authn.AgentCaps{Deploy: t.Spec.AgentDeploy, Model: t.Spec.AgentModel, Trusted: trusted, Frames: t.Spec.AgentFrames}, nil
 	}
 }

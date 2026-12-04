@@ -7,6 +7,7 @@ package authn
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -24,6 +25,7 @@ import (
 	"github.com/nebari-dev/javo/internal/config"
 	"github.com/nebari-dev/javo/internal/core/registry"
 	"github.com/nebari-dev/javo/internal/ext/authprovider"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/problem"
 	"github.com/nebari-dev/javo/internal/gateway/ratelimit"
 	"github.com/nebari-dev/javo/internal/identity"
@@ -132,16 +134,35 @@ type Authenticator struct {
 	// agent (its template's agentDeploy and agentModel, while the app is
 	// private); nil: nothing.
 	Agents func(ctx context.Context, a token.App) (AgentCaps, error)
+	// OfflineTokens keeps the offline tokens providers collect at sign-in
+	// for agent tokens; nil: none are collected.
+	OfflineTokens OfflineKeeper
 }
+
+// OfflineKeeper is what the host asks of the agent token broker at sign-in;
+// *agenttoken.Broker satisfies it.
+type OfflineKeeper interface {
+	// Wanted is whether an offline token would be kept for person: false
+	// when the switch is off or an admin blocked them (Q60).
+	Wanted(ctx context.Context, person string) (bool, error)
+	// Keep stores offline for person; agenttoken.ErrBlocked when an admin
+	// blocked them after Wanted was asked (Q46).
+	Keep(ctx context.Context, person, offline string) error
+}
+
+var _ OfflineKeeper = (*agenttoken.Broker)(nil)
 
 // AgentCaps is what a coding agent's app token may do besides what every
 // workload token may: Deploy, the AgentDeployWrites; Model, call the
 // gateway's model endpoint; Trusted, act as its owner's read-write token
-// would, without asking (model.App.TrustedUntil), while it has that scope.
-type AgentCaps struct{ Deploy, Model, Trusted bool }
+// would, without asking (model.App.TrustedUntil), while it has that scope;
+// Frames, use the gateway's Frames endpoint (the template's agentFrames).
+type AgentCaps struct{ Deploy, Model, Trusted, Frames bool }
 
 // capsOf is the caps of tok's app as tok holds them: trust never raises a
-// token's scope, so only a read-write token is Trusted.
+// token's scope, so only a read-write token is Trusted. Frames is kept for
+// every scope: Frames' read tools need only read (Frames spec, Tool to scope
+// map).
 func capsOf(caps AgentCaps, tok token.Token) AgentCaps {
 	caps.Trusted = caps.Trusted && tok.Scope == token.ScopeReadWrite
 	return caps
@@ -258,6 +279,82 @@ func (a *Authenticator) RequireUser(next http.Handler) http.Handler {
 			a.Active(sess.Principal.ID)
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, userKey{}, sess.Principal)))
+	})
+}
+
+// RequireAgentToken wraps a mount outside /api/ that takes API tokens, such
+// as a coding agent's route to the agent token broker (Q66). It reads the
+// Authorization: Bearer header only, never a cookie, and checks the token
+// as RequireUser does under /api/: Tokens.Authenticate (known, not
+// expired) and liveToken (its app or job still wants it, its owner's last
+// sign-in is within GroupsMaxAge). No bearer token, or one that is not
+// valid or not live, is 401 invalid_token with the reason and the handler
+// is not called; an error from the store or from Agents is a 500.
+//
+// The handler gets the context values RequireUser sets for a bearer token:
+// the person (User), the token's record (APIToken), whether it is an app's
+// or a job's, and its app's AgentCaps (Agents, narrowed by capsOf), so the
+// authn accessors and AgentRequest answer as they do under /api/. The
+// token's last use is recorded. The scope's method rule and
+// sessionOnlyRoutes are left out: they are about /api/ paths, and what a
+// scope may do on the mount is its handler's decision (Q67).
+//
+// A live token that is not a coding agent's is passed on with zero caps,
+// not refused (Q71): AgentRequest is the one place that refuses it, so a
+// handler behind this must not take its caller for an agent without it.
+func (a *Authenticator) RequireAgentToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refuse := func(code reasons.MessageCode) {
+			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+			problem.Write(w, http.StatusUnauthorized, reasons.Msg(code))
+		}
+		fail := func(what string, err error) {
+			slog.Error(what, "err", err)
+			problem.Write(w, http.StatusInternalServerError, reasons.Msg(reasons.MsgServerError))
+		}
+		bearer, ok := BearerToken(r)
+		if !ok {
+			refuse(reasons.MsgTokenInvalid)
+			return
+		}
+		ctx := context.WithValue(r.Context(), tokenKey{}, "")
+		ctx = context.WithValue(ctx, clientKey{}, ratelimit.ClientIP(r, a.Trusted))
+		ctx = context.WithValue(ctx, peerKey{}, r.RemoteAddr)
+		ctx = context.WithValue(ctx, sharedPeerKey{}, ratelimit.SharedPeer(r, a.Trusted))
+		ctx = context.WithValue(ctx, originKey{}, requestOrigin(r, a.Trusted))
+		ctx = context.WithValue(ctx, writeKey{}, r.Method != http.MethodGet && r.Method != http.MethodHead)
+		tok, err := a.Tokens.Authenticate(ctx, bearer)
+		switch {
+		case errors.Is(err, token.ErrInvalid):
+			refuse(reasons.MsgTokenInvalid)
+			return
+		case err != nil:
+			fail("token lookup", err)
+			return
+		}
+		p, why, err := a.liveToken(ctx, tok)
+		switch {
+		case err != nil:
+			fail("token check", err)
+			return
+		case why != "":
+			refuse(why)
+			return
+		}
+		p.MemberOnly = p.MemberOnly || !a.elevated(tok, p.jobTemplate, r.URL.Path)
+		a.Tokens.Touch(ctx, tok)
+		ctx = context.WithValue(ctx, apiTokenKey{}, tok.ID)
+		ctx = context.WithValue(ctx, tokenRecordKey{}, tok)
+		ctx = context.WithValue(ctx, appTokenKey{}, tok.Workload())
+		if tok.App != nil && a.Agents != nil {
+			caps, err := a.Agents(ctx, *tok.App)
+			if err != nil {
+				fail("agent token check", err)
+				return
+			}
+			ctx = context.WithValue(ctx, agentKey{}, capsOf(caps, tok))
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, userKey{}, p.Principal)))
 	})
 }
 
@@ -434,6 +531,7 @@ var sessionOnlyRoutes = []struct {
 	{anyMethod(IsFoldersChange), reasons.MsgFoldersOwnerOnly},
 	{anyMethod(IsDeviceDecision), reasons.MsgDeviceSessionOnly},
 	{anyMethod(IsConnectorSignIn), reasons.MsgConnectorSessionOnly},
+	{anyMethod(IsAgentAccess), reasons.MsgAgentAccessSessionOnly},
 	{IsConnectorChange, reasons.MsgConnectorChangeSessionOnly},
 	{anyMethod(IsMemoryDelete), reasons.MsgMemoryDeleteSessionOnly},
 }
@@ -509,6 +607,14 @@ func AgentCapsOf(ctx context.Context) AgentCaps {
 func ViaAgentModelToken(ctx context.Context) bool {
 	caps, _ := ctx.Value(agentKey{}).(AgentCaps)
 	return caps.Model && viaAppToken(ctx)
+}
+
+// ViaFramesToken reports whether the request came with the token of a
+// coding agent that may use the gateway's Frames endpoint
+// (Authenticator.Agents).
+func ViaFramesToken(ctx context.Context) bool {
+	caps, _ := ctx.Value(agentKey{}).(AgentCaps)
+	return caps.Frames && viaAppToken(ctx)
 }
 
 // Writes reports whether the request is not a read (GET or HEAD).
@@ -720,6 +826,57 @@ func (m *mounter) Complete(ctx context.Context, c identity.Claims, s session.Ses
 	return authprovider.Signed{Cookie: m.a.cookie(token), Me: m.a.me(s.Principal)}, nil
 }
 
+// WantsOfflineToken asks the keeper about the person c signs in as. With no
+// keeper it is false and reads nothing. An unknown subject is an error
+// wrapping both authprovider.ErrPersonUnknown and store.ErrNotFound. It is
+// false whenever it answers an error.
+func (m *mounter) WantsOfflineToken(ctx context.Context, c identity.Claims) (bool, error) {
+	if m.a.OfflineTokens == nil {
+		return false, nil
+	}
+	person, err := m.personSigningIn(ctx, c)
+	if err != nil {
+		return false, err
+	}
+	wanted, err := m.a.OfflineTokens.Wanted(ctx, person.Name)
+	return wanted && err == nil, err
+}
+
+// KeepOfflineToken hands offline to the keeper for the person c signs in
+// as. With no keeper it is agenttoken.ErrOff. An unknown subject is an
+// error wrapping both authprovider.ErrPersonUnknown and store.ErrNotFound,
+// and nothing is kept. The keeper's agenttoken.ErrBlocked is answered
+// wrapping both it and authprovider.ErrBlocked; any other keeper error as
+// it is.
+func (m *mounter) KeepOfflineToken(ctx context.Context, c identity.Claims, offline string) error {
+	if m.a.OfflineTokens == nil {
+		return agenttoken.ErrOff
+	}
+	person, err := m.personSigningIn(ctx, c)
+	if err != nil {
+		return err
+	}
+	err = m.a.OfflineTokens.Keep(ctx, person.Name, offline)
+	if errors.Is(err, agenttoken.ErrBlocked) {
+		return fmt.Errorf("%w: %w", authprovider.ErrBlocked, err)
+	}
+	return err
+}
+
+// personSigningIn is the person c signs in as. An unknown subject is an
+// error wrapping both authprovider.ErrPersonUnknown (for providers) and
+// store.ErrNotFound; any other lookup error is wrapped as it is.
+func (m *mounter) personSigningIn(ctx context.Context, c identity.Claims) (model.Person, error) {
+	person, err := m.a.People.BySubject(ctx, c.Issuer, c.Subject)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return model.Person{}, fmt.Errorf("authn: find the person signing in: %w: %w", authprovider.ErrPersonUnknown, err)
+	case err != nil:
+		return model.Person{}, fmt.Errorf("authn: find the person signing in: %w", err)
+	}
+	return person, nil
+}
+
 // Register mounts the provider-neutral routes and every provider's own.
 func (a *Authenticator) Register(api huma.API, mux *http.ServeMux) {
 	m := &mounter{a: a, api: api, mux: mux}
@@ -788,6 +945,9 @@ func (a *Authenticator) Register(api huma.API, mux *http.ServeMux) {
 type People interface {
 	Ensure(ctx context.Context, c store.Claims) (model.Person, error)
 	ByName(ctx context.Context, name string) (model.Person, error)
+	// BySubject is the person who signs in as (issuer, subject), the one
+	// Ensure finds or makes for those claims; store.ErrNotFound when none.
+	BySubject(ctx context.Context, issuer, subject string) (model.Person, error)
 	Search(ctx context.Context, prefix string, limit int) ([]model.Person, error)
 	Reconfirmer
 }

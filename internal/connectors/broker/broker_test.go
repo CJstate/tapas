@@ -157,10 +157,13 @@ func TestTheUpstreamListIsCachedPerRevision(t *testing.T) {
 	f := newFixture(t, options{})
 	f.b.Tools(ctx, alice())
 	f.b.Tools(ctx, alice())
-	call(t, f, alice(), "fake__echo", `{}`)
 	if n := f.fake.Lists(); n != 1 {
 		t.Fatalf("listed %d times", n)
 	}
+	// A call lists the tools in its own session, so the SDK knows which
+	// arguments to send as headers; that is not the cached list.
+	call(t, f, alice(), "fake__echo", `{}`)
+	before := f.fake.Lists()
 	in := registry.Input{
 		Slug: "fake", Name: "Renamed", URL: f.fake.URL, Enabled: true, Rev: f.conn.Rev,
 		AllowedGroups: []string{"sales"}, ToolModes: map[string]connectors.ToolMode{"echo": connectors.ToolRead},
@@ -169,8 +172,8 @@ func TestTheUpstreamListIsCachedPerRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.b.Tools(ctx, alice())
-	if n := f.fake.Lists(); n != 2 {
-		t.Fatalf("after a change listed %d times", n)
+	if n := f.fake.Lists(); n != before+1 {
+		t.Fatalf("after a change listed %d times", n-before)
 	}
 }
 

@@ -10,9 +10,10 @@
 //     image layer cache): what it signs is built from the tagged commit alone;
 //   - repository and organisation secrets (anything but GITHUB_TOKEN) and
 //     OIDC tokens reach only jobs bound to an environment, whose deployment
-//     rules say which refs may run them (release: tags v*; ui-preview: any
-//     branch of this repository), and a job reads only the secrets its
-//     environment allows;
+//     rules say which refs may run them (release: tags v*; ui-preview and
+//     branch-images: any branch of this repository), and a job reads only
+//     the secrets its environment allows (branch-images: the Quay login);
+//   - a job in the branch-images environment, like release, restores no cache;
 //   - actions/checkout does not leave the token in .git/config.
 package workflows
 
@@ -62,6 +63,8 @@ var (
 var secretsIn = map[string][]string{
 	"release":    nil,
 	"ui-preview": {"CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"},
+	// branch-images copies each branch's image to quay.io (branch-image.yml).
+	"branch-images": {"QUAY_USERNAME", "QUAY_TOKEN"},
 }
 
 // notAllowed lists the secrets of used that environment env does not allow.
@@ -194,8 +197,8 @@ func problems(file string, src []byte) []string {
 			action, _, _ := strings.Cut(s.Uses, "@")
 			cond, _ := s.If.(string)
 			_, layerCache := s.With["cache-from"]
-			if env == "release" && (layerCache || action == "actions/cache" || action == "actions/cache/restore") {
-				add("%s: restores a cache in the release environment; what is signed is built from the tagged commit alone", where)
+			if (env == "release" || env == "branch-images") && (layerCache || action == "actions/cache" || action == "actions/cache/restore") {
+				add("%s: restores a cache in the %s environment; what it publishes is built from the commit alone", where, env)
 			}
 			switch action {
 			case "actions/cache":
@@ -294,6 +297,14 @@ func TestTheRulesCatchWhatTheyAreFor(t *testing.T) {
 			"permissions: {contents: read}\njobs:\n  a:\n    environment: ui-preview\n    steps:\n      - run: echo\n        env:\n          T: ${{ secrets.QUAY_TOKEN }}\n",
 			"reads QUAY_TOKEN outside an environment that allows it",
 		},
+		"another secret in the branch-images environment": {
+			"permissions: {contents: read}\njobs:\n  a:\n    environment: branch-images\n    steps:\n      - run: echo\n        env:\n          T: ${{ secrets.HOMEBREW_TAP_TOKEN }}\n",
+			"reads HOMEBREW_TAP_TOKEN outside an environment that allows it",
+		},
+		"branch images built on a restored cache": {
+			"permissions: {contents: read}\njobs:\n  a:\n    environment: branch-images\n    steps:\n      - uses: actions/cache/restore@" + sha + "\n",
+			"restores a cache in the branch-images environment",
+		},
 		"every secret at once": {
 			"permissions: {contents: read}\njobs:\n  a:\n    steps:\n      - run: echo\n        env:\n          ALL: ${{ toJSON(secrets) }}\n",
 			"reads secrets outside an environment that allows it",
@@ -326,7 +337,9 @@ func TestTheRulesCatchWhatTheyAreFor(t *testing.T) {
 		"      - uses: docker://alpine@sha256:" + strings.Repeat("a", 64) + "\n" +
 		"      - run: echo\n        env:\n          T: ${{ secrets.QUAY_TOKEN }}\n" +
 		"  preview:\n    environment: ui-preview\n    steps:\n" +
-		"      - run: echo\n        env:\n          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n          A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}\n"
+		"      - run: echo\n        env:\n          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n          A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}\n" +
+		"  quay:\n    environment: branch-images\n    steps:\n" +
+		"      - uses: docker/login-action@" + sha + "\n        with:\n          username: ${{ secrets.QUAY_USERNAME }}\n          password: ${{ secrets.QUAY_TOKEN }}\n"
 	if p := problems("ok.yml", []byte(ok)); len(p) > 0 {
 		t.Fatalf("a workflow that follows every rule is refused:\n%s", strings.Join(p, "\n"))
 	}

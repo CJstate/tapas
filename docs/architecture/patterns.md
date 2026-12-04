@@ -1,6 +1,138 @@
-# Patterns
+# Architecture patterns
 
-Patterns the code follows, confirmed by the maintainers. A change that breaks one says why.
+The patterns this codebase follows, confirmed against the code. Reviews check changes against them. A change that breaks or extends a pattern updates its entry in the same PR.
+
+### Features are wired only in `internal/cli/wiring`; `internal/gateway` and `internal/controller` import no feature package (test-support packages `apitest` and `gatewaytest` excepted); extension points are interfaces in `internal/ext/*`
+`internal/cli/wiring/wiring.go:1-4`, `internal/ext/authprovider/authprovider.go:1-4`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### A provider's optional ability is a second interface in `internal/ext/authprovider` that the host finds by type assertion, never by provider id
+`internal/ext/authprovider/authprovider.go:104-110`, `internal/gateway/authn/authn.go:726`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### Only `internal/store` touches SQL (goose migration plus sqlc query file plus one Go file per table); a write goes through `mutate`, which commits its audit row in the same transaction; writes that are not audited are listed in one comment
+`internal/store/imports_test.go:13-15`, `internal/store/write.go:32-58`, `internal/store/nebi_tokens.go`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### Identity-provider tokens at rest are sealed by the layer above the store with the sessions key (`tink.AEAD`), stored as `v1.` plus base64, with associated data that binds the value to its row and column; a value that does not open is deleted and the person signs in again
+`internal/auth/session/store.go:139-180`, `:273-277`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### A row that changes on every write carries a revision that replicas compare: an integer `version` checked by the update (`ErrConflict`), or a `rev` text that is new on every write
+`internal/store/sessions.go:78-97`, `internal/store/migrations/00022_ai_settings.sql:6-7`, `internal/store/ai_settings.go:40`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### Work that spends a rotating refresh token is serialised per key in the process; those that waited re-read what the first one stored and do not ask the provider again
+`internal/gateway/authn/revalidate.go:63-96`, `:213-222`; the agent token broker copies the lock (`internal/gateway/agenttoken/cache.go:64-99`, unexported in `authn`) and, under it, reads the row and its cache again (`internal/gateway/agenttoken/agenttoken.go:179`, `:211-222`). Because the broker runs in every replica, it also takes a refresh lease in the database before it spends the token (`store.OfflineTokens.Lease`, judged by the database's clock); a replica that loses re-reads the row until the lease is released or the row rotates, then uses the rotated token (`agenttoken.go:318-361`)
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### An optional feature that is off is a nil component whose methods are safe on nil; `internal/cli/wiring` returns nil for it
+`internal/gateway/nebi/tokens.go:31-32`, `:110`, `internal/cli/wiring/wiring.go:148-151`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### A config section is a typed field of `config.Platform`, decoded strictly and checked in `Platform.Validate` with `bad(key, ...)` naming the setting and never echoing a secret; what is not in the file (keys, Secrets) is checked at start in `internal/cli/servercmd`
+`internal/config/config.go:797-817`, `:902-906`, `:951-957`, `internal/cli/servercmd/memory_cluster.go:17-40`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### HTTP operations are huma operations registered by an `*API` struct's `Register`; an admin operation is added only through `authn.RegisterAdmin`; every operation accepts API tokens unless its path is in `authn.sessionOnlyRoutes` and its `Security` is `authn.SessionOnly` (a test walks the OpenAPI document)
+`internal/gateway/authn/tokens.go:65-74`, `internal/gateway/authn/authn.go:413-434`, `:853-873`, `internal/gateway/parity_test.go:27-34`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### Who a request acts as is read from the request context by `authn` accessors (`User`, `APIToken`, `Actor`), never from the request body; a package outside `authn` is handed that through a small seam
+`internal/gateway/authn/authn.go:488-491`, `:536-539`, `:760`, `internal/gateway/server.go:354`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### `RequireUser` wraps `/api/` only; a mount outside `/api/` that takes API tokens is wrapped with `Authenticator.RequireAgentToken`, which runs the same bearer checks (`Tokens.Authenticate`, `liveToken`, `Agents` and `capsOf`) and sets the same context values, so the `authn` accessors and `AgentRequest` answer there as under `/api/`. `/mcp` predates it and checks the bearer token itself through `Authenticator.LiveToken`, with the same liveness checks and no `authn` context values
+`internal/gateway/server.go:357`, `:368`, `internal/gateway/mcp.go:23-41`, `internal/gateway/authn/authn.go:217-280` (`RequireUser`), `:282-356` (`RequireAgentToken`), `:414-426` (`LiveToken`), `internal/gateway/authn/agentaccess_test.go` (`TestRequireAgentTokenAnswersAsRequireUser` compares the two for every token kind)
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md); `RequireAgentToken` 2026-12-02
+
+### What an app's token may do as a coding agent is read on every request by `Authenticator.Agents` (a private app, a private template its owner may still use) and carried in the request context as `AgentCaps`; code asks through `authn` accessors and never looks at the app or its template itself
+`internal/gateway/authn/authn.go:131-141`, `:224-232`, `:455-478`, `internal/gateway/apps/apiaccess.go:124-163`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### Words a person reads come from the `reasons` catalog (`reasons.Msg(MessageCode)`); log events for operators are `slog` lines with a dotted event name; an identity-provider error is logged through `errText`, which drops the response body
+`internal/reasons/messages.go:11-22`, `internal/memory/probe.go:20-23`, `internal/features/authoidc/oidc.go:469-477`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### Components are structs with their dependencies as fields (interfaces where a fake is needed), a `Now func() time.Time` whose nil means `time.Now`; tests run against real SQLite from `storetest`, a fake OpenID provider over `httptest`, and capture logs with `slog.SetDefault`
+`internal/gateway/nebi/tokens.go:39-50`, `internal/gateway/nebi/tokens_test.go`, `internal/features/authoidc/op_test.go:75`, `internal/gateway/authn/authn_test.go:196`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### Clean-up that repeats is a `RunJanitor(ctx, every)` loop over a `Sweep`, started with `go` in `servercmd`; every gateway replica runs it and its deletes are idempotent; a failed sweep is one `slog.Error`
+`internal/auth/session/store.go:410-425`, `internal/auth/token/token.go:403-415`, `internal/cli/servercmd/gateway.go:207-209`, `internal/gateway/agenttoken/janitor.go:12-17`, `internal/gateway/agenttoken/janitor.go:75-107`
+
+The agent token janitor, `agenttoken.Broker.RunJanitor(ctx, first, every)`, takes a first-sweep delay as well: it sweeps once `first` after start (`agenttoken.JanitorFirst`, 2 minutes, the time discovery is given to finish) and then every `every` (`agenttoken.JanitorEvery`, one hour), where the session and token janitors first sweep one interval after start; this is so rows that expired or waited while no gateway ran are not left for an hour after a restart, and a sweep at the moment of start would find the minter not ready. Its deletes are idempotent across replicas through `DeleteGen` and `DeleteRevoking`. It is started with `go` in `servercmd`, in every gateway replica with the switch on, from Slice 15 on; until then nothing starts it.
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md); agent token janitor 2026-12-02
+
+### `store.Open` picks what differs by engine once (the change notifier, the backup method, the migration locker), and nothing else branches on the engine; SQL that only one engine has is run on the transaction by hand, outside sqlc, as `pg_notify` is; every query sqlc generates runs on both engines
+`internal/store/open.go:94-103`, `internal/store/notify_local.go:9-10`, `internal/store/notify_postgres.go:53`, `internal/store/sqlc.yaml:3-5`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### Write transactions: SQLite takes the write lock when the transaction begins (`_txlock=immediate`), so its writes are serialised; Postgres runs at the driver's default isolation, READ COMMITTED (`BeginTx(ctx, nil)`); a write for one person (`mutatePerson`, every write of `store.OfflineTokens`) takes that person's advisory lock first, `pg_advisory_xact_lock` on Postgres as the transaction's first statement and nothing on SQLite, and no other store write takes one; every time a query compares with is passed in from Go (`now()`), so no query reads the database's clock
+`internal/store/open.go:151-160`, `:188`, `internal/store/write.go:51-103`
+
+**Confirmed:** 2026-12-01 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
+
+### A database backup is one file: `javo-*.db` from `VACUUM INTO` with SQLite, `javo-*.dump` from the chart's `pg_dump --format=custom` with Postgres, and neither holds a row of the offline-token tables: SQLite's are emptied and vacuumed in the file under its `.partial` name before the rename (`stripOfflineTokens`), so the strip is part of writing the backup and never changes a finished one, and `pg_dump` leaves their data out (`--exclude-table-data`). Every copy to the bucket goes through `backup.DatabaseCopier.copy`, which streams the file as it is once a SQLite file has passed `store.CheckNoOfflineTokens`; code that opens a backup as a store works on a scratch copy beside it, a check that only reads (`checkSQLiteFile`, `CheckNoOfflineTokens`) opens the file itself read-only, and neither changes the backup
+`internal/store/backup.go:31-59` (`Backup`, `vacuumInto`), `:138-169` (`ReadBackup`), `:221-270` (`stripOfflineTokens`), `:361-427` (`checkSQLiteFile`, `CheckNoOfflineTokens`), `internal/backup/dbcopy.go:108-162`, `deploy/helm/javo/templates/backup.yaml:84-93`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md); the strip and the read-only check 2026-12-02
+
+### The agent-facing MCP server is go-sdk Streamable HTTP on the outer mux outside `/api/`, behind `http.NewCrossOriginProtection`; a failed tool call is an `isError` result with a `reasons` text, never a Go error or a 5xx; a tool answer is capped at 1 MiB
+`internal/gateway/server.go:368-370`, `internal/gateway/mcp.go:43-52`, `internal/mcp/server.go:82-98`, `:360-390`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
+
+### A binary built with the tag `local` leaves out go-sdk: the mount has a `_local.go` twin that panics with `buildinfo.LeftOut`, `refuseLeftOut` refuses the config before start, and `test/localbuild` fails if any local package imports go-sdk
+`internal/gateway/mcp_local.go:16-23`, `internal/cli/servercmd/common.go:116-131`, `test/localbuild/localbuild_test.go:73`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
+
+### A coding agent's credentials live in the helper sidecar; the agent gets only local helper addresses; the helper drops incoming credentials, adds its own, forwards to fixed destinations, and logs method and path only
+`internal/agenthelper/agenthelper.go:1-11` (the package doc, which names the three routes), `:89-133` (`Handler` and `routeOf`: `/api/` and `/frames` to the gateway with the app token, `/model` to the model's base URL with the model key), `internal/controller/workspace/agenthelper.go:33-86` (`addAgentHelper`, which also sets `JAVO_FRAMES_URL` on the agent when `Inputs.Frames`)
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
+
+### A platform integration that some templates opt into is a `Reconciler` field set by wiring from config, checked per template, carried in `Inputs` to a `Plan` step
+`internal/controller/workspace/reconciler.go:105-108`, `:473-475`, `internal/cli/wiring/wiring.go:176-183`, `internal/controller/workspace/plan.go:115-117`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
+
+### Start scripts in `pod/files/agents` rewrite the agent's Tapas-owned config on every start and keep the person's own entries; each script has a `.test.mjs` beside it
+`pod/files/agents/pi-setup.mjs:12-21`, `:89-115`, `pod/files/agents/pi-start.sh`, `pod/files/agents/pi-start.test.mjs`, `pod/files/agents/claude-start.sh`, `pod/files/agents/claude-start.test.mjs`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
+
+### Instructions reach an agent through the controller-written API guide (`AGENTS.md`), mounted read-only at `/opt/javo/AGENTS.md` and the template's `apiGuidePaths`; a newer guide replaces the Secret's copy and keeps the token
+`internal/controller/workspace/apitoken.go:16-33`, `:63-75`, `:110-117`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
+
+### A start check of an outside service is a `Probe` started with `go` beside start that logs `<feature>.ready` or `<feature>.unreachable` and never holds start
+`internal/memory/probe.go:14-25`, `internal/cli/servercmd/gateway.go:223-224`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
+
+### The gateway's internal host (`JAVO_API_URL`, where pods call it) serves `/api/` and `frames.Route` only; every other path there goes to the app proxy when apps have their own host
+`internal/gateway/server.go:191-195`, `:507-529`
+
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
 
 ### Executor-specific config sections are refused under other executors
 `internal/config/executor.go` `misplaced()` rejects a section that belongs to one executor when another is configured, naming the key. A new Kubernetes-only setting is added there, with a test in `executor_test.go`.

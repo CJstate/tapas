@@ -3,6 +3,7 @@ package authn_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -10,13 +11,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2/humatest"
+
 	"github.com/nebari-dev/javo/internal/auth/local"
 	"github.com/nebari-dev/javo/internal/auth/session"
 	"github.com/nebari-dev/javo/internal/config"
+	"github.com/nebari-dev/javo/internal/core/registry"
 	"github.com/nebari-dev/javo/internal/ext/authprovider"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apitest"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
+	"github.com/nebari-dev/javo/internal/identity"
 	"github.com/nebari-dev/javo/internal/reasons"
+	"github.com/nebari-dev/javo/internal/store"
+	"github.com/nebari-dev/javo/internal/store/storetest"
 )
 
 func TestMeShowsGroupsAndRolesFromConfig(t *testing.T) {
@@ -358,6 +366,230 @@ func TestIsTrustChangeCleansThePath(t *testing.T) {
 		if authn.IsTrustChange(p) {
 			t.Errorf("%q is a trust change", p)
 		}
+	}
+}
+
+// hostCatcher is a provider that keeps the host it is mounted on, so a test
+// can call the real mounter.
+type hostCatcher struct{ host authprovider.Mounter }
+
+func (*hostCatcher) ID() string                       { return "catcher" }
+func (*hostCatcher) Option() authprovider.LoginOption { return authprovider.LoginOption{ID: "catcher"} }
+func (h *hostCatcher) Mount(m authprovider.Mounter)   { h.host = m }
+func (*hostCatcher) Revalidate(_ context.Context, s session.Session) (identity.Claims, session.Session, error) {
+	return identity.Claims{}, s, nil
+}
+
+// keptToken is one Keep call a recordingKeeper heard.
+type keptToken struct{ person, offline string }
+
+// recordingKeeper is the agent token broker as the host sees it: it
+// records who it was asked about and answers what the test set.
+type recordingKeeper struct {
+	wanted    bool
+	err       error
+	askedFor  []string
+	keptCalls []keptToken
+}
+
+func (k *recordingKeeper) Wanted(_ context.Context, person string) (bool, error) {
+	k.askedFor = append(k.askedFor, person)
+	return k.wanted, k.err
+}
+
+func (k *recordingKeeper) Keep(_ context.Context, person, offline string) error {
+	k.keptCalls = append(k.keptCalls, keptToken{person, offline})
+	return k.err
+}
+
+// offlineHost is a real Authenticator over a real people table with keeper
+// as its OfflineTokens (nil: none), and the mounter providers see.
+func offlineHost(t *testing.T, keeper authn.OfflineKeeper) (authprovider.Mounter, authn.People) {
+	t.Helper()
+	db := storetest.New(t)
+	people := db.People(store.IDRange{})
+	catcher := &hostCatcher{}
+	providers := registry.New[authprovider.Provider]()
+	providers.Register(catcher)
+	a := &authn.Authenticator{
+		Providers: providers, People: people,
+		Sessions: &session.DBStore{Sessions: db.Sessions()}, OfflineTokens: keeper,
+	}
+	_, api := humatest.New(t)
+	a.Register(api, http.NewServeMux())
+	if catcher.host == nil {
+		t.Fatal("the provider was not mounted")
+	}
+	return catcher.host, people
+}
+
+var bobClaims = identity.Claims{Issuer: "https://idp.example.com", Subject: "u-bob", Username: "bob"}
+
+// signIn completes bob's sign-in through the host and returns his person's name.
+func signIn(t *testing.T, host authprovider.Mounter) string {
+	t.Helper()
+	signed, err := host.Complete(context.Background(), bobClaims,
+		session.Session{Provider: "catcher", Kind: session.KindUI, RevalidateAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed.Me.ID
+}
+
+// Host to people: BySubject finds the person Complete just made.
+func TestBySubjectFindsThePersonCompleteMade(t *testing.T) {
+	t.Parallel()
+	host, people := offlineHost(t, nil)
+	name := signIn(t, host)
+	p, err := people.BySubject(context.Background(), bobClaims.Issuer, bobClaims.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name != name {
+		t.Fatalf("BySubject found %q, Complete made %q", p.Name, name)
+	}
+	if _, err := people.BySubject(context.Background(), bobClaims.Issuer, "u-nobody"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown subject: %v, want store.ErrNotFound", err)
+	}
+}
+
+// errAny in wantErr means any error.
+var errAny = errors.New("any error")
+
+// checkSentinel fails unless err is the authprovider sentinel want, and no
+// other one (want nil: neither).
+func checkSentinel(t *testing.T, err, want error) {
+	t.Helper()
+	for _, s := range []error{authprovider.ErrPersonUnknown, authprovider.ErrBlocked} {
+		if errors.Is(err, s) != (s == want) {
+			t.Fatalf("error %v: errors.Is(%v) = %v", err, s, errors.Is(err, s))
+		}
+	}
+}
+
+// Host to broker, collection: WantsOfflineToken asks the keeper about the
+// person of the subject, refuses an unknown subject, and is false with no
+// keeper.
+func TestWantsOfflineTokenAsksTheKeeperForTheSubjectsPerson(t *testing.T) {
+	t.Parallel()
+	keeperErr := errors.New("keeper down")
+	tests := []struct {
+		name      string
+		keeper    *recordingKeeper // nil: no keeper
+		subject   string
+		want      bool
+		wantErr   error // nil: no error
+		sentinel  error // the authprovider sentinel it wraps (nil: neither ErrPersonUnknown nor ErrBlocked)
+		wantAsked bool
+	}{
+		{name: "known person, wanted", keeper: &recordingKeeper{wanted: true}, subject: "u-bob", want: true, wantAsked: true},
+		{name: "known person, blocked", keeper: &recordingKeeper{wanted: false}, subject: "u-bob", want: false, wantAsked: true},
+		{name: "unknown subject is refused", keeper: &recordingKeeper{wanted: true}, subject: "u-nobody", wantErr: store.ErrNotFound, sentinel: authprovider.ErrPersonUnknown},
+		{name: "keeper error is passed on", keeper: &recordingKeeper{wanted: true, err: keeperErr}, subject: "u-bob", wantErr: keeperErr, wantAsked: true},
+		{name: "no keeper", subject: "u-bob", want: false},
+		{name: "no keeper, unknown subject", subject: "u-nobody", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var keeper authn.OfflineKeeper
+			if tt.keeper != nil {
+				keeper = tt.keeper
+			}
+			host, _ := offlineHost(t, keeper)
+			name := signIn(t, host)
+			c := bobClaims
+			c.Subject = tt.subject
+			got, err := host.WantsOfflineToken(context.Background(), c)
+			if tt.wantErr == nil && err != nil {
+				t.Fatalf("error %v", err)
+			}
+			if tt.wantErr != nil && tt.wantErr != errAny && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == errAny && err == nil {
+				t.Fatal("no error")
+			}
+			checkSentinel(t, err, tt.sentinel)
+			if got != tt.want {
+				t.Fatalf("wanted %v, want %v", got, tt.want)
+			}
+			if tt.keeper == nil {
+				return
+			}
+			var wantAsked []string
+			if tt.wantAsked {
+				wantAsked = []string{name}
+			}
+			if strings.Join(tt.keeper.askedFor, ",") != strings.Join(wantAsked, ",") {
+				t.Fatalf("keeper asked for %q, want %q", tt.keeper.askedFor, wantAsked)
+			}
+			if len(tt.keeper.keptCalls) != 0 {
+				t.Fatalf("keeper kept %d tokens", len(tt.keeper.keptCalls))
+			}
+		})
+	}
+}
+
+// Host to broker, collection: KeepOfflineToken hands the token to the keeper
+// for the person of the subject, refuses an unknown subject, and names no
+// token in an error.
+func TestKeepOfflineTokenKeepsItForTheSubjectsPerson(t *testing.T) {
+	t.Parallel()
+	const offline = "offline-token-secret"
+	tests := []struct {
+		name     string
+		keeper   *recordingKeeper // nil: no keeper
+		subject  string
+		wantErr  error // nil: no error
+		sentinel error // the authprovider sentinel it wraps (nil: neither ErrPersonUnknown nor ErrBlocked)
+		wantKept bool
+	}{
+		{name: "known person", keeper: &recordingKeeper{}, subject: "u-bob", wantKept: true},
+		{name: "unknown subject is refused", keeper: &recordingKeeper{}, subject: "u-nobody", wantErr: store.ErrNotFound, sentinel: authprovider.ErrPersonUnknown},
+		{name: "blocked after the host asked", keeper: &recordingKeeper{err: agenttoken.ErrBlocked}, subject: "u-bob", wantErr: agenttoken.ErrBlocked, sentinel: authprovider.ErrBlocked, wantKept: true},
+		{name: "keeper store failure is neither sentinel", keeper: &recordingKeeper{err: errors.New("database is down")}, subject: "u-bob", wantErr: errAny, wantKept: true},
+		{name: "no keeper is off", subject: "u-bob", wantErr: agenttoken.ErrOff},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var keeper authn.OfflineKeeper
+			if tt.keeper != nil {
+				keeper = tt.keeper
+			}
+			host, _ := offlineHost(t, keeper)
+			name := signIn(t, host)
+			c := bobClaims
+			c.Subject = tt.subject
+			err := host.KeepOfflineToken(context.Background(), c, offline)
+			if tt.wantErr == nil && err != nil {
+				t.Fatalf("error %v", err)
+			}
+			if tt.wantErr != nil && tt.wantErr != errAny && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == errAny && err == nil {
+				t.Fatal("no error")
+			}
+			checkSentinel(t, err, tt.sentinel)
+			if err != nil && strings.Contains(err.Error(), offline) {
+				t.Fatalf("error %q names the token", err)
+			}
+			if tt.keeper == nil {
+				return
+			}
+			var want []keptToken
+			if tt.wantKept {
+				want = []keptToken{{name, offline}}
+			}
+			if len(tt.keeper.keptCalls) != len(want) || (len(want) == 1 && tt.keeper.keptCalls[0] != want[0]) {
+				t.Fatalf("keeper kept %+v, want %+v", tt.keeper.keptCalls, want)
+			}
+			if len(tt.keeper.askedFor) != 0 {
+				t.Fatalf("keeper asked %d times", len(tt.keeper.askedFor))
+			}
+		})
 	}
 }
 

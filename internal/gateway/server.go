@@ -40,7 +40,9 @@ import (
 	"github.com/nebari-dev/javo/internal/ext/exposure"
 	"github.com/nebari-dev/javo/internal/ext/placement"
 	"github.com/nebari-dev/javo/internal/files"
+	"github.com/nebari-dev/javo/internal/frames"
 	"github.com/nebari-dev/javo/internal/gateway/admin"
+	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/apps"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/branding"
@@ -115,6 +117,11 @@ type Config struct {
 	// NebiTokens keeps the owner's Nebi token of apps that get one; nil while
 	// Nebi is off. Share the one given to proxy.New.
 	NebiTokens *nebi.Tokens
+	// AgentTokens is the agent token broker; nil while agentTokens.enabled
+	// is off, and then no sign-in collects an offline token.
+	AgentTokens *agenttoken.Broker
+	// Frames is the frames section, defaults applied.
+	Frames config.FramesCfg
 	// Activity records the use of apps for "Stop when idle": the chat
 	// routes record it on the person's chat app. Share the one given to
 	// proxy.New; nil records nothing.
@@ -205,7 +212,7 @@ type Config struct {
 	// InternalHost is the gateway's Service host inside the cluster (such as
 	// javo-gateway.javo-system.svc): pods call the API there, since the
 	// public address may not be reachable from them. It serves /api/ as the
-	// UI host does; browsers cannot reach it.
+	// UI host does, and the Frames endpoint; browsers cannot reach it.
 	InternalHost string
 	// Agent is the admin's agent model ("" while off) and template.
 	Agent apps.AgentConfig
@@ -326,6 +333,11 @@ func NewServer(cfg Config) *Server {
 		Clock: cfg.Now, Revalidator: cfg.Revalidator, Tokens: cfg.Tokens, GroupsMaxAge: cfg.API.Tokens.GroupsMaxAge.Duration,
 		Apps: apps.AppTokenWanted(cfg.Store), Jobs: jobs.JobTokenWanted(cfg.Store), Agents: apps.AgentTokens(cfg.Store, ctrljobs.PeopleAccess{People: cfg.People, Roles: cfg.Roles}, trust, now),
 	}
+	// A nil broker stays a nil interface: a typed nil would make every
+	// sign-in read the person and log agent_token.collect_failed.
+	if cfg.AgentTokens != nil {
+		a.OfflineTokens = cfg.AgentTokens
+	}
 	mux := http.NewServeMux()
 	a.Register(api, mux)
 	if cfg.Branding == nil {
@@ -377,7 +389,7 @@ func NewServer(cfg Config) *Server {
 	if chatAddr == nil && cfg.Executor != nil {
 		chatAddr = cfg.Executor.Addr
 	}
-	(&chat.API{DB: cfg.Store, Off: cfg.ChatOff, StartOnHome: cfg.ChatStartOnHome, Roles: cfg.Roles, Addr: chatAddr, Activity: cfg.Activity, Streams: logStreams}).Register(api)
+	(&chat.API{DB: cfg.Store, Off: cfg.ChatOff, StartOnHome: cfg.ChatStartOnHome, Roles: cfg.Roles, Addr: chatAddr, Activity: cfg.Activity, Streams: logStreams, Models: cfg.Agent.Models}).Register(api)
 	st := &storage.API{
 		DB: cfg.Store, Spec: cfg.Storage, Cluster: cfg.Cluster, Sizes: cfg.Sizes, Namespaces: nss, Roles: cfg.Roles,
 		Usage: cfg.Usage, Groups: cfg.Groups, Now: now, Upload: files.UploadLimits{Bytes: limits.UploadBytes, Entries: limits.UploadFiles}, UploadReadTimeout: limits.UploadReadTimeout.Duration,
@@ -386,6 +398,12 @@ func NewServer(cfg Config) *Server {
 	storage.RegisterFiles(api, listings, nss, st)
 
 	(&authn.TokensAPI{Store: cfg.Tokens, Roles: cfg.Roles, Apps: cfg.Store.Apps(), MaxLifetime: cfg.API.Tokens.MaxLifetime.Duration, Now: now, Docs: cfg.API.Docs.Enabled}).Register(api)
+	// As a.OfflineTokens above: a nil broker stays a nil interface.
+	access := &authn.AgentAccessAPI{People: cfg.People, Roles: cfg.Roles}
+	if cfg.AgentTokens != nil {
+		access.Broker = cfg.AgentTokens
+	}
+	access.Register(api)
 	if !cfg.DeviceLoginOff {
 		(&authn.DeviceAPI{
 			DB: cfg.Store, Tokens: cfg.Tokens, MaxLifetime: cfg.API.Tokens.MaxLifetime.Duration, PublicURL: cfg.MCP.PublicURL,
@@ -422,6 +440,11 @@ func NewServer(cfg Config) *Server {
 	}))
 	if cfg.MCP.Enabled {
 		mountMCP(mux, api.OpenAPI(), ws.DescribeActions(), a, cfg, cb)
+	}
+	if cfg.Frames.Enabled {
+		// cfg.AgentTokens is nil only in a config Validate refuses; a nil
+		// broker answers ErrOff, which the agent reads as Frames being off.
+		mountFrames(mux, a, cfg.AgentTokens, cfg.Frames)
 	}
 	if !cfg.DeviceLoginOff {
 		mux.Handle("GET "+llmsRoute, noSniff(a.WithOrigin(llmsHandler(cfg.MCP.PublicURL))))
@@ -540,15 +563,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // forApps is true for a request that arrived on the apps' host. The UI and
-// its API never answer there, so an app cannot be handed the UI's origin. The
-// one exception is the health check: a probe sends the pod's address as Host,
+// its API never answer there, so an app cannot be handed the UI's origin. On
+// the internal host, /api/ and the Frames endpoint (frames.Route, which the
+// agent helper calls) are the gateway's (Q38). The other exception is the
+// health check: a probe sends the pod's address as Host,
 // which is neither host, so /healthz and /readyz are the gateway's unless they name an app.
 func (s *Server) forApps(r *http.Request) bool {
 	if !s.exp.SeparateHost() {
 		return false
 	}
 	_, isApp := s.exp.Match(r)
-	if s.internalHost != "" && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp") {
+	if s.internalHost != "" && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || r.URL.Path == frames.Route) {
 		if h, _, err := net.SplitHostPort(r.Host); (err == nil && strings.EqualFold(h, s.internalHost)) || strings.EqualFold(r.Host, s.internalHost) {
 			return false
 		}

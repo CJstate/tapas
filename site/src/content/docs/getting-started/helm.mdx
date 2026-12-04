@@ -99,6 +99,33 @@ kubectl -n javo-system port-forward svc/javo-gateway 8080:80
 Then open `http://localhost:8080`. For plain HTTP, set `config.urls.scheme: http`: with the default `https` the session cookie is marked Secure, which a browser may refuse over HTTP.
 </Aside>
 
+## Behind a proxy
+
+Some requests stay open for as long as their work runs: a chat reply streams until pi finishes, which can take many minutes, and a followed log stays open until it is closed. The ingress, load balancer or gateway in front of Tapas must not limit how long a whole request may take. A limit like that cuts every reply that runs longer, and chat shows "The connection to your chat app dropped." with a Reconnect button. Reconnecting does not help: it follows the reply from its start and is cut at the same limit.
+
+A limit on idle time is fine. While a chat reply is quiet (pi thinking, or running a long tool) the gateway sends a comment every 15 seconds, so an idle limit above that never cuts a reply. A followed log sends nothing while the app writes nothing, so an idle limit closes a quiet one.
+
+Envoy Gateway limits each request to 15 seconds unless the route sets a timeout. Turn the route's request timeout off with a `BackendTrafficPolicy` in the route's namespace, and keep an idle timeout: turning the request timeout off also turns off the route's idle timeout unless one is set.
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: javo-stream-timeout
+  namespace: javo-system   # the route's namespace
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: javo           # your route to the javo-gateway Service
+  timeout:
+    http:
+      requestTimeout: 0s
+      streamIdleTimeout: 5m
+```
+
+On Nebari the nebari-operator makes the route from the NebariApp and sets no timeout, so attach this policy to the route it makes (`<NebariApp name>-route`, in the NebariApp's namespace) until the NebariApp can set one ([nebari-dev/nebari-operator#216](https://github.com/nebari-dev/nebari-operator/issues/216)).
+
 ## What the chart creates
 
 - Namespace `javo-system` (the release) and `javo-apps`, where apps and their pods run. `javo-apps` is labelled for Pod Security "restricted" and kept on uninstall.

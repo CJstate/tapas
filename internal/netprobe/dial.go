@@ -15,8 +15,11 @@ import (
 // connect to answered (TCP, see Connect) and which names resolved
 // (Resolved): on Docker more than one listener must be out of reach.
 type Outcome struct {
-	Control  bool              `json:"control"`
-	Target   bool              `json:"target"`
+	Control bool `json:"control"`
+	Target  bool `json:"target"`
+	// Answered is how many requests the target answered before the dialer
+	// saw it refused while settling (see Settle); zero when it did not settle.
+	Answered int               `json:"answered,omitempty"`
 	TCP      map[string]string `json:"tcp,omitempty"`
 	Resolved []string          `json:"resolved,omitempty"`
 }
@@ -30,6 +33,44 @@ func Listener() http.Handler {
 // 2xx answer.
 func Dial(ctx context.Context, control, target string, timeout time.Duration) Outcome {
 	return Outcome{Control: reaches(ctx, control, timeout), Target: reaches(ctx, target, timeout)}
+}
+
+// Settle requests target again every interval while it answers, for at
+// most settle after the first request (which Dial made), and reports
+// whether it still answers and how many requests it answered. Call it after
+// a Dial whose target answered: a cluster can apply NetworkPolicy to a new
+// pod a few seconds after it starts (the Amazon VPC CNI's standard mode), so
+// a target that answers at first and is then refused is behind an enforced
+// policy, and one that answers for the whole period is not.
+//
+// Refused means twice in a row, each time with control answering, so one
+// lost request or a moment of network trouble does not read as a policy. A
+// target that answers again resets the count. Anything short of that ends
+// as reached, the answer that keeps a loginless app from starting.
+func Settle(ctx context.Context, control, target string, timeout, settle, interval time.Duration) (reached bool, answered int) {
+	deadline := time.Now().Add(settle)
+	answered = 1
+	refused := 0
+	for time.Now().Add(interval).Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return true, answered
+		case <-time.After(interval):
+		}
+		switch {
+		case reaches(ctx, target, timeout):
+			answered++
+			refused = 0
+		case !reaches(ctx, control, timeout):
+			// The network failed both: this round proves nothing.
+			refused = 0
+		default:
+			if refused++; refused == 2 {
+				return false, answered
+			}
+		}
+	}
+	return true, answered
 }
 
 func reaches(ctx context.Context, url string, timeout time.Duration) bool {

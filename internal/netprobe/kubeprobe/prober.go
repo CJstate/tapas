@@ -33,8 +33,15 @@ const (
 	roleDialer   = "netprobe-dialer"
 
 	listenPort = 8080
-	// dialTimeout is how long the dialer waits for each of its two requests.
+	// dialTimeout is how long the dialer waits for each request.
 	dialTimeout = 3 * time.Second
+	// settle is how long the dialer keeps requesting a listener that
+	// answers before the probe reads NotEnforced. The Amazon VPC CNI in its
+	// standard mode starts a new pod with a default allow policy until its
+	// node agent has applied the pod's policies, so a listener can answer
+	// for its first moments on a cluster that enforces NetworkPolicy
+	// (nebari-dev/tapas#128).
+	settle = 45 * time.Second
 )
 
 // Prober runs the probe. Client must read the API server directly (the
@@ -86,7 +93,7 @@ func (p *Prober) Probe(ctx context.Context) netprobe.Result {
 		return unknown("listener pod: %v", err)
 	}
 	dialer.Spec.Containers[0].Args = []string{"netprobe", "dial",
-		"--control=" + p.ControlURL, "--target=" + fmt.Sprintf("http://%s:%d/", ip, listenPort), "--timeout=" + dialTimeout.String()}
+		"--control=" + p.ControlURL, "--target=" + fmt.Sprintf("http://%s:%d/", ip, listenPort), "--timeout=" + dialTimeout.String(), "--settle=" + settle.String()}
 	if err := p.Client.Create(ctx, dialer); err != nil {
 		return unknown("create dialer pod: %v", err)
 	}
@@ -100,7 +107,7 @@ func (p *Prober) Probe(ctx context.Context) netprobe.Result {
 		return unknown("the dialer in %s could not reach the gateway at %s, so its failure to reach the listener proves nothing", p.AppsNamespace, p.ControlURL)
 	case out.Target:
 		res.State = netprobe.NotEnforced
-		res.Evidence = []string{fmt.Sprintf("a pod without the gateway's labels reached the listener %s:%d in %s", ip, listenPort, p.AppsNamespace)}
+		res.Evidence = []string{fmt.Sprintf("a pod without the gateway's labels kept reaching the listener %s:%d in %s for %s after it was ready", ip, listenPort, p.AppsNamespace, settle)}
 	default:
 		// Not reaching the listener proves enforcement only if the listener
 		// was serving the whole time.
@@ -109,6 +116,9 @@ func (p *Prober) Probe(ctx context.Context) netprobe.Result {
 		}
 		res.State = netprobe.Enforced
 		res.Evidence = []string{fmt.Sprintf("a pod without the gateway's labels reached the gateway but not the listener %s:%d in %s", ip, listenPort, p.AppsNamespace)}
+		if out.Answered > 0 {
+			res.Evidence = append(res.Evidence, fmt.Sprintf("the listener answered its first %d requests and was then refused twice in a row, as when a cluster applies the policy to a new pod a few seconds after it starts", out.Answered))
+		}
 	}
 	return res
 }

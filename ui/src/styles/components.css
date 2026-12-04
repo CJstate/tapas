@@ -100,14 +100,15 @@
 .app.collapsed .side-foot{padding-top:0}
 }
 .main{padding:32px 32px 64px;max-width:1440px;width:100%;margin-inline:auto}
-/* No top bar: the menu button that opens the sidebar on phones sits in the page's corner. */
-.app-col>.menu-btn{display:none;position:fixed;top:12px;left:12px;z-index:20;width:var(--btn-h);height:var(--btn-h);background:var(--surface);box-shadow:var(--shadow)}
-.app-col>.menu-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Phones only: a bar across the top with the menu button and the page's name. Content scrolls under it, behind a frosted ground. */
+.topbar{display:none;position:sticky;top:0;z-index:20;height:52px;flex:none;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bg) 85%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.topbar .icon-btn{width:var(--btn-h);height:var(--btn-h)}
+.topbar-title{flex:1;min-width:0;font-size:var(--fs-heading);font-weight:600;line-height:22px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nav-backdrop{display:none}
 @media (max-width:760px){
 .app{grid-template-columns:minmax(0,1fr)}
-.main{padding:64px 16px 64px}
-.app-col>.menu-btn{display:inline-grid}
+.main{padding:16px 16px 64px}
+.topbar{display:flex}
 .collapse-btn{display:none}
 /* On phones the sidebar is a drawer, always the labeled panel. */
 .side{position:fixed;top:0;left:0;bottom:0;width:min(280px,85vw);height:100dvh;z-index:30;padding:16px 12px;background:var(--chrome);transform:translateX(-100%);visibility:hidden;transition:transform var(--duration-base) var(--ease-standard),visibility var(--duration-base) var(--ease-standard);box-shadow:var(--shadow-lg)}

@@ -679,7 +679,7 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-log{flex:1;min-height:0}
 /* The message column has a capped width; the background fills the window. */
 .chat-column{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:32px 16px;gap:16px}
-.chat-dock{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:0 16px 16px;display:grid;gap:12px;view-transition-name:chat-composer}
+.chat-dock{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:0 16px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;view-transition-name:chat-composer}
 .chat-empty .chat-dock{max-width:672px;padding-bottom:0;gap:48px}
 /* The composer: Tapas's field focus on the whole box (as .input), none on the text area inside it, and room around the text. */
 .chat-composer [data-slot=input-group]{border-color:var(--border);border-radius:var(--radius-2xl);background:var(--surface);box-shadow:var(--shadow-md)}
@@ -692,7 +692,7 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-composer textarea{padding:20px 20px 4px;font-size:var(--fs-sm);line-height:22px}
 .chat-composer textarea::placeholder{color:var(--text-3)}
 .chat-composer [data-align=block-end].composer-bar{padding:8px 14px 14px 14px;gap:4px}
-.composer-spacer{flex:1}
+.composer-spacer{flex:1;min-width:0}
 /* The composer's small controls: icon buttons, and chips with a menu. */
 .composer-icon{display:inline-grid;place-items:center;width:28px;height:28px;border:0;border-radius:var(--radius-md);background:transparent;color:var(--text-2);cursor:pointer}
 .composer-icon:hover{color:var(--text)}
@@ -700,6 +700,20 @@ p.sub.con-setup{margin:0 0 16px}
 .composer-icon:focus-visible,.composer-chip:focus-visible,.composer-file-remove:focus-visible,.chat-suggestion:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .composer-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:0;border-radius:var(--radius-sm);background:var(--idle-soft);color:var(--text-body);font:inherit;font-size:var(--fs-2xs);font-weight:500;line-height:18px;cursor:pointer}
 .composer-chip.quiet{background:transparent;padding:4px 8px}
+.composer-chip,.composer-icon,.composer-send{white-space:nowrap;flex-shrink:0}
+/* The model name gives way first: it shrinks to an ellipsis rather than wrap or push the send button out of the box. */
+.composer-chip.quiet{flex-shrink:1;min-width:0}
+.composer-chip-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.composer-chip svg{flex-shrink:0}
+/* On a phone the chips keep only their icon and count, and the model drops its provider; the full names stay in the aria-labels. */
+@media (max-width:600px){
+  .chat-dock{padding-inline:12px}
+  .chat-composer [data-align=block-end].composer-bar{padding-inline:10px}
+  .composer-chip:not(.quiet)>svg:last-child{display:none}
+  .composer-chip.quiet{padding-inline:4px}
+  .composer-chip-provider{display:none}
+  .composer-chip-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+}
 .composer-chip[data-popup-open]{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
 .composer-send{width:32px;height:32px;border-radius:var(--radius-full)}
 /* A tool call in a reply, with the approval card or policy notice under it. */
@@ -777,7 +791,6 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-start{padding:16px;display:grid;gap:12px}
 .chat-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 /* On phones the menu button sits in the corner: room for it above the chat. */
-@media (max-width:760px){.chat{padding-top:56px}}
 /* Past conversations: a sheet at the right edge, over a dimmed page. */
 .chat-history{top:0;bottom:0;left:auto;right:0;translate:none;width:min(380px,100vw);max-width:none;height:100dvh;border-radius:0;
   display:flex;flex-direction:column;gap:12px;align-content:start;padding:20px 16px;background:var(--surface);color:var(--text);
@@ -876,11 +889,18 @@ p.sub.con-setup{margin:0 0 16px}
 .home-tile-meta{font-size:var(--fs-3xs);line-height:16px;text-transform:uppercase;color:var(--text-2)}
 @media (max-width:1100px){.home-recent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.today-body{grid-template-columns:minmax(0,1fr);gap:16px}.updates-list{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){
-  .home{gap:32px;padding-top:0}
-  .home-hello{gap:16px}
-  .home-mark .hub-mark{width:48px;height:48px}
-  .home-greet{font-size:var(--fs-display)}
+  .home{gap:32px;padding-top:16px}
+  .home-hello{gap:12px}
+  .home-mark .hub-mark{width:40px;height:40px}
+  .home-mark .brand-logo{height:36px}
+  .home-title{gap:0 10px}
+  .home-greet{font-size:var(--fs-2xl);white-space:nowrap}
   .home-name{font-size:var(--fs-lg)}
+  /* The top bar names the page; a new chat's mark steps back. */
+  .chat-empty{gap:24px}
+  .chat-mark{height:72px}
+  .chat-mark .hub-mark{width:64px;height:64px}
+  .chat-empty .chat-dock{gap:24px}
   .today{padding:20px 16px}
   .updates,.home-apps{padding-inline:0}
 }

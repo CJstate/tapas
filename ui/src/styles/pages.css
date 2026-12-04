@@ -679,7 +679,7 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-log{flex:1;min-height:0}
 /* The message column has a capped width; the background fills the window. */
 .chat-column{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:32px 16px;gap:16px}
-.chat-dock{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:0 16px 16px;display:grid;gap:12px;view-transition-name:chat-composer}
+.chat-dock{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:0 16px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;view-transition-name:chat-composer}
 .chat-empty .chat-dock{max-width:672px;padding-bottom:0;gap:48px}
 /* The composer: Tapas's field focus on the whole box (as .input), none on the text area inside it, and room around the text. */
 .chat-composer [data-slot=input-group]{border-color:var(--border);border-radius:var(--radius-2xl);background:var(--surface);box-shadow:var(--shadow-md)}
@@ -692,7 +692,7 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-composer textarea{padding:20px 20px 4px;font-size:var(--fs-sm);line-height:22px}
 .chat-composer textarea::placeholder{color:var(--text-3)}
 .chat-composer [data-align=block-end].composer-bar{padding:8px 14px 14px 14px;gap:4px}
-.composer-spacer{flex:1}
+.composer-spacer{flex:1;min-width:0}
 /* The composer's small controls: icon buttons, and chips with a menu. */
 .composer-icon{display:inline-grid;place-items:center;width:28px;height:28px;border:0;border-radius:var(--radius-md);background:transparent;color:var(--text-2);cursor:pointer}
 .composer-icon:hover{color:var(--text)}
@@ -700,6 +700,20 @@ p.sub.con-setup{margin:0 0 16px}
 .composer-icon:focus-visible,.composer-chip:focus-visible,.composer-file-remove:focus-visible,.chat-suggestion:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .composer-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:0;border-radius:var(--radius-sm);background:var(--idle-soft);color:var(--text-body);font:inherit;font-size:var(--fs-2xs);font-weight:500;line-height:18px;cursor:pointer}
 .composer-chip.quiet{background:transparent;padding:4px 8px}
+.composer-chip,.composer-icon,.composer-send{white-space:nowrap;flex-shrink:0}
+/* The model name gives way first: it shrinks to an ellipsis rather than wrap or push the send button out of the box. */
+.composer-chip.quiet{flex-shrink:1;min-width:0}
+.composer-chip-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.composer-chip svg{flex-shrink:0}
+/* On a phone the chips keep only their icon and count, and the model drops its provider; the full names stay in the aria-labels. */
+@media (max-width:600px){
+  .chat-dock{padding-inline:12px}
+  .chat-composer [data-align=block-end].composer-bar{padding-inline:10px}
+  .composer-chip:not(.quiet)>svg:last-child{display:none}
+  .composer-chip.quiet{padding-inline:4px}
+  .composer-chip-provider{display:none}
+  .composer-chip-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+}
 .composer-chip[data-popup-open]{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
 .composer-send{width:32px;height:32px;border-radius:var(--radius-full)}
 /* A tool call in a reply, with the approval card or policy notice under it. */

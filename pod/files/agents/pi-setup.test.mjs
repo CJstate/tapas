@@ -238,10 +238,13 @@ test("a person's own APPEND_SYSTEM.md is kept, planted before or edited after", 
   assert.equal(readFileSync(agent(h2, 'APPEND_SYSTEM.md'), 'utf8'), 'edited\n')
 })
 
-// ownMcp: the frames entry of pi's mcp.json (pi 1.4.0 docs/mcp.md).
+// ownMcp: the frames entry of pi's mcp.json (pi 1.4.0 docs/mcp.md). These
+// run with no model behind the helper, so the tapas entry is not written and
+// each file holds only what the frames entry did to it.
 const FRAMES = 'http://127.0.0.1:7690/frames'
 const mcp = (h) => read(h, 'mcp.json')
-const withFrames = (h) => ({ ...platform(h), JAVO_FRAMES_URL: FRAMES })
+const noHelper = (h) => ({ HOME: h })
+const withFrames = (h) => ({ ...noHelper(h), JAVO_FRAMES_URL: FRAMES })
 
 test('mcp.json gets exactly the frames entry, and keeps the others', () => {
   const h = home()
@@ -266,10 +269,10 @@ test('mcp.json is made when missing, and with no model configured', () => {
 
 test('without the variable the frames entry is removed and no file is made', () => {
   const h = home()
-  configure(platform(h))
+  configure(noHelper(h))
   assert.ok(!existsSync(agent(h, 'mcp.json')))
   plant(h, 'mcp.json', { mcpServers: { mine: { url: 'http://x' }, frames: { url: FRAMES, exposure: 'direct' } } })
-  configure(platform(h))
+  configure(noHelper(h))
   assert.deepEqual(mcp(h), { mcpServers: { mine: { url: 'http://x' } } })
 })
 
@@ -277,7 +280,7 @@ test('without the variable a file with no frames entry is left byte for byte', (
   const h = home()
   const text = '{ "mcpServers": {"mine": {"url": "http://x"}} }'
   plant(h, 'mcp.json', text)
-  configure(platform(h))
+  configure(noHelper(h))
   assert.equal(readFileSync(agent(h, 'mcp.json'), 'utf8'), text)
   assert.ok(!existsSync(agent(h, 'mcp.json.javo-bak')))
 })
@@ -308,7 +311,7 @@ test('mcp.json with a BOM is read, not backed up', () => {
 
 test('ownMcp holds no credential', () => {
   const h = home()
-  configure({ ...withFrames(h), JAVO_AGENT_KEY: 'javo_secret-token-text' })
+  configure({ ...platform(h), JAVO_FRAMES_URL: FRAMES, JAVO_AGENT_KEY: 'javo_secret-token-text' })
   assert.ok(!readFileSync(agent(h, 'mcp.json'), 'utf8').includes('javo_secret-token-text'))
 })
 

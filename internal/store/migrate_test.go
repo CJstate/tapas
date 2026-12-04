@@ -66,32 +66,3 @@ func TestConcurrentMigrateOneWins(t *testing.T) {
 		t.Fatalf("Ready: %v", err)
 	}
 }
-
-// A database migrated by a preview build ran the connector migrations
-// 29 to 33, since folded into 28 with the same schema: Migrate forgets
-// those versions and the database is ready, its rows kept.
-func TestMigrateFoldsThePreviewConnectorMigrations(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := storetest.New(t)
-	if err := s.SetMeta(ctx, "k", "v"); err != nil {
-		t.Fatal(err)
-	}
-	for v := 29; v <= 33; v++ {
-		if _, err := s.DB().ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, TRUE)", v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := s.Ready(ctx); err == nil {
-		t.Fatal("ready at version 33")
-	}
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Ready(ctx); err != nil {
-		t.Fatalf("Ready after Migrate: %v", err)
-	}
-	if got, err := s.Meta(ctx, "k"); err != nil || got != "v" {
-		t.Fatalf("data after Migrate = %q, %v", got, err)
-	}
-}

@@ -15,8 +15,8 @@ export const MEMORY_POLL_MS = 3000
 export const MEMORY_WAIT_MS = 30_000
 
 // The gateway's own trigger (internal/ai/agentproxy/memory.go, rememberRE): a
-// message that starts with "remember:" or "please remember that".
-const REMEMBER_RE = /^\s*(?:remember:|please\s+remember\s+that)\s+(.+)$/is
+// message that starts with "remember that" or "remember:".
+const REMEMBER_RE = /^\s*remember(?:\s+that|:)\s+(.+)$/is
 
 /** What a message asks to have stored as written; undefined for any other message. */
 export function rememberText(message: string): string | undefined {

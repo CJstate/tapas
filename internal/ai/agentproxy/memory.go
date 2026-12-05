@@ -31,7 +31,7 @@ const (
 	maxNoteRunes      = 2500
 	// maxAnswerRunes is the most answer text learned along with a typed turn.
 	maxAnswerRunes = 4000
-	// maxRememberRunes is the longest "remember:" sentence that is stored.
+	// maxRememberRunes is the longest "remember that" sentence that is stored.
 	maxRememberRunes = 1000
 	// learnSlots is how many learn calls may run at once.
 	learnSlots = 4
@@ -39,11 +39,7 @@ const (
 
 const noteHeader = "What this person has told you in earlier conversations (from Tapas memory). Use it when it is relevant; do not mention this note."
 
-// rememberRE matches a message that asks for something to be stored as
-// written: one that starts with "remember:" or "please remember that". A bare
-// "remember that ..." is not enough, because people open ordinary questions
-// with it ("Remember that bug we fixed yesterday? It's back").
-var rememberRE = regexp.MustCompile(`(?is)^\s*(?:remember:|please\s+remember\s+that)\s+(.+)$`)
+var rememberRE = regexp.MustCompile(`(?is)^\s*remember(?:\s+that|:)\s+(.+)$`)
 
 // messageText returns a chat message's role and its text: a string content as
 // is, or the text of each text part joined with newlines (other parts, such as
@@ -103,8 +99,8 @@ func summarization(msgs []json.RawMessage) bool {
 	return false
 }
 
-// explicitRemember returns what follows "remember:" or "please remember that"
-// at the start of the text. It is false when nothing follows.
+// explicitRemember returns what follows "remember that" or "remember:" at the
+// start of the text. It is false when nothing follows.
 func explicitRemember(text string) (string, bool) {
 	m := rememberRE.FindStringSubmatch(text)
 	if m == nil {
@@ -345,7 +341,7 @@ func (a *answer) String() string {
 }
 
 // startLearning learns from a typed turn in the background, on a context that
-// outlives the request. An overlong "remember:" sentence is skipped, and
+// outlives the request. An overlong "remember that" sentence is skipped, and
 // so is the turn when learnSlots learn calls are already running.
 func (p *Proxy) startLearning(ctx context.Context, person, text, ans string) {
 	capture, explicit := explicitRemember(text)
@@ -378,7 +374,7 @@ func (p *Proxy) startLearning(ctx context.Context, person, text, ans string) {
 	}()
 }
 
-// learn stores the "remember:" capture when explicit, else the typed text
+// learn stores the "remember that" capture when explicit, else the typed text
 // with the answer, and logs the outcome without any of the text.
 func (p *Proxy) learn(ctx context.Context, person, text, capture string, explicit bool, ans string) {
 	var got []memory.Memory

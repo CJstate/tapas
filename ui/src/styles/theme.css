@@ -101,6 +101,8 @@ body{background:var(--bg-wash) fixed,var(--bg);color:var(--text);font-family:var
 a{color:var(--accent-text);text-decoration:none}
 button,input{font-family:inherit;font-size:inherit}
 button{cursor:pointer}
+/* iOS zooms the page in when a field under 16px takes focus, and the page stays wider than the screen. On touch screens every text field is at least 16px. */
+@media (pointer:coarse){input:not([type=checkbox],[type=radio],[type=range]),textarea,select,[contenteditable=true]{font-size:max(16px,1em)!important}}
 code,.mono{font-family:var(--font-mono);font-size:var(--fs-xs)}
 /* Page headings, and section headings marked .display, are set in the Hub screens' serif ("Your day"). h2 and h3 are the kit's Heading/L and a 16px title. */
 h1,.display{font-family:var(--font-display);font-style:italic;font-weight:500;color:var(--display-text);letter-spacing:0}

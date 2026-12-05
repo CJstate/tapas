@@ -23,7 +23,7 @@ When your admin gives coding agents a model, or you stored your own key in **Set
 
 ## Memories
 
-When your admin turns memory on and gives coding agents a model, the agents you start (such as pi) remember lasting things you tell them: your name and role, the tools and languages you prefer, how you like answers or code written, and standing instructions. They do not keep what a task was about, code, file contents, errors or command output. The next time you write to an agent, what is relevant is added to its prompt, even in a different app or conversation.
+When your admin turns memory on and gives coding agents a model, the agents you start (such as pi) remember lasting things you tell them about you and your work: your name and role, the tools and languages you prefer, how you like answers or code written, standing instructions, and the projects, datasets and services you work on, where your data lives, decisions your team made, deadlines and who you work with. They pick these up even when you mention them in passing. They do not keep the details of a single task, code, file contents, errors, command output, secrets or credentials. The next time you write to an agent, what is relevant is added to its prompt, even in a different app or conversation.
 
 To save something on purpose, start a message with `remember that ...` (or `remember: ...`), for example `remember that I prefer Polars over pandas`. It is stored as you wrote it. Text with a US Social Security number written with dashes (`123-45-6789`) is never stored; other spellings, such as no dashes or spaces, are not detected, so do not put one in a memory.
 

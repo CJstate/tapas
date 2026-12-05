@@ -86,7 +86,7 @@ export function Memories() {
     <section className="section" aria-label="Memories">
       <div className="section-head tok-head">
         <p className="sub tok-intro">
-          What your coding agents remember about you. They pick up lasting things you tell them, such as your role and the tools you prefer, and use them in later
+          What your coding agents remember about you. They pick up lasting things you tell them, such as your role, the tools you prefer and the projects you work on, and use them in later
           conversations. {HINT}
         </p>
       </div>

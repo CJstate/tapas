@@ -14,6 +14,7 @@ import { readStored, writeStored } from '../lib/storage'
 import { useAttention } from '../features/apps/Attention'
 import { useChatStatus } from '../features/chat/queries'
 import { isChatPath } from '../features/chat/shell'
+import { useVisibleHeight } from '../lib/viewport'
 
 const SIDEBAR_KEY = 'javo.sidebar'
 
@@ -84,6 +85,8 @@ export function AppShell() {
   const { pathname } = useLocation()
   // The chat's page fills the height, with its composer at the foot.
   const chat = isChatPath(pathname)
+  // It ends at the top of the phone's keyboard, so the composer stays in view.
+  useVisibleHeight(chat)
   // New starts a chat, for whoever has one.
   const hasChat = useChatStatus().data?.enabled === true
   useEffect(() => {

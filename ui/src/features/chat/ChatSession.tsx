@@ -4,7 +4,7 @@
 // owned by something that unmounts.
 import { useChat } from '@ai-sdk/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai'
+import { DefaultChatTransport, type UIMessage } from 'ai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COPIED_MS } from '../../components/CopyButton'
 import { ExternalLink } from 'lucide-react'
@@ -13,7 +13,6 @@ import type { LinkSafetyConfig, LinkSafetyModalProps } from 'streamdown'
 import { getChatConversation, stopChatReply } from '../../api'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message'
-import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Banner } from '../../components/Banner'
 import { Button } from '../../components/Button'
@@ -27,7 +26,8 @@ import { MemoryNote, rememberText } from './MemoryNote'
 import { modelChanges, useChatModel } from './model'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
-import { ToolCall } from './ToolCall'
+import { ToolNotice } from './ToolCall'
+import { WorkSteps, isStep } from './WorkSteps'
 
 /** How long after a reply the memory list is read once more: learning runs after the reply, in the background. */
 const MEMORY_LEARN_MS = 30_000
@@ -125,17 +125,12 @@ export function failureOf(err: Error, reason: string | undefined): { text: strin
   return { text: errorWords(err), label: 'Try again', action: 'retry' }
 }
 
-/** A tool call's result as pi gave it to the model: its text blocks, else the whole value. */
-function outputOf(p: DynamicToolUIPart): unknown {
-  if (p.state !== 'output-available') return undefined
-  const content = (p.output as { content?: { type?: string; text?: string }[] } | undefined)?.content
-  if (Array.isArray(content)) {
-    const text = content.flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n')
-    if (text) return text
-  }
-  return p.output
-}
-
+/**
+ * A message's parts in order. A reply's reasoning and tool calls are drawn
+ * once, as one block of steps where the first of them is. What a tool call
+ * asks of the person (an approval card, a policy notice) comes last, under
+ * the text pi wrote about it, in the order the calls were made.
+ */
 function Parts({
   message,
   streaming,
@@ -148,10 +143,13 @@ function Parts({
   /** Sends what the person decided in an approval card, so pi goes on. */
   onFollowUp: (text: string) => void
 }) {
+  const steps = message.parts.filter(isStep)
+  const first = message.parts.findIndex(isStep)
   return (
     <>
       {message.parts.map((p, i) => {
         const key = `${message.id}-${i}`
+        const block = i === first && <WorkSteps key={`${message.id}-steps`} id={message.id} parts={steps} streaming={streaming} links={links} />
         switch (p.type) {
           case 'text':
             return message.role === 'user' ? (
@@ -164,20 +162,14 @@ function Parts({
               </MessageResponse>
             )
           case 'reasoning':
-            return (
-              // Collapsed: the header says pi is thinking, or how long it thought; a click shows the reasoning.
-              <Reasoning key={key} isStreaming={streaming && p.state === 'streaming'} defaultOpen={false}>
-                <ReasoningTrigger />
-                <ReasoningContent linkSafety={links}>{p.text}</ReasoningContent>
-              </Reasoning>
-            )
           case 'dynamic-tool':
-            return <ToolCall key={key} part={p} output={outputOf(p)} onFollowUp={onFollowUp} />
+            return block || null
           default:
             // step-start, and any part the chat does not draw yet.
             return null
         }
       })}
+      {steps.map((p) => p.type === 'dynamic-tool' && <ToolNotice key={p.toolCallId} part={p} onFollowUp={onFollowUp} />)}
     </>
   )
 }

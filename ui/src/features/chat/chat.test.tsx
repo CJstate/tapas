@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentStatus, ChatStatus } from '../../api'
 import { go, location, mockApi, renderApp, type Reply } from '../../test/api'
-import { allReady, me, stepsAt, templates, ws } from '../../test/fixtures'
+import { allReady, me, plan, stepsAt, templates, ws } from '../../test/fixtures'
 import { failureOf, ownAddress } from './ChatSession'
 import { pickChatModel } from './model'
 import { titleOf } from './shell'
@@ -387,10 +387,198 @@ describe('The chat at /chat', () => {
     renderApp(`/chat/${CONV}`)
     expect(await screen.findByText('One file: app.py.')).toBeTruthy()
     expect((await log()).getByText('What is in this folder?')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Ran ls/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Thought for/ })).toBeTruthy()
     expect(screen.queryByText('never shown')).toBeNull()
+    // The reasoning and the tool call are one closed block, which says what was done.
+    const work = screen.getByRole('button', { name: 'Thought and ran a command' })
+    expect(work.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('button', { name: /Ran ls/ })).toBeNull()
+    await userEvent.click(work)
+    expect(screen.getByRole('button', { name: /Thought\s*, done/ })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /Ran ls\s*, done/ }))
+    expect(await screen.findByText('Command')).toBeTruthy()
+  })
+
+  it('groups a reloaded reply\u2019s steps in one block before its text, with a file viewer for a file it wrote', async () => {
+    api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
+      {
+        [`GET /api/chat/conversations/${CONV}`]: {
+          body: {
+            id: CONV,
+            messages: [
+              { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Make an app' }] },
+              {
+                id: 'a1',
+                role: 'assistant',
+                parts: [
+                  { type: 'step-start' },
+                  { type: 'reasoning', text: 'Write the file.', state: 'done' },
+                  { type: 'dynamic-tool', toolName: 'write', toolCallId: 't1', state: 'output-available', input: { path: '/home/user/app.py', content: 'print("hi")' }, output: { content: [{ type: 'text', text: 'ok' }] } },
+                  { type: 'step-start' },
+                  { type: 'reasoning', text: 'Check it.', state: 'done' },
+                  { type: 'dynamic-tool', toolName: 'read', toolCallId: 't2', state: 'output-available', input: { path: '/home/user/app.py' }, output: { content: [{ type: 'text', text: 'print("hi")' }] } },
+                  { type: 'text', text: 'Done: app.py.', state: 'done' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    const text = await screen.findByText('Done: app.py.')
+    const works = (await log()).getAllByRole('button', { name: /^Thought, wrote a file and read a file$/ })
+    expect(works).toHaveLength(1)
+    expect(works[0].compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await userEvent.click(works[0])
+    expect(screen.getAllByRole('button', { name: /Thought\s*, done/ })).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: /Wrote app\.py/ }))
+    expect((await screen.findByRole('region', { name: 'Contents of app.py' })).textContent).toContain('print("hi")')
+  })
+
+  it('folds steps of one kind in a row into one line, which opens to the files as cards', async () => {
+    const write = (n: number, path: string, content: string, over: object = {}) => ({ type: 'dynamic-tool', toolName: 'write', toolCallId: `w${n}`, state: 'output-available', input: { path, content }, output: { content: [{ type: 'text', text: 'ok' }] }, ...over })
+    api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
+      {
+        [`GET /api/chat/conversations/${CONV}`]: {
+          body: {
+            id: CONV,
+            messages: [
+              { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Make an app' }] },
+              {
+                id: 'a1',
+                role: 'assistant',
+                parts: [
+                  { type: 'step-start' },
+                  write(1, 'app.py', 'import os\nprint(os.name)\n'),
+                  { type: 'step-start' },
+                  write(2, 'util.ts', 'export const x = 1\n'),
+                  write(3, 'README.md', '# App\n', { state: 'output-error', output: undefined, errorText: 'The disk is full.' }),
+                  { type: 'dynamic-tool', toolName: 'bash', toolCallId: 'b1', state: 'output-available', input: { command: 'ls' }, output: { content: [{ type: 'text', text: 'app.py' }] } },
+                  { type: 'text', text: 'Made the app.', state: 'done' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    await screen.findByText('Made the app.')
+    await userEvent.click(screen.getByRole('button', { name: 'Wrote 3 files and ran a command' }))
+    // One line for the three writes; the lone command keeps its own.
+    const group = screen.getByRole('button', { name: /Wrote 3 files\s*, done, 1 failed/ })
+    expect(screen.getByRole('button', { name: /Ran ls\s*, done/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Wrote app\.py/ })).toBeNull()
+    await userEvent.click(group)
+    // The first file is open, the others are their headers; each says what it is.
+    expect((await screen.findByRole('region', { name: 'Contents of app.py' })).textContent).toContain('print(os.name)')
+    expect(screen.getByRole('button', { name: /app\.py\s*Python · 2 lines/ }).getAttribute('aria-expanded')).toBe('true')
+    const second = screen.getByRole('button', { name: /util\.ts\s*TypeScript · 1 line/ })
+    expect(second.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button', { name: /README\.md\s*Markdown · 1 line\s*Failed/ })).toBeTruthy()
+    expect(screen.getByText('The disk is full.')).toBeTruthy()
+    await userEvent.click(second)
+    expect((await screen.findByRole('region', { name: 'Contents of util.ts' })).textContent).toContain('export const x = 1')
+    expect(screen.getByRole('button', { name: 'Copy util.ts' })).toBeTruthy()
+  })
+
+  it('shows a change held for approval at the end of the reply, under its text, with the steps closed', async () => {
+    api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
+      {
+        'GET /api/connectors': { body: { items: [] } },
+        'GET /api/plans/p4': {
+          body: plan({
+            id: 'p4',
+            source: 'mcp:pi',
+            requestedBy: { app: 'pi-chat', appName: 'pi chat', appKind: 'chat' },
+            expiresAt: new Date(Date.now() + 9 * 60_000).toISOString(),
+            planned: { action: 'connector-call', target: 'notion__notion-create-pages', targetName: 'Notion', params: { arguments: '{"title":"Notes"}' }, summary: 'Notion: notion-create-pages', destructive: false, changes: [{ field: 'title', from: '', to: '"Notes"' }] },
+          }),
+        },
+        [`GET /api/chat/conversations/${CONV}`]: {
+          body: {
+            id: CONV,
+            messages: [
+              { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Save my notes' }] },
+              {
+                id: 'a1',
+                role: 'assistant',
+                parts: [
+                  { type: 'step-start' },
+                  { type: 'dynamic-tool', toolName: 'mcp__tapas__notion__notion-create-pages', toolCallId: 't1', state: 'output-available', input: { title: 'Notes' }, output: { content: [{ type: 'text', text: 'Held.' }] }, toolMetadata: { tapas: { kind: 'approval', planId: 'p4' } } },
+                  { type: 'text', text: 'It goes in once you approve it.', state: 'done' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    const text = await screen.findByText('It goes in once you approve it.')
+    const card = await screen.findByRole('article', { name: /run notion-create-pages in Notion/ })
+    expect(text.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(card).getByRole('button', { name: 'Run notion-create-pages' })).toBeTruthy()
+    // The steps are closed; the card does not fold away with them.
+    expect(screen.getByRole('button', { name: 'Used a tool' }).getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('shows a live reply\u2019s steps in one open block while it works, then closes it to what was done', async () => {
+    const enc = new TextEncoder()
+    let go!: ReadableStreamDefaultController<Uint8Array>
+    const send = (...chunks: object[]) => chunks.forEach((c) => go.enqueue(enc.encode(`data: ${JSON.stringify(c)}\n\n`)))
+    api({ enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } })
+    const fetchMock = globalThis.fetch as unknown as (input: Request) => Promise<Response>
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(new URL(String(input), window.location.origin), init)
+      if (req.method === 'POST' && /\/messages$/.test(new URL(req.url).pathname))
+        return new Response(new ReadableStream<Uint8Array>({ start: (c) => void (go = c) }), { headers: { 'Content-Type': 'text/event-stream', 'X-Vercel-Ai-Ui-Message-Stream': 'v1' } })
+      return fetchMock(req)
+    }) as typeof fetch
+
+    renderApp('/chat')
+    await userEvent.type(await composer(), 'Make an app{Enter}')
+    await waitFor(() => expect(go).toBeTruthy())
+    send({ type: 'start', messageId: 'm1' }, { type: 'start-step' }, { type: 'reasoning-start', id: 'r1' }, { type: 'reasoning-delta', id: 'r1', delta: 'Write the file first.' })
+    // Working: the block is open, and the step running now shows what pi writes.
+    const work = await screen.findByRole('button', { name: 'Working…' })
+    expect(work.getAttribute('aria-expanded')).toBe('true')
+    await waitFor(() => expect(document.querySelector('.work-live-stream')?.textContent).toContain('Write the file first.'))
+    // The step running now is the box alone: "Thinking" once, with no line over it.
+    expect(document.querySelector('.work-live-title')?.textContent).toBe('Thinking, running')
+    expect(screen.queryByRole('button', { name: /Thinking/ })).toBeNull()
+    send(
+      { type: 'reasoning-end', id: 'r1' },
+      { type: 'tool-input-start', toolCallId: 'c1', toolName: 'write', dynamic: true },
+      { type: 'tool-input-delta', toolCallId: 'c1', inputTextDelta: '{"path":"app.py","content":"print(1)' },
+    )
+    await waitFor(() => expect(document.querySelector('.work-live-title')?.textContent).toBe('Writing app.py, running'))
+    expect(screen.queryByRole('button', { name: /Writing app\.py/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /Thought\s*, done/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelectorAll('.work-live')).toHaveLength(1)
+    await waitFor(() => expect(document.querySelector('.work-live-stream')?.textContent).toContain('print(1)'))
+    expect(screen.getAllByRole('button', { name: 'Working…' })).toHaveLength(1)
+    send(
+      { type: 'tool-input-available', toolCallId: 'c1', toolName: 'write', input: { path: 'app.py', content: 'print(1)' }, dynamic: true },
+      { type: 'tool-output-available', toolCallId: 'c1', output: { content: [{ type: 'text', text: 'ok' }] }, dynamic: true },
+      { type: 'finish-step' },
+      { type: 'start-step' },
+      { type: 'text-start', id: 't1' },
+      { type: 'text-delta', id: 't1', delta: 'Made app.py.' },
+      { type: 'text-end', id: 't1' },
+      { type: 'finish-step' },
+      { type: 'finish', finishReason: 'stop' },
+    )
+    go.enqueue(enc.encode('data: [DONE]\n\n'))
+    go.close()
+    expect(await screen.findByText('Made app.py.')).toBeTruthy()
+    const done = await screen.findByRole('button', { name: 'Thought and wrote a file' })
+    await waitFor(() => expect(done.getAttribute('aria-expanded')).toBe('false'))
+    expect(document.querySelector('.work-live')).toBeNull()
   })
 
   it('says a conversation that does not exist is gone, with a way to start again', async () => {
@@ -598,7 +786,8 @@ describe('links in a reply', () => {
     })
     renderApp(`/chat/${CONV}`)
     await (await log()).findByText('Small plates.')
-    await userEvent.click(screen.getByRole('button', { name: /Thought for/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Thought' }))
+    await userEvent.click(screen.getByRole('button', { name: /Thought\s*, done/ }))
     await userEvent.click(await (await log()).findByRole('button', { name: 'the docs' }))
     expect(await screen.findByRole('alertdialog', { name: 'Open this link?' })).toBeTruthy()
     expect(opened).not.toHaveBeenCalled()

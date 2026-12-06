@@ -31,9 +31,14 @@ Anyone who can publish a Frame can influence every agent that reads it. Agents h
 
 ## Turn it on
 
-Frames needs [connectors](/admin/connectors/), which need Tapas's MCP endpoint, and the [agent token broker](/admin/agent-tokens/) with an entry for Frames. Set up Keycloak as that page says first.
+Frames needs [connectors](/admin/connectors/), which need Tapas's MCP endpoint and a [connector policy](/admin/connector-policy/), and the [agent token broker](/admin/agent-tokens/) with an entry for Frames. Set up Keycloak as that page says first.
 
 ```yaml
+connectorPolicy:
+  rules:
+    frames.rego: |
+      # the shipped example, deploy/policy/examples/frames.rego
+      ...
 config:
   mcp:
     enabled: true
@@ -52,6 +57,14 @@ config:
     timeout: 10s
     service: frames
 ```
+
+The chart refuses to render with connectors on and no connector policy rules. Without rules every connector call would be denied, Frames' included. The shipped example makes each Frames change wait for approval. Paste it inline as above, or pass the file:
+
+```sh
+helm upgrade ... --set-file 'connectorPolicy.rules.frames\.rego=deploy/policy/examples/frames.rego'
+```
+
+Or name a ConfigMap of your own in `connectorPolicy.configMap`. See [Connector policy](/admin/connector-policy/).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -85,6 +98,10 @@ The gateway calls Frames, never the agent's pod. Frames' address must be reachab
 
 Turning Frames on reaches a running agent only at its next start, because the guide is part of the pod. After you turn Frames on, restart each agent app, or ask people to.
 
+## Upgrading with Frames already on
+
+The release that moved Frames onto Tapas's MCP endpoint needs more than earlier ones. Before you upgrade an install that has `frames.enabled: true`, set `mcp.enabled: true`, `connectors.enabled: true` and connector policy rules, as in [Turn it on](#turn-it-on). Without the rules the chart does not render. Without `connectors.enabled` the chart renders and the new gateway refuses to start.
+
 Agent apps also restart once when you upgrade to the release that moved Frames onto Tapas's MCP endpoint: pi drops the `frames` server it was given before, and Claude Code is given Tapas's MCP endpoint in its place.
 
 ## What the gateway logs
@@ -93,6 +110,7 @@ Agent apps also restart once when you upgrade to the release that moved Frames o
 - `frames.ready` with `url`: at start, the gateway asked Frames' `/mcp` without a token and got the 401 that says a token is needed. Frames is there.
 - `frames.unreachable` with `url` and `err` (and a `status`): that check failed. The `err` says why, such as a connection error or `frames answered status 404`, which usually means `url` is not Frames' address. The gateway keeps running and does not retry; fix the cause and restart the gateway to check again.
 - `a connector's tools could not be listed` with `connector=frames`: Frames did not answer a tool list, or refused the person's token.
+- `frames.token_refused` with `connector=frames`: Frames answered 401 to a token Tapas minted. Check the audience, as in the table below.
 
 The broker logs its own failures. The table below maps each to a setting.
 
@@ -110,8 +128,9 @@ Each failure is a tool result, never a crash. Frames' failures read like any con
 | The agent sees | Meaning |
 |---|---|
 | "Frames needs the person to sign in to Tapas again. Ask them to sign in, then retry." | The person must sign in to Tapas (not to Frames): they have no stored agent token, they turned agent access off, an admin blocked them, or their last sign-in is older than `config.api.tokens.groupsMaxAge`. |
+| "No such tool." | The caller may never use Frames: a personal token, an agent whose template does not set `agentFrames`, or a token below the entry's `minTokenScope`. Signing in does not change this. |
 | "Not allowed by the platform's policy: ..." | A connector policy rule denied the call. |
-| "The connector could not be reached or failed. Try again later." | Frames is down, slower than `timeout`, or answered an error. |
+| "The connector could not be reached or failed. Try again later." | Frames is down, slower than `timeout`, answered an error, or refused the token Tapas minted (`frames.token_refused` in the gateway's log). |
 
 ## Limits
 

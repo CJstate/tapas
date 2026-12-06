@@ -16,6 +16,8 @@ import (
 func (b *Broker) token(ctx context.Context, c *call) *sdk.CallToolResult {
 	bearer, err := b.bearer(ctx, c.caller, c.conn)
 	switch {
+	case errors.Is(err, connectors.ErrNotForCaller):
+		return noSuchTool(c, outcomeDeniedAuthz)
 	case errors.Is(err, connectors.ErrNotConnected):
 		return errorResult(c, outcomeNotConnected, b.notConnected(c.conn))
 	case err != nil:
@@ -34,7 +36,7 @@ type CallerTokens interface {
 
 // bearer is the bearer for caller's calls to conn, from the caller's own
 // connection; ErrNotConnected without a token source, a person or a
-// connection.
+// connection, and ErrNotForCaller for a connector the caller may never use.
 func (b *Broker) bearer(ctx context.Context, caller connectors.Caller, conn connectors.Connector) (string, error) {
 	if b.c.Tokens == nil || caller.Principal.ID == "" {
 		return "", connectors.ErrNotConnected
@@ -46,7 +48,7 @@ func (b *Broker) bearer(ctx context.Context, caller connectors.Caller, conn conn
 	} else {
 		bearer, err = b.c.Tokens.Token(ctx, conn, caller.Principal.ID)
 	}
-	if err != nil && !errors.Is(err, connectors.ErrNotConnected) {
+	if err != nil && !errors.Is(err, connectors.ErrNotConnected) && !errors.Is(err, connectors.ErrNotForCaller) {
 		slog.Error("open a connector's token", "connector", conn.Slug, "err", err)
 	}
 	return bearer, err

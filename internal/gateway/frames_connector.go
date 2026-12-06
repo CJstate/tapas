@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"time"
@@ -89,10 +90,19 @@ func (w withFrames) BySlug(ctx context.Context, slug string) (connectors.Connect
 // from the agent token broker, through the caller's ServiceToken, and every
 // other connector its bearer from base (the vault).
 //
-// An agent gets the token only when its app has the Frames cap, as on the
-// Frames endpoint. A plan is applied in the person's browser session, with
-// no app token: the person approved the exact call, and the agent that
-// proposed it was checked when it was planned.
+// An agent gets the token only when its app has the Frames cap. A plan is
+// applied in the person's browser session, with no app token: the person
+// approved the exact call, and the agent that proposed it was checked when
+// it was planned.
+//
+// Its refusals are of three kinds, so the agent is told to have the person
+// sign in only when that helps:
+//   - connectors.ErrNotForCaller, answered as an unknown tool: a caller who
+//     may never use Frames (a personal token, an agent without the Frames
+//     cap, a token below the service's minimum scope);
+//   - connectors.ErrNotConnected, answered with MsgFramesSignInAgain: the
+//     person has no usable stored agent token;
+//   - any other error, answered as a failure of Tapas and logged.
 type framesTokens struct {
 	base    connectors.TokenSource
 	service string
@@ -102,7 +112,7 @@ var _ broker.CallerTokens = framesTokens{}
 
 func (t framesTokens) Token(ctx context.Context, c connectors.Connector, subject string) (string, error) {
 	if c.Slug == FramesConnectorSlug {
-		return "", connectors.ErrNotConnected // needs the caller (TokenFor)
+		return "", connectors.ErrNotForCaller // needs the caller (TokenFor)
 	}
 	if t.base == nil {
 		return "", connectors.ErrNotConnected
@@ -116,18 +126,18 @@ func (t framesTokens) TokenFor(ctx context.Context, c connectors.Connector, call
 	}
 	agent := caller.Token.ID != ""
 	if caller.ServiceToken == nil || agent && (!caller.Frames || caller.Token.App == nil || caller.Token.Job != "") {
-		return "", connectors.ErrNotConnected
+		return "", connectors.ErrNotForCaller
 	}
 	tok, err := caller.ServiceToken(ctx, t.service)
-	if err != nil {
-		if errors.Is(err, agenttoken.ErrSignInAgain) || errors.Is(err, agenttoken.ErrScopeTooLow) ||
-			errors.Is(err, agenttoken.ErrOff) || errors.Is(err, agenttoken.ErrServiceNotListed) ||
-			errors.Is(err, authn.ErrNoAgent) || errors.Is(err, authn.ErrNoSession) {
-			return "", errors.Join(connectors.ErrNotConnected, err)
-		}
-		return "", err
+	switch {
+	case err == nil:
+		return tok, nil
+	case errors.Is(err, agenttoken.ErrSignInAgain):
+		return "", errors.Join(connectors.ErrNotConnected, err)
+	case errors.Is(err, agenttoken.ErrScopeTooLow), errors.Is(err, authn.ErrNoAgent), errors.Is(err, authn.ErrNoSession):
+		return "", errors.Join(connectors.ErrNotForCaller, err)
 	}
-	return tok, nil
+	return "", err
 }
 
 // Invalidate passes a refused token of another connector to base, so the
@@ -160,11 +170,26 @@ func (f framesForwarder) pick(t client.Target) client.Forwarder {
 }
 
 func (f framesForwarder) ListTools(ctx context.Context, t client.Target, bearer string) ([]*sdk.Tool, error) {
-	return f.pick(t).ListTools(ctx, t, bearer)
+	tools, err := f.pick(t).ListTools(ctx, t, bearer)
+	return tools, f.refused(t, err)
 }
 
 func (f framesForwarder) CallTool(ctx context.Context, t client.Target, bearer, name string, args json.RawMessage) (*sdk.CallToolResult, error) {
-	return f.pick(t).CallTool(ctx, t, bearer, name, args)
+	res, err := f.pick(t).CallTool(ctx, t, bearer, name, args)
+	return res, f.refused(t, err)
+}
+
+// refused turns Frames refusing the token Tapas minted into a failure of
+// the connector, and logs it. The person connects nothing for Frames, so
+// signing in again would not help: the usual cause is the audience or scope
+// of Frames' entry in agentTokens.services. Any other connector's error is
+// returned as it is.
+func (f framesForwarder) refused(t client.Target, err error) error {
+	if t.URL != f.url || !errors.Is(err, client.ErrUnauthorized) {
+		return err
+	}
+	slog.Warn("frames.token_refused", "connector", FramesConnectorSlug)
+	return fmt.Errorf("%w: Frames refused the token", client.ErrUpstream)
 }
 
 // framesClient reaches Frames at fc.URL: public addresses, and Frames' host

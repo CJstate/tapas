@@ -31,14 +31,17 @@ import (
 
 // fakeFramesServer stands in for Frames: a go-sdk server over httptest with
 // Frames' four tools, recording the Authorization header of every request
-// and each tool call with the Authorization header it came with. Each tool
-// answers "frames:<tool>".
+// and each tool call with the Authorization header and the arguments it
+// came with. Each tool answers "frames:<tool>". While refuse is set it
+// answers every request 401, as Frames does to a token it does not accept.
 type fakeFramesServer struct {
 	*httptest.Server
 	mu       sync.Mutex
 	auth     []string
 	calls    []string
 	callAuth []string
+	callArgs []string
+	refuse   bool
 }
 
 func newFakeFramesServer(t *testing.T) *fakeFramesServer {
@@ -51,6 +54,7 @@ func newFakeFramesServer(t *testing.T) *fakeFramesServer {
 				f.mu.Lock()
 				f.calls = append(f.calls, req.Params.Name)
 				f.callAuth = append(f.callAuth, req.Extra.Header.Get("Authorization"))
+				f.callArgs = append(f.callArgs, string(req.Params.Arguments))
 				f.mu.Unlock()
 				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "frames:" + req.Params.Name}}}, nil
 			})
@@ -59,7 +63,13 @@ func newFakeFramesServer(t *testing.T) *fakeFramesServer {
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.auth = append(f.auth, r.Header.Get("Authorization"))
+		refuse := f.refuse
 		f.mu.Unlock()
+		if refuse {
+			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		if r.URL.Path != "/mcp" {
 			http.NotFound(w, r)
 			return
@@ -84,6 +94,20 @@ func (f *fakeFramesServer) callAuths() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.callAuth)
+}
+
+// callArguments is the arguments of each tool call so far, as JSON.
+func (f *fakeFramesServer) callArguments() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.callArgs)
+}
+
+// refuseTokens makes Frames answer 401 from now on.
+func (f *fakeFramesServer) refuseTokens() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refuse = true
 }
 
 // framesMinter is the identity provider as the broker sees it: Mint gives
@@ -335,26 +359,33 @@ func TestAReadOnlyAgentReadsFrames(t *testing.T) {
 
 // Only an agent whose private app has the Frames cap reaches Frames: not a
 // personal token, a job's, an app without agent caps, an agent with another
-// cap, or a shared app. None of them sees a Frames tool, a call is refused,
-// and neither the broker nor Frames is asked.
+// cap, or a shared app. None of them sees a Frames tool, and neither the
+// broker nor Frames is asked. A call is answered as any connector's would
+// be: an unknown tool for a caller who may use connectors, and for the
+// others that their token cannot use connectors. None is told to sign in.
 func TestOnlyFramesAgentsReachFrames(t *testing.T) {
 	t.Parallel()
 	f := newFramesFixture(t, nil)
 	m := f.mcp()
 	mints := f.minter.count()
-	for name, tok := range map[string]string{
-		"a personal token":          f.personal(token.ScopeReadWrite),
-		"an app without agent caps": f.AppToken(f.apps["plain"], token.ScopeReadWrite),
-		"agentModel only":           f.AppToken(f.apps["modeller"], token.ScopeReadWrite),
-		"agentDeploy only":          f.AppToken(f.apps["deployer"], token.ScopeReadWrite),
-		"trusted only":              f.AppToken(f.apps["trustee"], token.ScopeReadWrite),
-		"a shared agentFrames app":  f.AppToken(f.apps["shared"], token.ScopeReadWrite),
+	noTool, noConnectors := reasons.Msg(reasons.MsgConnectorToolNotFound), reasons.Msg(reasons.MsgConnectorNotForAppTokens)
+	for name, c := range map[string]struct{ tok, want string }{
+		"a personal token":          {f.personal(token.ScopeReadWrite), noTool},
+		"a job's token":             {f.jobToken(), noConnectors},
+		"an app without agent caps": {f.AppToken(f.apps["plain"], token.ScopeReadWrite), noConnectors},
+		"agentModel only":           {f.AppToken(f.apps["modeller"], token.ScopeReadWrite), noTool},
+		"agentDeploy only":          {f.AppToken(f.apps["deployer"], token.ScopeReadWrite), noTool},
+		"trusted only":              {f.AppToken(f.apps["trustee"], token.ScopeReadWrite), noTool},
+		"a shared agentFrames app":  {f.AppToken(f.apps["shared"], token.ScopeReadWrite), noConnectors},
 	} {
-		if got := framesTools(t, m, tok); len(got) != 0 {
+		if got := framesTools(t, m, c.tok); len(got) != 0 {
 			t.Fatalf("%s sees %v", name, got)
 		}
-		if res, text := callTool(t, m.connect(t, tok), "frames__get_frame", map[string]any{"name": "style"}); !res.IsError {
-			t.Fatalf("%s: get_frame = %q", name, text)
+		cs := m.connect(t, c.tok)
+		for _, tool := range []string{"frames__get_frame", "frames__update_frame"} {
+			if res, text := callTool(t, cs, tool, map[string]any{"name": "style"}); !res.IsError || text != c.want {
+				t.Fatalf("%s: %s = %v %q, want %q", name, tool, res.IsError, text, c.want)
+			}
 		}
 	}
 	if n := f.minter.count(); n != mints {
@@ -362,6 +393,50 @@ func TestOnlyFramesAgentsReachFrames(t *testing.T) {
 	}
 	if n := framesCalls(f); n != 0 {
 		t.Fatalf("Frames was called %d times for refused callers", n)
+	}
+}
+
+// A person whose last sign-in is older than api.tokens.groupsMaxAge has a
+// paused token: Tapas's MCP endpoint refuses it before any connector is
+// reached, so nothing is minted and Frames is never called.
+func TestAPausedTokenReachesNoFrames(t *testing.T) {
+	t.Parallel()
+	f := newFramesFixture(t, nil)
+	mints := f.minter.count()
+	req, err := http.NewRequest("POST", f.url+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+f.AppToken(f.apps["carolframer"], token.ScopeReadWrite))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("carol's paused token got %d, want 401", res.StatusCode)
+	}
+	if n := f.minter.count(); n != mints {
+		t.Fatalf("the broker minted %d times for a paused token", n-mints)
+	}
+	if auth, _ := f.fake.seen(); len(auth) != 0 {
+		t.Fatalf("Frames got %d requests for a paused token", len(auth))
+	}
+}
+
+// When Frames refuses the token Tapas minted (the usual cause is the
+// audience of its agentTokens entry), the agent is told the connector
+// failed, not that the person must sign in: signing in would not help.
+func TestFramesRefusingTheTokenIsAConnectorFailure(t *testing.T) {
+	t.Parallel()
+	f := newFramesFixture(t, nil)
+	f.fake.refuseTokens()
+	cs := f.mcp().connect(t, f.AppToken(f.apps["framer"], token.ScopeReadWrite))
+	res, text := callTool(t, cs, "frames__get_frame", map[string]any{"name": "style"})
+	if !res.IsError || text != "The connector could not be reached or failed. Try again later." {
+		t.Fatalf("get_frame = %v %q", res.IsError, text)
 	}
 }
 
@@ -408,9 +483,33 @@ func TestAFramesChangeIsSentOnceAfterApproval(t *testing.T) {
 	if !slices.Equal(calls, []string{"update_frame"}) || auths[len(auths)-1] != "Bearer frames-token-off-alice" {
 		t.Fatalf("Frames got %v with %v", calls, auths)
 	}
+	if args := f.fake.callArguments(); len(args) != 1 || !jsonEqual(json.RawMessage(args[0]), map[string]any{"content": "Use the Oxford comma.", "name": "style"}) {
+		t.Fatalf("Frames got the arguments %v, want the ones the person approved", args)
+	}
 	decidePlan(t, m, held.PlanID, "approve", http.StatusConflict)
 	if n := framesCalls(f); n != 1 {
 		t.Fatalf("a second approval made %d calls", n)
+	}
+}
+
+// A change its owner rejects never reaches Frames, and cannot be approved
+// afterwards.
+func TestARejectedFramesChangeIsNeverSent(t *testing.T) {
+	t.Parallel()
+	f := newFramesFixture(t, withRules(t, exampleFramesRules(t)))
+	m := f.mcp()
+	cs := m.connect(t, f.AppToken(f.apps["framer"], token.ScopeReadWrite))
+	res, text := callTool(t, cs, "frames__create_frame", map[string]any{"name": "new"})
+	var held struct{ PlanID, State string }
+	if res.IsError || json.Unmarshal([]byte(text), &held) != nil || held.State != "awaiting_approval" {
+		t.Fatalf("create_frame: %v %q", res.IsError, text)
+	}
+	if p := decidePlan(t, m, held.PlanID, "reject", http.StatusOK); p.State != plans.Rejected {
+		t.Fatalf("rejected: %+v", p)
+	}
+	decidePlan(t, m, held.PlanID, "approve", http.StatusConflict)
+	if n := framesCalls(f); n != 0 {
+		t.Fatalf("a rejected change reached Frames %d times", n)
 	}
 }
 

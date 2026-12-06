@@ -68,3 +68,8 @@ type TokenSource interface {
 
 // ErrNotConnected is a connector with no usable connection for the subject.
 var ErrNotConnected = errors.New("connectors: not connected")
+
+// ErrNotForCaller is a connector this caller may never use, whatever the
+// person does: a built-in connector for certain agents only (Frames). The
+// broker answers it as an unknown tool.
+var ErrNotForCaller = errors.New("connectors: not for this caller")

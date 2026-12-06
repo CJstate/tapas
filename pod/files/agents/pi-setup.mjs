@@ -11,7 +11,8 @@
 //
 // It writes pi's models.json, settings.json (pi 1.4.0, docs/models.md and
 // docs/settings.md), APPEND_SYSTEM.md (see ownAppendSystem) and, behind the
-// helper, the tapas server in mcp.json (see ownMcp) in the agent folder
+// helper (JAVO_MCP_URL, or a model the helper serves), the tapas server in
+// mcp.json (see ownMcp) in the agent folder
 // ($PI_CODING_AGENT_DIR, default ~/.pi/agent). The javo provider in
 // models.json is always pi-setup's: it is rewritten on every start, so code
 // that can write the home cannot point it at another server, and no other
@@ -312,7 +313,10 @@ export function configure(env) {
   }
   const settings = signed ? undefined : nextSettings(dir, want, managed)
   if (settings !== undefined) next['settings.json'] = sha(settings)
-  ownMcp(dir, Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL))
+  // The helper serves /mcp whenever it holds the app's API token
+  // (JAVO_MCP_URL), with or without a model behind it: a person who signs
+  // in to pi with their own provider still reaches their connectors.
+  ownMcp(dir, Boolean(env.JAVO_MCP_URL) || (Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL)))
   const append = ownAppendSystem(dir, managed)
   if (append !== undefined) next[APPEND_SYSTEM] = sha(append)
   if (Object.keys(next).length > 0 || existsSync(join(dir, MANAGED))) {

@@ -319,6 +319,16 @@ test("pi reaches its owner's connectors through the helper's /mcp, holding no to
   assert.deepEqual(servers.docs, { url: 'https://docs.example.org/mcp' })
 })
 
+test('with JAVO_MCP_URL and no model (the person signs in to pi themselves), pi still gets the tapas server', () => {
+  const h = home()
+  configure({ HOME: h, JAVO_AGENT_MODE: 'login', JAVO_MCP_URL: 'http://127.0.0.1:7690/mcp' })
+  assert.deepEqual(mcp(h), { mcpServers: { tapas: TAPAS } })
+  assert.ok(!existsSync(agent(h, 'models.json')))
+
+  configure({ HOME: h, JAVO_AGENT_MODE: 'login' })
+  assert.deepEqual(mcp(h), { mcpServers: {} })
+})
+
 test('with no helper (javo local) no MCP server is added', () => {
   const h = home()
   configure({ ...platform(h), JAVO_AGENT_BASE_URL: 'https://model.example.org/v1', JAVO_AGENT_KEY: 'k' })

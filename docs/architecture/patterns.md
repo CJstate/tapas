@@ -105,7 +105,7 @@ The agent token janitor, `agenttoken.Broker.RunJanitor(ctx, first, every)`, take
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
 
 ### A coding agent's credentials live in the helper sidecar; the agent gets only local helper addresses; the helper drops incoming credentials, adds its own, forwards to fixed destinations, and logs method and path only
-`internal/agenthelper/agenthelper.go:1-11` (the package doc, which names the three routes), `:89-133` (`Handler` and `routeOf`: `/api/` and `/frames` to the gateway with the app token, `/model` to the model's base URL with the model key), `internal/controller/workspace/agenthelper.go:33-86` (`addAgentHelper`, which also sets `JAVO_FRAMES_URL` on the agent when `Inputs.Frames`)
+`internal/agenthelper/agenthelper.go:1-11` (the package doc, which names the routes), `Handler` and `routeOf` (`/api/` and `/mcp` to the gateway with the app token, `/model` to the model's base URL with the model key), `internal/controller/workspace/agenthelper.go:33-86` (`addAgentHelper`, which also sets `JAVO_MCP_URL` on the agent when the helper holds the API token)
 
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
 
@@ -129,7 +129,7 @@ The agent token janitor, `agenttoken.Broker.RunJanitor(ctx, first, every)`, take
 
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)
 
-### The gateway's internal host (`JAVO_API_URL`, where pods call it) serves `/api/` and `frames.Route` only; every other path there goes to the app proxy when apps have their own host
+### The gateway's internal host (`JAVO_API_URL`, where pods call it) serves `/api/` and `/mcp` only; every other path there goes to the app proxy when apps have their own host
 `internal/gateway/server.go:191-195`, `:507-529`
 
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-frames-integration-design.md)

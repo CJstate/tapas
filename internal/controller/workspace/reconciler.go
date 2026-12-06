@@ -116,7 +116,7 @@ type Reconciler struct {
 	NebiURL string
 	// Frames is whether the platform's Frames integration is on
 	// (wiring.FramesOn): agent apps whose template sets agentFrames then get
-	// JAVO_FRAMES_URL and the guide with the Frames part.
+	// the guide with the Frames part.
 	Frames bool
 	// SecretKeys opens the values of people's secrets, which apps get
 	// through a bundle of their own (in Secrets). Nil when the controller

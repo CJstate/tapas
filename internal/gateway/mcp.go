@@ -126,7 +126,7 @@ func newConnectorBroker(cfg Config) connectorBroker {
 	var fwd client.Forwarder = &client.Client{HTTP: connectorHTTP(cfg)}
 	// Frames' writes go through the broker as the built-in Frames
 	// connector, so they become plans and the connector policy checks them.
-	if fc, ok := framesConnector(cfg.Frames); ok && framesWrites(cfg) {
+	if fc, ok := framesConnector(cfg.Frames); ok && framesOn(cfg) {
 		conns = withFrames{base: cfg.Connectors, frames: fc}
 		tokens = framesTokens{base: cfg.ConnectorTokens, service: cfg.Frames.Service}
 		fwd = framesForwarder{base: fwd, frames: framesClient(fc, cfg.Frames.Timeout.Duration), url: fc.URL}

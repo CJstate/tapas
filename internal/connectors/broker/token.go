@@ -54,6 +54,9 @@ func (b *Broker) bearer(ctx context.Context, caller connectors.Caller, conn conn
 
 // notConnected tells the caller where to connect conn.
 func (b *Broker) notConnected(conn connectors.Connector) string {
+	if conn.NotConnected != "" {
+		return conn.NotConnected
+	}
 	return reasons.Msg(reasons.MsgConnectorNotConnected, conn.Name, strings.TrimRight(b.c.PublicURL, "/")+connectionsPath)
 }
 

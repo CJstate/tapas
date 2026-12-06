@@ -24,10 +24,11 @@ const (
 
 	// envAPISocket tells javo-api to call the API through the helper.
 	envAPISocket = "JAVO_API_SOCKET"
-	// envFramesURL is the helper's Frames route, for the agent's MCP config.
-	envFramesURL = "JAVO_FRAMES_URL"
-	// agentHelperFramesURL holds no credential: the helper adds the token.
-	agentHelperFramesURL = "http://" + agentHelperAddr + agenthelper.FramesPath
+	// envMCPURL is the helper's address of Tapas's MCP endpoint, for an
+	// agent's MCP config (Claude Code's; pi works it out itself).
+	envMCPURL = "JAVO_MCP_URL"
+	// agentHelperMCPURL holds no credential: the helper adds the token.
+	agentHelperMCPURL = "http://" + agentHelperAddr + agenthelper.MCPPath
 )
 
 // addAgentHelper keeps a coding agent's credentials (a template of
@@ -36,12 +37,13 @@ const (
 // or the owner's own key) move to a step that stays, running the platform's
 // image (runner), which adds them to the calls it forwards. The agent gets
 // JAVO_API_SOCKET, the helper's socket for javo-api, and the helper's local
-// address as its model's base URL; the real one goes to the helper. With
-// frames (Inputs.Frames) the agent also gets JAVO_FRAMES_URL, the helper's
-// Frames route; it is set only where the helper is added. It runs
+// address as its model's base URL; the real one goes to the helper. When the
+// helper holds the API token, the agent also gets JAVO_MCP_URL, the helper's
+// address of Tapas's MCP endpoint (its owner's connectors, Frames among
+// them); it is set only where the helper is added. It runs
 // after the steps that set those variables. An agent with neither
 // credential, and every other template, is left as it is.
-func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image, frames bool) {
+func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image) {
 	if t.Spec.Category != model.CategoryAgents {
 		return
 	}
@@ -67,8 +69,8 @@ func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image, f
 	if slices.ContainsFunc(moved, isBaseURL) {
 		app.SetEnv(workload.Env{Name: envAgentBaseURL, Value: agentHelperModelURL})
 	}
-	if frames {
-		app.SetEnv(workload.Env{Name: envFramesURL, Value: agentHelperFramesURL})
+	if slices.ContainsFunc(moved, func(e workload.Env) bool { return e.Name == envToken }) {
+		app.SetEnv(workload.Env{Name: envMCPURL, Value: agentHelperMCPURL})
 	}
 
 	s.Pull(runner.PullSecrets)

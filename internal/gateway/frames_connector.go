@@ -19,10 +19,12 @@ import (
 	"github.com/nebari-dev/javo/internal/gateway/agenttoken"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/httpx"
+	"github.com/nebari-dev/javo/internal/reasons"
 )
 
 // FramesConnectorSlug is the built-in Frames connector's short name: its
-// tools are frames__create_frame and frames__update_frame on /mcp, and a
+// tools are frames__list_frames, frames__get_frame, frames__create_frame and
+// frames__update_frame on /mcp, and a
 // connector policy rule matches it as input.where.connector == "frames".
 const FramesConnectorSlug = "frames"
 
@@ -31,10 +33,9 @@ const FramesConnectorSlug = "frames"
 const framesConnectorID = "builtin-frames"
 
 // framesConnector is Frames as a connector of the broker, from the frames
-// section. Only Frames' write tools are offered through it: each becomes a
-// plan the person approves in the browser, checked against the connector
-// policy. The read tools stay on the Frames endpoint (frames.Route), so they
-// are off here and an agent sees each Frames tool once.
+// section: the one way agents reach Frames. Its reads run at once; each
+// write becomes a plan the person approves in the browser. Every call is
+// checked against the connector policy.
 func framesConnector(f config.FramesCfg) (connectors.Connector, bool) {
 	endpoint, err := url.JoinPath(f.URL, "mcp")
 	if err != nil || f.URL == "" {
@@ -43,9 +44,10 @@ func framesConnector(f config.FramesCfg) (connectors.Connector, bool) {
 	return connectors.Connector{
 		ID: framesConnectorID, Slug: FramesConnectorSlug, Name: "Frames", URL: endpoint,
 		Enabled: true, AllowedGroups: []string{"*"}, Rev: "1",
+		NotConnected: reasons.Msg(reasons.MsgFramesSignInAgain),
 		ToolModes: map[string]connectors.ToolMode{
-			"list_frames":  connectors.ToolOff,
-			"get_frame":    connectors.ToolOff,
+			"list_frames":  connectors.ToolRead,
+			"get_frame":    connectors.ToolRead,
 			"create_frame": connectors.ToolWrite,
 			"update_frame": connectors.ToolWrite,
 		},

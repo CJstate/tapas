@@ -18,6 +18,11 @@ type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   code: string;
   language: string;
   showLineNumbers?: boolean;
+  /**
+   * Names the code for a screen reader and lets the keyboard scroll it, for
+   * a block that keeps a set height (the file viewer).
+   */
+  scrollLabel?: string;
 };
 
 type CodeBlockContextType = {
@@ -35,6 +40,7 @@ export const CodeBlock = ({
   code,
   language,
   showLineNumbers = false,
+  scrollLabel,
   className,
   children,
   ...props
@@ -64,7 +70,10 @@ export const CodeBlock = ({
         {...props}
       >
         <div className="relative">
-          <pre className="m-0 overflow-auto p-4 font-mono text-sm">
+          <pre
+            className="m-0 overflow-auto p-4 font-mono text-sm"
+            {...(scrollLabel ? { tabIndex: 0, role: "region", "aria-label": scrollLabel } : {})}
+          >
             <code>
               {shown.map((line, i) => (
                 <span className="block" key={i}>
@@ -93,6 +102,30 @@ export const CodeBlock = ({
     </CodeBlockContext.Provider>
   );
 };
+
+export type FileViewerProps = {
+  /** The file's name, shown over the code. */
+  name: string;
+  /** The whole path, shown on hover. */
+  path?: string;
+  code: string;
+  language: string;
+  className?: string;
+};
+
+/**
+ * A file in a reply: its name over its contents, colored, with line
+ * numbers. It keeps a set height (.file-viewer in pages.css); a longer file
+ * scrolls inside it.
+ */
+export const FileViewer = ({ name, path, code, language, className }: FileViewerProps) => (
+  <figure className={cn("file-viewer", className)}>
+    <figcaption className="file-viewer-name" title={path}>
+      {name}
+    </figcaption>
+    <CodeBlock code={code} language={language} showLineNumbers scrollLabel={`Contents of ${name}`} className="file-viewer-code" />
+  </figure>
+);
 
 export type CodeBlockCopyButtonProps = ComponentProps<typeof Button> & {
   onCopy?: () => void;

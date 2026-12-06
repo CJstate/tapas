@@ -2,10 +2,21 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { DynamicToolUIPart } from 'ai'
 import type { Plan } from '../../api'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderIn } from '../../test/api'
 import { me, plan } from '../../test/fixtures'
-import { ToolCall, actionName, followUpOf, markOf, toolOf } from './ToolCall'
+import { ToolNotice, ToolStep, actionName, followUpOf, markOf, toolOf } from './ToolCall'
+
+/** A tool call as a reply shows it: its line among the steps, and what it asks of the person under them. */
+function ToolCall({ part, streaming = false, onFollowUp }: { part: DynamicToolUIPart; streaming?: boolean; onFollowUp?: (text: string) => void }) {
+  return (
+    <>
+      <ToolStep part={part} streaming={streaming} />
+      <ToolNotice part={part} onFollowUp={onFollowUp} />
+    </>
+  )
+}
 
 afterEach(() => vi.useRealTimers())
 
@@ -85,7 +96,7 @@ describe('tool names', () => {
 describe('ToolCall', () => {
   it("names a connector's call by its service and action, and says it reads", async () => {
     mockApi({ 'GET /api/connectors': { body: { items: [notion] } } })
-    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-search')} output="3 pages" />)
+    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-search')} />)
     const header = await screen.findByRole('button', { name: /Notion: Search/ })
     expect(within(header).getByText('Reads')).toBeTruthy()
     expect(within(header).getByText(', done')).toBeTruthy()
@@ -93,15 +104,79 @@ describe('ToolCall', () => {
 
   it('finds the mode of a tool whose - pi wrote as _', async () => {
     mockApi({ 'GET /api/connectors': { body: { items: [notion] } } })
-    renderIn(<ToolCall part={part('mcp__tapas__notion__notion_search')} output="3 pages" />)
+    renderIn(<ToolCall part={part('mcp__tapas__notion__notion_search')} />)
     expect(within(await screen.findByRole('button', { name: /Notion: Search/ })).getByText('Reads')).toBeTruthy()
   })
 
   it("names pi's own tools as work steps, without asking for connectors", async () => {
     const calls = mockApi({})
-    renderIn(<ToolCall part={part('bash')} output="app.py" />)
+    renderIn(<ToolCall part={part('bash')} />)
     expect(await screen.findByRole('button', { name: /Ran a command/ })).toBeTruthy()
     expect(calls.count('GET', '/api/connectors')).toBe(0)
+  })
+
+  it('opens a step that wrote a file to the file, named and colored, not to raw input', async () => {
+    mockApi({})
+    renderIn(<ToolCall part={part('write', { input: { path: '/home/user/app.py', content: 'print("hi")\n' }, output: { content: [{ type: 'text', text: 'Wrote 12 bytes' }] } })} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Wrote app\.py/ }))
+    const code = await screen.findByRole('region', { name: 'Contents of app.py' })
+    expect(code.textContent).toContain('print("hi")')
+    expect(screen.queryByText('Input')).toBeNull()
+    expect(screen.queryByText(/"path"/)).toBeNull()
+  })
+
+  it('opens a step that read a file to what it read, and an edit to the text it put in', async () => {
+    mockApi({})
+    const { unmount } = renderIn(<ToolCall part={part('read', { input: { path: 'data/sales.csv' }, output: { content: [{ type: 'text', text: 'month,revenue' }] } })} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Read sales\.csv/ }))
+    expect((await screen.findByRole('region', { name: 'Contents of sales.csv' })).textContent).toContain('month,revenue')
+    unmount()
+    renderIn(<ToolCall part={part('edit', { input: { path: 'app.py', edits: [{ oldText: 'a', newText: 'x = 1' }, { oldText: 'b', newText: 'y = 2' }] } })} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Edited app\.py/ }))
+    const edit = await screen.findByRole('region', { name: 'Contents of app.py' })
+    expect(edit.textContent).toContain('x = 1')
+    expect(edit.textContent).toContain('y = 2')
+  })
+
+  it('opens a command to the command and its result', async () => {
+    mockApi({})
+    renderIn(<ToolCall part={part('bash', { input: { command: 'ls -la' }, output: { content: [{ type: 'text', text: 'app.py' }] } })} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Ran ls -la/ }))
+    expect(await screen.findByText('Command')).toBeTruthy()
+    expect(screen.getByText('Result')).toBeTruthy()
+  })
+
+  it('shows a running call open, with what pi writes as it comes in, and closes it once done', async () => {
+    mockApi({})
+    const writing = part('write', { state: 'input-streaming', input: { path: 'app.py', content: 'import os' }, output: undefined })
+    const written = part('write', { input: { path: 'app.py', content: 'import os' } })
+    function Reply() {
+      const [done, setDone] = useState(false)
+      return (
+        <>
+          <ToolCall part={done ? written : writing} streaming />
+          <button type="button" onClick={() => setDone(true)}>
+            finish
+          </button>
+        </>
+      )
+    }
+    const { container } = renderIn(<Reply />)
+    const head = await screen.findByRole('button', { name: /Writing app\.py\s*, running/ })
+    expect(head.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.work-live-stream')?.textContent).toContain('import os')
+    expect(screen.getByText('Writing code')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'finish' }))
+    const done = await screen.findByRole('button', { name: /Wrote app\.py\s*, done/ })
+    expect(done.getAttribute('aria-expanded')).toBe('false')
+    await waitFor(() => expect(container.querySelector('.work-live')).toBeNull())
+  })
+
+  it('says a call was stopped when its reply ended before it finished', async () => {
+    mockApi({})
+    renderIn(<ToolCall part={part('bash', { state: 'input-available', input: { command: 'sleep 60' }, output: undefined })} />)
+    const head = await screen.findByRole('button', { name: /Running sleep 60\s*, stopped/ })
+    expect(head.textContent).toContain('Stopped')
   })
 
   it('shows a change held for approval as the Approvals card, approves it there, and tells pi to go on', async () => {
@@ -112,7 +187,7 @@ describe('ToolCall', () => {
       'POST /api/plans/p4/approve': { body: held({ state: 'applied' }) },
     })
     const followUp = vi.fn()
-    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: approval })} output="{}" onFollowUp={followUp} />)
+    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: approval })} onFollowUp={followUp} />)
     const header = await screen.findByRole('button', { name: /Notion: Create pages/ })
     expect(within(header).getByText('Writes')).toBeTruthy()
     expect(within(header).getByText(', waiting for you')).toBeTruthy()
@@ -132,7 +207,7 @@ describe('ToolCall', () => {
       'GET /api/connectors': { body: { items: [notion] } },
       'GET /api/plans/p4': [{ body: held() }, { body: held({ state: 'rejected' }) }],
     })
-    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: approval })} output="{}" />)
+    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: approval })} />)
     const card = await screen.findByRole('article', { name: /run notion-create-pages in Notion/ })
     await act(() => vi.advanceTimersByTimeAsync(5_000))
     expect(await within(card).findByText('Already decided. You declined it. Nothing changed.')).toBeTruthy()
@@ -149,7 +224,7 @@ describe('ToolCall', () => {
       'GET /api/connectors': { body: { items: [notion] } },
       'GET /api/plans/p4': { body: held({ state: 'expired' }) },
     })
-    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: approval })} output="{}" />)
+    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: approval })} />)
     const card = await screen.findByRole('article', { name: /run notion-create-pages in Notion/ })
     expect(within(card).getByText(/^Expired\. Nothing changed\./)).toBeTruthy()
     expect(within(card).queryByRole('button', { name: 'Run notion-create-pages' })).toBeNull()
@@ -160,7 +235,7 @@ describe('ToolCall', () => {
     renderIn(
       <ToolCall
         part={part('mcp__tapas__notion__notion-duplicate-page', { state: 'output-error', output: undefined, errorText: denial.tapas.message, toolMetadata: denial })}
-        output={undefined}
+       
       />,
     )
     expect(within(await screen.findByRole('button', { name: /Notion: Duplicate page/ })).getByText(', blocked')).toBeTruthy()
@@ -172,7 +247,7 @@ describe('ToolCall', () => {
 
   it('shows a failed call as an error, not as blocked', async () => {
     mockApi({ 'GET /api/connectors': { body: { items: [notion] } } })
-    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-search', { state: 'output-error', output: undefined, errorText: 'The connector could not be reached.' })} output={undefined} />)
+    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-search', { state: 'output-error', output: undefined, errorText: 'The connector could not be reached.' })} />)
     expect(within(await screen.findByRole('button', { name: /Notion: Search/ })).getByText(', failed')).toBeTruthy()
     expect(screen.queryByRole('status', { name: "Blocked by the platform's policy" })).toBeNull()
   })

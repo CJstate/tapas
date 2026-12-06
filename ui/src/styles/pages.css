@@ -716,10 +716,8 @@ p.sub.con-setup{margin:0 0 16px}
 }
 .composer-chip[data-popup-open]{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
 .composer-send{width:32px;height:32px;border-radius:var(--radius-full)}
-/* A tool call in a reply, with the approval card or policy notice under it. */
+/* What a tool call asks of the person, in the reply: the approval card or the policy notice. */
 .chat-tool{display:grid;gap:8px;margin-bottom:16px}
-.chat-tool>[data-slot=collapsible],.chat-tool>.not-prose{margin-bottom:0}
-.chat-tool-mode{padding:0 6px;border-radius:var(--radius-xs);background:var(--idle-soft);color:var(--text-2);font-size:var(--fs-3xs);font-weight:500;line-height:18px}
 .chat-approval{max-width:none}
 .composer-send:disabled{background:var(--border);color:var(--surface);opacity:1}
 /* Files going with the message, above the text. */
@@ -741,42 +739,49 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-suggestion .tone-amber{color:var(--tone-amber)}
 .chat-suggestion .tone-green{color:var(--tone-green)}
 .chat-suggestion .tone-navy{color:var(--tone-navy)}
-/* A reply's thought process: a filled check (the Hub mark spinning while pi thinks), "Thought for 4s" and a chevron; a click shows the reasoning. */
-.reasoning-trigger{display:inline-flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:var(--text-2);font:inherit;font-size:var(--fs-xs);font-weight:500;line-height:20px;cursor:pointer;border-radius:var(--radius-sm)}
-.reasoning-trigger:hover{color:var(--text)}
-.reasoning-trigger p{margin:0}
-.reasoning-status{width:16px;height:16px;flex:none}
-.reasoning-chevron{width:14px;height:14px;color:var(--text-3);transition:transform var(--duration-base) var(--ease-standard)}
-.reasoning-chevron.open{transform:rotate(180deg)}
-@media (prefers-reduced-motion:reduce){.reasoning-chevron{transition:none}}
-.reasoning-content{color:var(--text-2);font-size:var(--fs-xs);line-height:20px}
-/* Long lines in the reasoning and in a step's input and result wrap, so nothing hides past the card's edge. */
-.reasoning-content,.work-step-body{overflow-wrap:anywhere}
-.reasoning-content pre,.reasoning-content pre code,.work-step-body pre,.work-step-body pre code{white-space:pre-wrap;overflow-wrap:anywhere}
-.reasoning-content>div{margin-top:10px;padding-left:16px;margin-left:7px;border-left:1px solid var(--border)}
-/* Work steps: a done step is one quiet row (check, what pi did, "Show code"); a running one a brand-tinted card with the call's input on the right. */
-.work-step{width:100%;border-radius:var(--radius-xl);background:var(--surface);overflow:hidden}
-.work-step:has(>[data-phase=working]){background:var(--accent-soft)}
-.work-step-head{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:12px 16px;border:0;background:none;color:var(--text-body);font:inherit;text-align:left;cursor:pointer;border-radius:inherit}
-.work-step-head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.work-step-icon{width:16px;height:16px;flex:none;color:var(--text-2)}
-.work-step-icon.error{color:var(--err)}
-.work-step-icon.waiting{color:var(--warn)}
-.work-step-title{flex:1;min-width:0;font-size:var(--fs-xs);line-height:20px;overflow-wrap:anywhere}
-.work-step-toggle{flex:none;font-size:var(--fs-2xs);font-weight:500;line-height:18px;color:var(--text-2)}
-.work-step-toggle .when-open,.work-step-head[data-panel-open] .work-step-toggle .when-closed{display:none}
-.work-step-head[data-panel-open] .work-step-toggle .when-open{display:inline}
-.work-step-head[data-phase=working]{align-items:stretch;gap:16px;min-height:120px;max-height:160px;padding:0;overflow:hidden}
-.work-step-summary{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:6px;padding:20px 4px 20px 20px}
-.work-step-narration{font-size:var(--fs-sm);font-weight:600;line-height:20px;color:var(--text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.work-step-caption{font-size:var(--fs-3xs);line-height:16px;color:var(--accent-text)}
-/* The input under way, fading out at its foot. */
-.work-step-code{flex:1;min-width:0;padding:16px 16px 0 8px;font-family:var(--font-mono);font-size:var(--fs-2xs);line-height:20px;color:var(--text-3);white-space:pre;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 55%,transparent);mask-image:linear-gradient(to bottom,#000 55%,transparent)}
-@media (max-width:600px){.work-step-code{display:none}}
-.work-step-body{color:var(--text)}
-.work-step-part{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:0 16px 12px}
+/* The work behind a reply: one header ("Working…", then what was done) over its steps. Closed, it is one quiet line. */
+.work{margin-bottom:12px}
+.work-head{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:0;border:0;background:none;color:var(--text-2);font:inherit;font-size:var(--fs-xs);font-weight:500;line-height:20px;text-align:left;cursor:pointer;border-radius:var(--radius-sm)}
+.work-head:hover{color:var(--text)}
+.work-head:focus-visible,.work-step-head:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.work-mark{width:16px;height:16px;flex:none}
+.work-chevron,.work-step-chevron{width:14px;height:14px;flex:none;color:var(--text-3);transition:transform var(--duration-base) var(--ease-standard)}
+.work-head[data-panel-open] .work-chevron,.work-step-head[data-panel-open] .work-step-chevron{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){.work-chevron,.work-step-chevron{transition:none}}
+/* The steps hang off a rule under the mark. */
+.work-steps{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:8px 0 4px 7px;padding-left:16px;border-left:1px solid var(--border)}
+/* A step: one line that says what pi did; a click opens its detail. */
+.work-step{min-width:0}
+.work-step-head{display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:24px;padding:2px 0;border:0;background:none;color:var(--text-2);font:inherit;font-size:var(--fs-xs);line-height:20px;text-align:left;cursor:pointer;border-radius:var(--radius-sm)}
+.work-step-head:hover,.work-step-head[data-running]{color:var(--text)}
+.work-step-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.work-step-mode,.work-step-state{flex:none;font-size:var(--fs-2xs);line-height:18px;color:var(--text-3)}
+.work-step-state.error{color:var(--err)}
+.work-step-state.warn{color:var(--warn)}
+.work-step-body{color:var(--text);overflow-wrap:anywhere}
+.work-step-body pre,.work-step-body pre code{white-space:pre-wrap;overflow-wrap:anywhere}
+.work-step-part{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:6px 0}
 .work-step-label{margin:0;font-size:var(--fs-3xs);font-weight:500;line-height:16px;color:var(--text-2)}
 .work-step-error{color:var(--err)}
+.work-step-thought{padding:4px 0 6px;color:var(--text-2);font-size:var(--fs-xs);line-height:20px}
+/* The live box of a running step: what pi is doing on the left, what it writes on the right as it comes in. It keeps its height; the writing follows its newest line and fades at the edge. */
+.work-live{display:flex;align-items:stretch;gap:16px;height:120px;margin:6px 0;border-radius:var(--radius-xl);background:var(--accent-soft);overflow:hidden}
+.work-live-summary{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between;gap:6px;padding:20px 4px 20px 20px}
+.work-live-title{font-size:var(--fs-sm);font-weight:600;line-height:20px;color:var(--text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.work-live-caption{font-size:var(--fs-3xs);line-height:16px;color:var(--accent-text)}
+.work-live-stream{flex:1.2;min-width:0;margin:16px 16px 0 8px;font-size:var(--fs-2xs);line-height:20px;color:var(--text-3);overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 55%,transparent);mask-image:linear-gradient(to bottom,#000 55%,transparent)}
+.work-live-stream.code{font-family:var(--font-mono);white-space:pre}
+.work-live-stream.prose{white-space:pre-wrap;overflow-wrap:anywhere}
+/* Following the newest line: the older lines fade out at the top instead. */
+.work-live-stream[data-over=true]{margin:0 16px 12px 8px;-webkit-mask-image:linear-gradient(to top,#000 55%,transparent);mask-image:linear-gradient(to top,#000 55%,transparent)}
+@media (max-width:600px){.work-live{flex-direction:column;gap:0;height:160px}.work-live-summary{flex:none;padding:14px 16px 6px;gap:2px}.work-live-stream,.work-live-stream[data-over=true]{flex:1;margin:0 16px 10px}}
+/* A file a step read or wrote: its name over its contents, at a set height; a longer file scrolls inside. */
+.file-viewer{margin:0;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);overflow:hidden}
+.file-viewer-name{padding:6px 12px;border-bottom:1px solid var(--border);font-family:var(--font-mono);font-size:var(--fs-2xs);line-height:18px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-viewer-code{border:0;border-radius:0}
+.work-step-body .file-viewer-code pre{max-height:320px;padding:12px;font-size:var(--fs-2xs);line-height:20px;white-space:pre;overflow-wrap:normal}
+.work-step-body .file-viewer-code pre code{white-space:pre;overflow-wrap:normal}
+.file-viewer-code pre:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 /* The user's message: its paragraph sits in the bubble's padding, with no margin of its own. */
 .chat-log .is-user p{margin:0}
 /* Under a finished reply: small text actions. */

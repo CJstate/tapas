@@ -1,7 +1,9 @@
-import type { DynamicToolUIPart, ToolUIPart } from 'ai'
+import type { DynamicToolUIPart } from 'ai'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import type { Plan } from '../../api'
-import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/components/ai-elements/tool'
+import { FileViewer } from '@/components/ai-elements/code-block'
+import { Step, StepContent, StepHeader, StepLive, ToolInput, ToolOutput } from '@/components/ai-elements/step'
 import { Banner } from '../../components/Banner'
 import { ConnectorLogo } from '../../components/KindLogo'
 import { problemText } from '../../lib/http'
@@ -9,7 +11,8 @@ import { useMyConnectors } from '../../lib/queries'
 import { usePlan } from '../ai/ai'
 import { ApprovalCard } from '../approvals/ApprovalCard'
 import { useToast } from '../approvals/parts'
-import { stepTitle } from './steps'
+import { languageOf } from '../files/fileKind'
+import { STATE_SAID, STATE_SHOWN, type StepFile, type StepState, stepCaption, stepFile, stepTitle } from './steps'
 
 /** The start of the name pi gives a tool of Tapas's MCP endpoint (pi-setup.mjs names the server tapas). */
 const TAPAS = 'mcp__tapas__'
@@ -74,50 +77,111 @@ export function followUpOf(p: Plan, tool: string, service: string): string | und
   }
 }
 
-/**
- * A tool call in a reply. A connector's call says which service it reaches
- * and whether it reads or writes. A change held for approval shows the same
- * card the Approvals page does, to decide here. A call the policy denied
- * says why, apart from calls that failed.
- */
-export function ToolCall({ part, output, onFollowUp }: { part: DynamicToolUIPart; output: unknown; onFollowUp?: (text: string) => void }) {
+/** A tool call's result as pi gave it to the model: its text blocks, else the whole value. */
+export function outputOf(p: DynamicToolUIPart): unknown {
+  if (p.state !== 'output-available') return undefined
+  const content = (p.output as { content?: { type?: string; text?: string }[] } | undefined)?.content
+  if (Array.isArray(content)) {
+    const text = content.flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n')
+    if (text) return text
+  }
+  return p.output
+}
+
+/** What a tool call is and where it stands: its service, its mark, and the plan a held change waits on. */
+function useToolCall(part: DynamicToolUIPart) {
   const mark = markOf(part)
   const t = toolOf(part.toolName)
   const connectors = useMyConnectors({ enabled: t.connector !== undefined }).data
   const conn = t.connector !== undefined ? connectors?.find((c) => c.slug === t.connector) : undefined
   const mode = conn?.tools?.find((x) => sameTool(x.name, `${t.connector}__${t.tool}`))?.mode ?? (mark?.kind === 'approval' && t.connector ? 'write' : undefined)
   const plan = usePlan(mark?.kind === 'approval' ? mark.planId : '', { watch: true })
+  return { mark, t, conn, mode, plan, service: conn?.name ?? t.connector }
+}
+
+/** What a running call writes, for the live box: the file's text, the command, else its input. */
+function liveOf(part: DynamicToolUIPart, file: StepFile | undefined): { text: string; language: string } {
+  if (file) return { text: file.contents, language: languageOf(file.name) }
+  const command = (part.input as { command?: unknown } | undefined)?.command
+  if (part.toolName === 'bash' && typeof command === 'string') return { text: command, language: 'shell' }
+  return { text: part.input === undefined ? '' : JSON.stringify(part.input, null, 2), language: 'json' }
+}
+
+/**
+ * A tool call as one line of a reply's steps. A connector's call says which
+ * service it reaches and whether it reads or writes. Open, a running call
+ * shows what pi writes as it comes in; a finished one shows the file it
+ * read or wrote, or what went in and what came out.
+ */
+export function ToolStep({ part, streaming }: { part: DynamicToolUIPart; streaming: boolean }) {
+  const { mark, t, conn, mode, plan, service } = useToolCall(part)
+  const [picked, setPicked] = useState<boolean>()
+
+  const unfinished = part.state === 'input-streaming' || part.state === 'input-available'
+  const running = streaming && unfinished
+  let state: StepState = running ? 'running' : unfinished ? 'stopped' : part.state === 'output-error' ? 'failed' : 'done'
+  if (mark?.kind === 'denied') state = 'blocked'
+  else if (mark?.kind === 'approval') state = !plan.data || plan.data.state === 'pending' ? 'waiting' : 'done'
 
   const action = actionName(t.tool, t.connector)
-  const service = conn?.name ?? t.connector
-  const running = part.state === 'input-streaming' || part.state === 'input-available'
-  const title = !t.tapas ? stepTitle(part.toolName, part.input, running) : service ? `${service}: ${action}` : `Tapas: ${action}`
-  let state: ToolUIPart['state'] = part.state
-  if (mark?.kind === 'denied') state = 'output-denied'
-  else if (mark?.kind === 'approval') state = !plan.data || plan.data.state === 'pending' ? 'approval-requested' : 'approval-responded'
+  const title = !t.tapas ? stepTitle(part.toolName, part.input, unfinished) : service ? `${service}: ${action}` : `Tapas: ${action}`
+  const reads = mode && (mode === 'write' ? 'Writes' : 'Reads')
+  const output = outputOf(part)
+  const file = t.tapas ? undefined : stepFile(part.toolName, part.input, output)
+  const error = part.state === 'output-error' ? part.errorText : undefined
+  const command = (part.input as { command?: unknown } | undefined)?.command
 
   return (
+    <Step open={picked ?? running} onOpenChange={setPicked}>
+      <StepHeader
+        title={title}
+        running={running}
+        said={STATE_SAID[state]}
+        shown={STATE_SHOWN[state]}
+        tone={state === 'failed' ? 'error' : state === 'stopped' ? 'quiet' : 'warn'}
+        icon={conn ? <ConnectorLogo catalogId={conn.catalogId} inline /> : undefined}
+        extra={reads && <span className="work-step-mode">{reads}</span>}
+      />
+      <StepContent>
+        {running ? (
+          <StepLive title={title} caption={t.tapas ? [reads, service ?? 'Tapas'].filter(Boolean).join(' · ') : stepCaption(part.toolName)} {...liveOf(part, file)} />
+        ) : file ? (
+          <div className="work-step-part">
+            <FileViewer name={file.name} path={file.path} code={file.contents} language={languageOf(file.name)} />
+          </div>
+        ) : (
+          <>
+            {part.toolName === 'bash' && typeof command === 'string' ? (
+              <ToolInput input={part.input} label="Command" code={{ text: command, language: 'shell' }} />
+            ) : (
+              <ToolInput input={part.input} />
+            )}
+            <ToolOutput output={output} errorText={error} />
+          </>
+        )}
+        {file && error && <ToolOutput output={undefined} errorText={error} />}
+      </StepContent>
+    </Step>
+  )
+}
+
+/**
+ * What a tool call asks of the person, shown at the end of the reply and
+ * not folded away with the steps: a change held for approval
+ * as the card the Approvals page shows, to decide here, or why the policy
+ * denied the call. Nothing for any other call.
+ */
+export function ToolNotice({ part, onFollowUp }: { part: DynamicToolUIPart; onFollowUp?: (text: string) => void }) {
+  const { mark, t, plan, service } = useToolCall(part)
+  if (!mark) return null
+  return (
     <div className="chat-tool">
-      <Tool>
-        <ToolHeader
-          title={title}
-          name={part.toolName}
-          state={state}
-          input={part.input}
-          icon={conn ? <ConnectorLogo catalogId={conn.catalogId} inline /> : undefined}
-          extra={mode && <span className="chat-tool-mode">{mode === 'write' ? 'Writes' : 'Reads'}</span>}
-        />
-        <ToolContent>
-          <ToolInput input={part.input} />
-          <ToolOutput output={output} errorText={part.state === 'output-error' ? part.errorText : undefined} />
-        </ToolContent>
-      </Tool>
-      {mark?.kind === 'denied' && (
+      {mark.kind === 'denied' && (
         <Banner tone="warn" title="Blocked by the platform's policy">
           {reasonOf(mark.message)} Asking again will not help. Change the request, or ask an admin about the policy.
         </Banner>
       )}
-      {mark?.kind === 'approval' && (
+      {mark.kind === 'approval' && (
         <Approval
           id={mark.planId}
           plan={plan}

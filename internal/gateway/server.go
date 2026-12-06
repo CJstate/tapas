@@ -373,7 +373,7 @@ func NewServer(cfg Config) *Server {
 		Plans: cfg.Plans, AI: cfg.AI, AIFeatures: cfg.AIFeatures, AIIncludeOwners: cfg.AIIncludeOwners,
 		People: cfg.People, Sharing: cfg.Sharing, StaleAfter: cfg.StaleAfter,
 		Streams: logStreams, ThumbnailDecodes: limits.ThumbnailDecodes, Agent: cfg.Agent,
-		ExtraActions: connectorActions(cb, cfg.Roles),
+		ExtraActions: connectorActions(cb, cfg.Roles, agentTokensOf(cfg)),
 	})
 	ws.Register(api)
 	(&secrets.API{DB: cfg.Store, Roles: cfg.Roles}).Register(api)
@@ -444,7 +444,7 @@ func NewServer(cfg Config) *Server {
 	if cfg.Frames.Enabled {
 		// cfg.AgentTokens is nil only in a config Validate refuses; a nil
 		// broker answers ErrOff, which the agent reads as Frames being off.
-		mountFrames(mux, a, cfg.AgentTokens, cfg.Frames)
+		mountFrames(mux, a, cfg.AgentTokens, cfg.Frames, framesWrites(cfg))
 	}
 	if !cfg.DeviceLoginOff {
 		mux.Handle("GET "+llmsRoute, noSniff(a.WithOrigin(llmsHandler(cfg.MCP.PublicURL))))
@@ -712,4 +712,20 @@ func (b *deadlineBody) Read(p []byte) (int, error) {
 		b.once.Do(b.done)
 	}
 	return n, err
+}
+
+// framesWrites reports whether Frames' writes go through the connector
+// broker as the built-in Frames connector: Frames, the MCP endpoint,
+// connectors and agent tokens are all on.
+func framesWrites(cfg Config) bool {
+	return cfg.Frames.Enabled && cfg.MCP.Enabled && cfg.Connectors != nil && cfg.AgentTokens != nil
+}
+
+// agentTokensOf is cfg's agent token broker as an interface: nil, not a
+// typed nil, while agent tokens are off.
+func agentTokensOf(cfg Config) serviceTokens {
+	if cfg.AgentTokens == nil {
+		return nil
+	}
+	return cfg.AgentTokens
 }

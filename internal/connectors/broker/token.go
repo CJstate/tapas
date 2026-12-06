@@ -25,6 +25,13 @@ func (b *Broker) token(ctx context.Context, c *call) *sdk.CallToolResult {
 	return nil
 }
 
+// CallerTokens is a token source that needs the whole caller, not only the
+// person: a built-in connector whose bearer depends on the agent asking,
+// such as Frames, which only an agent with the Frames cap may reach.
+type CallerTokens interface {
+	TokenFor(ctx context.Context, c connectors.Connector, caller connectors.Caller) (string, error)
+}
+
 // bearer is the bearer for caller's calls to conn, from the caller's own
 // connection; ErrNotConnected without a token source, a person or a
 // connection.
@@ -32,7 +39,13 @@ func (b *Broker) bearer(ctx context.Context, caller connectors.Caller, conn conn
 	if b.c.Tokens == nil || caller.Principal.ID == "" {
 		return "", connectors.ErrNotConnected
 	}
-	bearer, err := b.c.Tokens.Token(ctx, conn, caller.Principal.ID)
+	var bearer string
+	var err error
+	if ct, ok := b.c.Tokens.(CallerTokens); ok {
+		bearer, err = ct.TokenFor(ctx, conn, caller)
+	} else {
+		bearer, err = b.c.Tokens.Token(ctx, conn, caller.Principal.ID)
+	}
 	if err != nil && !errors.Is(err, connectors.ErrNotConnected) {
 		slog.Error("open a connector's token", "connector", conn.Slug, "err", err)
 	}

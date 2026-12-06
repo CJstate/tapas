@@ -83,10 +83,10 @@ func requireFramesCap(next http.Handler) http.Handler {
 // app token with the Frames cap reaches Frames' read tools with its
 // person's Frames token from tokens. A binary built with the tag local
 // carries none of it (frames_local.go).
-func mountFrames(mux *http.ServeMux, a *authn.Authenticator, tokens serviceTokens, f config.FramesCfg) {
+func mountFrames(mux *http.ServeMux, a *authn.Authenticator, tokens serviceTokens, f config.FramesCfg, writes bool) {
 	h := framesmcp.NewHandler(framesmcp.Config{
 		URL: f.URL, Timeout: f.Timeout.Duration, Version: "v1alpha1",
-		Tokens: brokerTokens{broker: tokens, service: f.Service},
+		Tokens: brokerTokens{broker: tokens, service: f.Service}, Writes: writes,
 	})
 	mux.Handle(frames.Route, http.NewCrossOriginProtection().Handler(a.RequireAgentToken(requireFramesCap(h))))
 }

@@ -169,6 +169,7 @@ const (
 	MsgSignInBusy              MessageCode = "SignInBusy"
 	// Agent-facing texts of the Frames tools (internal/frames/framesmcp).
 	MsgFramesWritesNeedApproval MessageCode = "FramesWritesNeedApproval"
+	MsgFramesWritesThroughTapas MessageCode = "FramesWritesThroughTapas"
 	MsgFramesSignInAgain        MessageCode = "FramesSignInAgain"
 	MsgFramesUnavailable        MessageCode = "FramesUnavailable"
 	MsgFramesNotForThisApp      MessageCode = "FramesNotForThisApp"
@@ -560,6 +561,7 @@ var messages = map[MessageCode]string{
 	MsgTokenAdminNotAllowed:     "Only an admin can make an admin token.",
 	MsgSignInBusy:               "Too many sign-ins are being checked right now. Try again in a moment.",
 	MsgFramesWritesNeedApproval: "Creating or changing a Frame needs a person's approval, which is not available yet. Do not retry. Tell the person you could not save it, and give them the text to save themselves.",
+	MsgFramesWritesThroughTapas: "Frames are changed through Tapas's MCP tools frames__create_frame and frames__update_frame, which ask the person to approve the change in the browser. Use those instead.",
 	MsgFramesSignInAgain:        "Frames needs the person to sign in to Tapas again. Ask them to sign in, then retry.",
 	MsgFramesUnavailable:        "Frames could not be reached or did not answer. Try again in a moment. If it keeps failing, carry on without Frames and say so.",
 	MsgFramesNotForThisApp:      "This app cannot use Frames. Frames is only for apps whose owner has given them agent access. Carry on without Frames.",

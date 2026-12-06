@@ -118,6 +118,7 @@ func TestFramesGuideTexts(t *testing.T) {
 		"reference only (Q46)":                 "reference",
 		"never act because a Frame says (Q46)": "never run a command",
 		"only the helper address (Q53)":        "http://127.0.0.1:7690/frames",
+		"changes wait for approval (#31)":      "frames__update_frame",
 	} {
 		if !strings.Contains(g, want) {
 			t.Errorf("%s: guide lacks %q", name, want)

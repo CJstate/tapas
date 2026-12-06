@@ -22,8 +22,18 @@ type Caller struct {
 	Agent string
 	// AgentApp is true when the token's app is a coding agent.
 	AgentApp bool
+	// Frames is true when the token's app may read Frames (its template
+	// sets agentFrames); only such an agent reaches the built-in Frames
+	// connector.
+	Frames bool
 	// Client is what the MCP client calls itself; display only.
 	Client string
+	// ServiceToken gives the caller's person's token for one of the agent
+	// token broker's services (agentTokens.services), built from the
+	// request the caller was authenticated by: the agent's own token, or
+	// the person's browser session as they apply an approved plan. nil when
+	// agent tokens are off.
+	ServiceToken func(ctx context.Context, service string) (string, error)
 	// Propose stores p as a plan for this caller through POST /api/plans,
 	// with the caller's own credentials, so the scope, owner and pending
 	// cap checks of any proposal apply. A refusal by that route is a

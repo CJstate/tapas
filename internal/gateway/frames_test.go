@@ -514,7 +514,7 @@ func anyScopeMount(t *testing.T, f *framesFixture, broker *stubBroker, service s
 		Agents: apps.AgentTokens(f.Db, ctrljobs.PeopleAccess{People: f.People, Roles: roles}, apps.TrustPolicy{Config: true, DB: f.Db}, time.Now),
 	}
 	mux := http.NewServeMux()
-	gateway.MountFrames(mux, a, broker, config.FramesCfg{Enabled: true, URL: f.fake.URL, Timeout: metav1.Duration{Duration: 5 * time.Second}, Service: service})
+	gateway.MountFrames(mux, a, broker, config.FramesCfg{Enabled: true, URL: f.fake.URL, Timeout: metav1.Duration{Duration: 5 * time.Second}, Service: service}, false)
 	s := httptest.NewServer(mux)
 	t.Cleanup(s.Close)
 	return s.URL

@@ -32,6 +32,10 @@ type Config struct {
 	Tokens  frames.TokenSource
 	HTTP    *http.Client // nil: http.DefaultTransport
 	Version string
+	// Writes is true when Frames' writes go through Tapas's MCP endpoint
+	// as frames__create_frame and frames__update_frame, which ask the person
+	// to approve: a write tool called here is pointed there.
+	Writes bool
 }
 
 // maxAnswer is the most bytes of one Frames answer a call keeps; past it the
@@ -74,21 +78,27 @@ func NewHandler(c Config) http.Handler {
 	for _, t := range tools {
 		server.AddTool(t, c.forward)
 	}
-	server.AddReceivingMiddleware(refuseWrites)
+	refusal := reasons.Msg(reasons.MsgFramesWritesNeedApproval)
+	if c.Writes {
+		refusal = reasons.Msg(reasons.MsgFramesWritesThroughTapas)
+	}
+	server.AddReceivingMiddleware(refuseWrites(refusal))
 	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server },
 		&sdk.StreamableHTTPOptions{Stateless: true})
 }
 
-// refuseWrites answers a call to one of Frames' write tools with the approval
-// text, before any tool handler runs, so Frames is never called (Q7).
-func refuseWrites(next sdk.MethodHandler) sdk.MethodHandler {
-	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
-		if method == "tools/call" {
-			if p, ok := req.GetParams().(*sdk.CallToolParamsRaw); ok && slices.Contains(frames.Refused, p.Name) {
-				return errorResult(reasons.Msg(reasons.MsgFramesWritesNeedApproval)), nil
+// refuseWrites answers a call to one of Frames' write tools with text,
+// before any tool handler runs, so Frames is never called from here (Q7).
+func refuseWrites(text string) sdk.Middleware {
+	return func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			if method == "tools/call" {
+				if p, ok := req.GetParams().(*sdk.CallToolParamsRaw); ok && slices.Contains(frames.Refused, p.Name) {
+					return errorResult(text), nil
+				}
 			}
+			return next(ctx, method, req)
 		}
-		return next(ctx, method, req)
 	}
 }
 

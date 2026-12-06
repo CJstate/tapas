@@ -290,6 +290,16 @@ func TestAgentRequestWithoutTheMiddlewareIsNoAgent(t *testing.T) {
 	}
 }
 
+// Without a browser session there is no one to apply an approval for:
+// ApprovalRequest builds nothing.
+func TestApprovalRequestWithoutASessionIsNoSession(t *testing.T) {
+	t.Parallel()
+	req, err := authn.ApprovalRequest(context.Background(), "frames")
+	if !errors.Is(err, authn.ErrNoSession) || req != (agenttoken.Request{}) {
+		t.Fatalf("got %+v, %v; want ErrNoSession and nothing built", req, err)
+	}
+}
+
 // fixtureGroupsMaxAge is api.tokens.groupsMaxAge in the agent request
 // fixture, for the gateway and for outsideAuthenticator alike.
 const fixtureGroupsMaxAge = 30 * 24 * time.Hour

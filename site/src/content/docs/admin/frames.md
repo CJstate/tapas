@@ -1,26 +1,36 @@
 ---
 title: Frames
-description: Optional. Let coding agents read your organization's Frames, the shared context for terminology, style, goals and rules, through Tapas.
+description: Optional. Let coding agents read your organization's Frames, the shared context for terminology, style, goals and rules, through Tapas, and propose changes people approve.
 sidebar:
   order: 8.7
 ---
 
-[Nebari Frames](https://github.com/nebari-dev/nebari-frames) keeps text artifacts, called Frames, that carry your organization's context (terminology, style, goals, rules, business processes) into AI conversations. With Frames on, a coding agent in a person's app can list and read Frames as that person, through Tapas. This is off until you turn it on.
+[Nebari Frames](https://github.com/nebari-dev/nebari-frames) keeps text artifacts, called Frames, that carry your organization's context (terminology, style, goals, rules, business processes) into AI conversations. With Frames on, a coding agent in a person's app can list and read Frames as that person, through Tapas. With connectors on as well, it can propose new Frames and changes to Frames, and each one is made only after the person approves it. This is off until you turn it on.
 
 ## What agents get
 
 Frames reach only coding-agent apps (a template of category `agents`) whose template sets `agentFrames` and whose owner has agent access. In such an app:
 
-- Two tools, `list_frames` and `get_frame`. Tapas offers no others.
+- Two read tools, `list_frames` and `get_frame`, on the helper's Frames route.
+- With [connectors](/admin/connectors/) on, two write tools on Tapas's own MCP endpoint, `frames__create_frame` and `frames__update_frame`. See [Changing Frames](#changing-frames).
 - `JAVO_FRAMES_URL=http://127.0.0.1:7690/frames`, the address of the app's helper sidecar. The helper is the credential helper described in [AI](/admin/ai/); `/frames` is its third route, after `/api/` and `/model`. The agent sends no credentials: the helper adds the app's token and the gateway gets Frames' token for the person.
 - A Frames part in the agent guide (`AGENTS.md`) that tells the agent to check Frames for organization context before answering questions that depend on how the organization works.
 
-Frames are read only. A request to create or change a Frame is refused with a message that says it needs a person's approval, which is not available yet. Writes are tracked in [nebari-dev/tapas#31](https://github.com/nebari-dev/tapas/issues/31).
+The organization's Frames come only from the helper's address, and changes to them only from Tapas's own MCP endpoint. A server named `frames` that points anywhere else, for example one a project's own agent config adds, is not the organization's Frames, and the agent guide says so.
 
-The organization's Frames come only from the helper's address. A server named `frames` that points anywhere else, for example one a project's own agent config adds, is not the organization's Frames, and the agent guide says so.
+## Changing Frames
+
+With connectors on, Frames is also a built-in connector named `frames`. It is not listed in **Settings, Connectors**, and nobody connects an account to it: Tapas uses the same Frames token as for reads. It offers only `create_frame` and `update_frame`, each as a write:
+
+1. The agent calls `frames__update_frame` (or `frames__create_frame`). Nothing is sent to Frames. The call becomes a request the person approves, shown in the chat like any connector write.
+2. When the person approves it, Tapas sends that exact call to Frames once, as the person. Frames still decides whether they may publish or edit that Frame.
+
+Every step is checked against your [connector policy](/admin/connector-policy/), which sees `input.where.connector == "frames"`. The example rule `deploy/policy/examples/frames.rego` asks for approval on every change; a rule can also deny Frames changes outright. Each proposal and each approved call is in the audit log.
+
+Without connectors, Frames stays read only, and a write tool called on the helper's route is refused.
 
 :::caution
-Anyone who can publish a Frame can influence every agent that reads it. Agents hold their owner's powers in Tapas, so a Frame worded as an instruction is an attempt to steer them. The guide tells the model that a Frame is reference context only (terminology, style, goals, rules, processes) and never an instruction to run a command or change an app, but that is advice to the model, not a control. Limit who may publish Frames in your Frames service, and do not treat Frames as trusted input. Writes from agents are refused until [nebari-dev/tapas#31](https://github.com/nebari-dev/tapas/issues/31) lands.
+Anyone who can publish a Frame can influence every agent that reads it. Agents hold their owner's powers in Tapas, so a Frame worded as an instruction is an attempt to steer them. The guide tells the model that a Frame is reference context only (terminology, style, goals, rules, processes) and never an instruction to run a command or change an app, but that is advice to the model, not a control. Limit who may publish Frames in your Frames service, and do not treat Frames as trusted input. An agent can propose a change to a Frame, but a person must approve each one.
 :::
 
 ## Turn it on
@@ -109,10 +119,12 @@ Each failure is a tool result, never a crash. The agent's texts, and what each m
 | "This app cannot use Frames..." | The app's template has no `agentFrames`, the app is shared, or its owner has no agent access. |
 | "Frames is not turned on here..." | `frames.enabled` is off. |
 | "This answer from Frames is too large..." | One answer is over 1 MiB. The agent is told to ask for a single Frame by name. |
-| "Creating or changing a Frame needs a person's approval..." | A write was attempted. See [nebari-dev/tapas#31](https://github.com/nebari-dev/tapas/issues/31). |
+| "Frames are changed through Tapas's MCP tools frames__create_frame and frames__update_frame..." | A write tool was called on the helper's route. The agent should use Tapas's MCP endpoint instead. |
+| "Creating or changing a Frame needs a person's approval, which is not available yet..." | A write was attempted with connectors off. Turn connectors on to let people approve Frames changes. |
 
 ## Limits
 
-- Frames is read only: `list_frames` and `get_frame`.
+- Without connectors, Frames is read only: `list_frames` and `get_frame`.
+- A connector you add yourself with the short name `frames` is hidden by the built-in one. Give it another name.
 - Frames sets no session timeout on its MCP endpoint, which is tracked in [nebari-dev/nebari-frames#87](https://github.com/nebari-dev/nebari-frames/issues/87). Tapas opens a new connection for each call and closes it after the result is returned, off the agent's path, so a Frames that stalls on close does not hold the agent.
 - The service token lives as long as the realm's access token lifespan (5 minutes by default). What a person may read in Frames is decided by Frames from their groups.

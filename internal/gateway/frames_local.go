@@ -21,6 +21,6 @@ type serviceTokens interface {
 // none. The server refuses frames.enabled in a local build before a gateway
 // is built (refuseLeftOut), so go-sdk is not carried; one built with it
 // anyway does not start.
-func mountFrames(*http.ServeMux, *authn.Authenticator, serviceTokens, config.FramesCfg) {
+func mountFrames(*http.ServeMux, *authn.Authenticator, serviceTokens, config.FramesCfg, bool) {
 	panic(buildinfo.LeftOut("Frames (frames.enabled)"))
 }

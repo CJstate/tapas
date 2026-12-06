@@ -1,15 +1,18 @@
 // Home: the person's daily brief. The animated mark and a greeting by first
 // name, "Today" with its date and the day's workflow runs, new updates (what
-// waits on the person) and their most recently used apps. A person who may
-// chat but has no chat app yet is offered to create it. Meetings, the day's
+// waits on the person) and their most recently used apps, which launch on a
+// click. The chat app is left out of them: pi has its own place. A person who
+// may chat but has no chat app yet is offered to create it. Meetings, the day's
 // summary and the weather come later: they need data the gateway does not
 // serve yet.
-import { Link } from 'react-router'
+import type { ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router'
 import type { Workspace } from '../../api'
 import { BrandLogo } from '../../components/BrandLogo'
 import { KindLogo } from '../../components/KindLogo'
-import { useMe, useWorkspaces } from '../../lib/queries'
+import { useMe, useStartStop, useWorkspaces } from '../../lib/queries'
 import { usePicture } from '../apps/CardThumb'
+import { heldStep, openLink } from '../apps/status'
 import { useStartChatInBackground } from '../chat/queries'
 import { greeting } from '../chat/shell'
 import { ChatSetup } from './ChatSetup'
@@ -31,14 +34,50 @@ function AppPicture({ app }: { app: Workspace }) {
   )
 }
 
+/**
+ * One recent app, launched on a click. A running app opens in a new tab. A
+ * stopped app starts, and its page shows it coming up: a tab opened once it
+ * runs would be blocked as a popup. Any other app goes to its page, where its
+ * state is explained.
+ */
 function RecentApp({ app }: { app: Workspace }) {
-  return (
-    <Link className="home-tile" to={`/apps/${encodeURIComponent(app.name)}`}>
+  const navigate = useNavigate()
+  const act = useStartStop(app.name)
+  const page = `/apps/${encodeURIComponent(app.name)}`
+  const name = app.displayName || app.name
+  const body: ReactNode = (
+    <>
       <AppPicture app={app} />
       <span className="home-tile-body">
-        <span className="home-tile-name">{app.displayName || app.name}</span>
+        <span className="home-tile-name">{name}</span>
         <span className="home-tile-meta">{usedLabel(app.lastActiveAt)}</span>
       </span>
+    </>
+  )
+  const open = openLink(app)
+  if (open) {
+    return (
+      <a className="home-tile" href={open} target="_blank" rel="noopener" aria-label={`Open ${name} in a new tab`}>
+        {body}
+      </a>
+    )
+  }
+  if (app.phase === 'Stopped' && !heldStep(app)) {
+    return (
+      <button
+        type="button"
+        className="home-tile"
+        aria-label={`Start ${name}`}
+        disabled={act.isPending}
+        onClick={() => act.mutate('start', { onSettled: () => navigate(page) })}
+      >
+        {body}
+      </button>
+    )
+  }
+  return (
+    <Link className="home-tile" to={page}>
+      {body}
     </Link>
   )
 }

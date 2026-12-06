@@ -9,10 +9,10 @@ function usedAt(w: Workspace): number {
   return Number.isNaN(t) ? 0 : t
 }
 
-/** The person's own apps, the most recently used first; previews of pull requests are left out. */
+/** The person's own apps, the most recently used first; previews of pull requests and the chat app are left out. */
 export function recentApps(items: Workspace[], count = RECENT_COUNT): Workspace[] {
   return items
-    .filter((w) => !w.previewOf)
+    .filter((w) => !w.previewOf && w.kind !== 'chat')
     .sort((a, b) => usedAt(b) - usedAt(a))
     .slice(0, count)
 }

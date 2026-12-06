@@ -25,7 +25,8 @@ const (
 	// envAPISocket tells javo-api to call the API through the helper.
 	envAPISocket = "JAVO_API_SOCKET"
 	// envMCPURL is the helper's address of Tapas's MCP endpoint, for an
-	// agent's MCP config (Claude Code's; pi works it out itself).
+	// agent's MCP config: Claude Code reads the address, and pi-setup takes
+	// the variable being set as the helper serving /mcp.
 	envMCPURL = "JAVO_MCP_URL"
 	// agentHelperMCPURL holds no credential: the helper adds the token.
 	agentHelperMCPURL = "http://" + agentHelperAddr + agenthelper.MCPPath
@@ -38,12 +39,13 @@ const (
 // image (runner), which adds them to the calls it forwards. The agent gets
 // JAVO_API_SOCKET, the helper's socket for javo-api, and the helper's local
 // address as its model's base URL; the real one goes to the helper. When the
-// helper holds the API token, the agent also gets JAVO_MCP_URL, the helper's
-// address of Tapas's MCP endpoint (its owner's connectors, Frames among
-// them); it is set only where the helper is added. It runs
+// helper holds the API token and the platform serves its MCP endpoint (mcp),
+// the agent also gets JAVO_MCP_URL, the helper's address of Tapas's MCP
+// endpoint (its owner's connectors, Frames among them); it is set only where
+// the helper is added, so an agent never lists a server that is not there. It runs
 // after the steps that set those variables. An agent with neither
 // credential, and every other template, is left as it is.
-func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image) {
+func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image, mcp bool) {
 	if t.Spec.Category != model.CategoryAgents {
 		return
 	}
@@ -69,7 +71,7 @@ func addAgentHelper(s *workload.Spec, t *model.Template, runner podspec.Image) {
 	if slices.ContainsFunc(moved, isBaseURL) {
 		app.SetEnv(workload.Env{Name: envAgentBaseURL, Value: agentHelperModelURL})
 	}
-	if slices.ContainsFunc(moved, func(e workload.Env) bool { return e.Name == envToken }) {
+	if mcp && slices.ContainsFunc(moved, func(e workload.Env) bool { return e.Name == envToken }) {
 		app.SetEnv(workload.Env{Name: envMCPURL, Value: agentHelperMCPURL})
 	}
 

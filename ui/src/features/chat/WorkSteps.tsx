@@ -1,10 +1,10 @@
 import type { DynamicToolUIPart, ReasoningUIPart } from 'ai'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { type LinkSafetyConfig, Streamdown } from 'streamdown'
-import { Step, StepContent, StepHeader, StepLive } from '@/components/ai-elements/step'
+import { Step, StepContent, StepHeader, StepLive, StepLiveSlot } from '@/components/ai-elements/step'
 import { Work, WorkContent, WorkHeader } from '@/components/ai-elements/work'
 import { type GroupKind, STATE_SAID, WORKING, groupKind, thinkingTitle, thinkingTopic, workSummary } from './steps'
-import { StepGroup, ToolStep } from './ToolCall'
+import { type Live, StepGroup, ToolStep, useToolLive } from './ToolCall'
 
 /** A part of a reply that is work behind it: pi's reasoning, or a tool call. */
 export type StepPart = ReasoningUIPart | DynamicToolUIPart
@@ -13,17 +13,16 @@ export function isStep(p: { type: string }): p is StepPart {
   return p.type === 'reasoning' || p.type === 'dynamic-tool'
 }
 
-/** Pi's reasoning as a step: the live box while pi thinks, then one line that opens to the text. */
-function ThinkingStep({ part, streaming, links }: { part: ReasoningUIPart; streaming: boolean; links: LinkSafetyConfig }) {
-  const [picked, setPicked] = useState<boolean>()
-  const running = streaming && part.state === 'streaming'
-  if (running) {
-    // The topic as the title when pi names one, over "Thinking"; else "Thinking" alone.
-    const topic = thinkingTopic(part.text)
-    return <StepLive title={topic ?? thinkingTitle(true)} caption={topic && thinkingTitle(true)} said={STATE_SAID.running} text={part.text.replace(/\*\*/g, '')} />
-  }
+/** Whether pi works on this step now: its reasoning streams, or its call has no result yet. */
+function runs(p: StepPart, streaming: boolean): boolean {
+  if (!streaming) return false
+  return p.type === 'reasoning' ? p.state === 'streaming' : p.state === 'input-streaming' || p.state === 'input-available'
+}
+
+/** Pi's reasoning, once thought, as one line that opens to the text. */
+function ThinkingStep({ part, links }: { part: ReasoningUIPart; links: LinkSafetyConfig }) {
   return (
-    <Step open={picked ?? false} onOpenChange={setPicked}>
+    <Step>
       <StepHeader title={thinkingTitle(false)} said={STATE_SAID.done} />
       <StepContent>
         <div className="work-step-thought">
@@ -37,55 +36,139 @@ function ThinkingStep({ part, streaming, links }: { part: ReasoningUIPart; strea
 /** A reply's steps as its block draws them: one at a time, or several of one kind in a row as a group. */
 type Row = { key: string; part: StepPart } | { key: string; kind: GroupKind; parts: DynamicToolUIPart[] }
 
-/** Folds steps of one kind that follow each other into a group. One alone keeps its own line. */
-export function rowsOf(id: string, parts: StepPart[]): Row[] {
+/**
+ * Folds steps of one kind that follow each other into a group. One alone
+ * keeps its own line. A row is named by its first step, so a line that
+ * becomes a group when a second step joins it is the same row: it changes
+ * its words in place instead of leaving and coming back.
+ */
+export function rowsOf(parts: { part: StepPart; key: string }[]): Row[] {
   const rows: Row[] = []
-  let run: { kind: GroupKind; parts: DynamicToolUIPart[] } | undefined
+  let run: { key: string; kind: GroupKind; parts: DynamicToolUIPart[] } | undefined
   const close = () => {
     if (!run) return
-    const [first] = run.parts
-    rows.push(run.parts.length > 1 ? { key: `group-${first.toolCallId}`, ...run } : { key: first.toolCallId, part: first })
+    rows.push(run.parts.length > 1 ? run : { key: run.key, part: run.parts[0] })
     run = undefined
   }
-  parts.forEach((p, i) => {
-    const kind = p.type === 'dynamic-tool' ? groupKind(p.toolName) : undefined
-    if (p.type === 'dynamic-tool' && kind) {
+  for (const { part, key } of parts) {
+    const kind = part.type === 'dynamic-tool' ? groupKind(part.toolName) : undefined
+    if (part.type === 'dynamic-tool' && kind) {
       if (run?.kind !== kind) close()
-      run ??= { kind, parts: [] }
-      run.parts.push(p)
-      return
+      run ??= { key, kind, parts: [] }
+      run.parts.push(part)
+      continue
     }
     close()
-    rows.push({ key: p.type === 'reasoning' ? `${id}-${i}` : p.toolCallId, part: p })
-  })
+    rows.push({ key, part })
+  }
   close()
   return rows
+}
+
+/** A step must have run this long before the live box turns to it: one that is over sooner goes straight to its line. */
+export const APPEAR_MS = 150
+/** Once the live box shows a step, it shows it at least this long, so no step flashes by. */
+export const HOLD_MS = 600
+
+/**
+ * What the live box shows, given the step that runs now. It trails the
+ * steps a little so it can be read: it turns to a step only once the step
+ * has run for APPEAR_MS, and keeps each one for HOLD_MS. In a gap between
+ * steps it keeps the last one, idle. With `over` (no step runs and none
+ * will take the box: the reply ended, or pi writes its answer) it empties.
+ */
+export function useHeld(running: Live | undefined, over: boolean): { live: Live | undefined; idle: boolean } {
+  const [shown, setShown] = useState<{ key: string; at: number }>()
+  // The step shown, as it last was: what the box keeps once the step is over.
+  const kept = useRef<Live>(undefined)
+  const latest = useRef(running)
+  latest.current = running
+  if (running && running.key === shown?.key) kept.current = running
+
+  const key = running?.key
+  useEffect(() => {
+    if (key === shown?.key) return
+    if (key === undefined && !over) return
+    const held = shown ? Math.max(0, shown.at + HOLD_MS - Date.now()) : 0
+    const t = setTimeout(
+      () => {
+        const now = latest.current
+        if (now?.key !== key) return
+        kept.current = now
+        setShown(now ? { key: now.key, at: Date.now() } : undefined)
+      },
+      Math.max(key === undefined ? 0 : APPEAR_MS, held),
+    )
+    return () => clearTimeout(t)
+  }, [key, shown, over])
+
+  if (!shown) return { live: undefined, idle: false }
+  const current = running?.key === shown.key
+  return { live: current ? running : kept.current, idle: !current }
+}
+
+/** What the live box shows of pi's reasoning. The topic is the title when pi names one, over "Thinking". */
+function thinkingLive(part: ReasoningUIPart, key: string): Live {
+  const topic = thinkingTopic(part.text)
+  return { key, title: topic ?? thinkingTitle(true), caption: topic && thinkingTitle(true), text: part.text.replace(/\*\*/g, '') }
+}
+
+/**
+ * The live box of a reply: one box for all of its steps, under the lines of
+ * the steps already done. It shows the step that runs now, turns to the next
+ * one in place, and closes when the work is over.
+ */
+function Now({ step, over }: { step: { part: StepPart; key: string } | undefined; over: boolean }) {
+  const tool = useToolLive(step?.part.type === 'dynamic-tool' ? step.part : undefined)
+  const running = step?.part.type === 'reasoning' ? thinkingLive(step.part, step.key) : tool
+  const { live, idle } = useHeld(running, over)
+  return (
+    <StepLiveSlot>
+      {live && <StepLive id={live.key} title={live.title} caption={live.caption} text={live.text} language={live.language} idle={idle} said={idle ? undefined : STATE_SAID.running} />}
+    </StepLiveSlot>
+  )
 }
 
 /**
  * All of a reply's reasoning and tool calls in one block, under one header.
  * While the reply is written the block is open: each finished step is one
- * line, and the step running now is the live box, with what pi writes. Steps of one
- * kind in a row are one line ("Wrote 3 files"). Once the reply is done the
- * block closes to its header, which says what was done; a reply loaded from
- * history is the same, closed. Approval cards and policy notices are not in
- * here: the reply shows them at its end (ToolNotice).
+ * line, and under them one live box shows the step that runs now, with what
+ * pi writes. Steps of one kind in a row are one line ("Wrote 3 files"). A
+ * new line eases in, and the box turns from one step to the next in place,
+ * so nothing flashes by. Once the reply is done the block closes to its
+ * header, which says what was done; a reply loaded from history is the same,
+ * closed. Approval cards and policy notices are not in here: the reply
+ * shows them at its end (ToolNotice).
  */
-export function WorkSteps({ id, parts, streaming, links }: { id: string; parts: StepPart[]; streaming: boolean; links: LinkSafetyConfig }) {
+export function WorkSteps({
+  id,
+  parts,
+  streaming,
+  answering = false,
+  links,
+}: {
+  id: string
+  parts: StepPart[]
+  streaming: boolean
+  /** Pi writes the reply's text now: the work is over, though the reply still streams. */
+  answering?: boolean
+  links: LinkSafetyConfig
+}) {
   const [picked, setPicked] = useState<boolean>()
+  const keyed = parts.map((part, i) => ({ part, key: part.type === 'reasoning' ? `${id}-${i}` : part.toolCallId }))
+  const running = keyed.filter((s) => runs(s.part, streaming))
+  const done = keyed.filter((s) => !runs(s.part, streaming))
   return (
     <Work open={picked ?? streaming} onOpenChange={setPicked}>
       <WorkHeader working={streaming} workingText={WORKING} summary={workSummary(parts.map((p) => (p.type === 'reasoning' ? undefined : p.toolName)))} />
       <WorkContent>
-        {rowsOf(id, parts).map((row) =>
-          'kind' in row ? (
-            <StepGroup key={row.key} kind={row.kind} parts={row.parts} streaming={streaming} />
-          ) : row.part.type === 'reasoning' ? (
-            <ThinkingStep key={row.key} part={row.part} streaming={streaming} links={links} />
-          ) : (
-            <ToolStep key={row.key} part={row.part} streaming={streaming} />
-          ),
-        )}
+        {rowsOf(done).map((row) => (
+          // A line that arrives while pi works eases in; the lines of a saved reply are just there.
+          <div key={row.key} className={streaming ? 'work-row work-row-in' : 'work-row'}>
+            {'kind' in row ? <StepGroup kind={row.kind} parts={row.parts} /> : row.part.type === 'reasoning' ? <ThinkingStep part={row.part} links={links} /> : <ToolStep part={row.part} />}
+          </div>
+        ))}
+        <Now step={running.at(-1)} over={!streaming || answering} />
       </WorkContent>
     </Work>
   )

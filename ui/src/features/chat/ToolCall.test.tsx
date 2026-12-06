@@ -2,17 +2,16 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { DynamicToolUIPart } from 'ai'
 import type { Plan } from '../../api'
-import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderIn } from '../../test/api'
 import { me, plan } from '../../test/fixtures'
-import { StepGroup, ToolNotice, ToolStep, actionName, followUpOf, markOf, toolOf } from './ToolCall'
+import { ToolNotice, ToolStep, actionName, followUpOf, markOf, toolOf } from './ToolCall'
 
 /** A tool call as a reply shows it: its line among the steps, and what it asks of the person under them. */
-function ToolCall({ part, streaming = false, onFollowUp }: { part: DynamicToolUIPart; streaming?: boolean; onFollowUp?: (text: string) => void }) {
+function ToolCall({ part, onFollowUp }: { part: DynamicToolUIPart; onFollowUp?: (text: string) => void }) {
   return (
     <>
-      <ToolStep part={part} streaming={streaming} />
+      <ToolStep part={part} />
       <ToolNotice part={part} onFollowUp={onFollowUp} />
     </>
   )
@@ -144,48 +143,6 @@ describe('ToolCall', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Ran ls -la/ }))
     expect(await screen.findByText('Command')).toBeTruthy()
     expect(screen.getByText('Result')).toBeTruthy()
-  })
-
-  it('shows a running call as the live box alone, with what pi writes as it comes in, then as one closed line', async () => {
-    mockApi({})
-    const writing = part('write', { state: 'input-streaming', input: { path: 'app.py', content: 'import os' }, output: undefined })
-    const written = part('write', { input: { path: 'app.py', content: 'import os' } })
-    function Reply() {
-      const [done, setDone] = useState(false)
-      return (
-        <>
-          <ToolCall part={done ? written : writing} streaming />
-          <button type="button" onClick={() => setDone(true)}>
-            finish
-          </button>
-        </>
-      )
-    }
-    const { container } = renderIn(<Reply />)
-    await waitFor(() => expect(container.querySelector('.work-live-title')?.textContent).toBe('Writing app.py, running'))
-    // The box is the step: no line says the same above it.
-    expect(screen.queryByRole('button', { name: /Writing app\.py/ })).toBeNull()
-    expect(container.querySelector('.work-live-stream')?.textContent).toContain('import os')
-    expect(screen.getByText('Writing code')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'finish' }))
-    const done = await screen.findByRole('button', { name: /Wrote app\.py\s*, done/ })
-    expect(done.getAttribute('aria-expanded')).toBe('false')
-    await waitFor(() => expect(container.querySelector('.work-live')).toBeNull())
-  })
-
-  it('keeps the live box for the file being written inside a group, with the finished files as cards', async () => {
-    mockApi({})
-    const done = part('write', { toolCallId: 'w1', input: { path: 'a.py', content: 'x = 1' } })
-    const writing = part('write', { toolCallId: 'w2', state: 'input-streaming', input: { path: 'b.py', content: 'import os' }, output: undefined })
-    const { container } = renderIn(<StepGroup kind="write" parts={[done, writing]} streaming />)
-    // The group is open while one of its steps runs.
-    const group = await screen.findByRole('button', { name: /Writing 2 files\s*, running/ })
-    expect(group.getAttribute('aria-expanded')).toBe('true')
-    // The finished file is its header alone, so the one being written stays in view.
-    expect(screen.getByRole('button', { name: /a\.py\s*Python · 1 line/ }).getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByRole('button', { name: /Writing b\.py/ })).toBeNull()
-    expect(container.querySelector('.work-live-title')?.textContent).toBe('Writing b.py, running')
-    expect(container.querySelector('.work-live-stream')?.textContent).toContain('import os')
   })
 
   it('says a call was stopped when its reply ended before it finished', async () => {

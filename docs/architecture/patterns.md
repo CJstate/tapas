@@ -52,10 +52,10 @@ The patterns this codebase follows, confirmed against the code. Reviews check ch
 
 **Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md)
 
-### `RequireUser` wraps `/api/` only; a mount outside `/api/` that takes API tokens is wrapped with `Authenticator.RequireAgentToken`, which runs the same bearer checks (`Tokens.Authenticate`, `liveToken`, `Agents` and `capsOf`) and sets the same context values, so the `authn` accessors and `AgentRequest` answer there as under `/api/`. `/mcp` predates it and checks the bearer token itself through `Authenticator.LiveToken`, with the same liveness checks and no `authn` context values
-`internal/gateway/server.go:357`, `:368`, `internal/gateway/mcp.go:23-41`, `internal/gateway/authn/authn.go:217-280` (`RequireUser`), `:282-356` (`RequireAgentToken`), `:414-426` (`LiveToken`), `internal/gateway/authn/agentaccess_test.go` (`TestRequireAgentTokenAnswersAsRequireUser` compares the two for every token kind)
+### `RequireUser` wraps `/api/` only. `/mcp` checks the bearer token itself through `Authenticator.LiveToken`, with the same liveness checks and no `authn` context values; a connector call there that needs a service token builds its request with `Authenticator.AgentRequestFromToken`, which reads the token's caps through `Agents` and `capsOf` as `RequireUser` does. No other mount outside `/api/` takes API tokens
+`internal/gateway/server.go`, `internal/gateway/mcp.go` (`tokenVerifier`, `requestCaller`), `internal/gateway/authn/authn.go` (`RequireUser`, `LiveToken`), `internal/gateway/authn/agentaccess.go` (`AgentRequestFromToken`)
 
-**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md); `RequireAgentToken` 2026-12-02
+**Confirmed:** 2026-11-30 (spec: docs/superpowers/specs/2026-11-30-agent-token-broker-design.md); `RequireAgentToken` 2026-12-02, removed with the Frames endpoint 2026-12-05 (nebari-dev/tapas#31)
 
 ### What an app's token may do as a coding agent is read on every request by `Authenticator.Agents` (a private app, a private template its owner may still use) and carried in the request context as `AgentCaps`; code asks through `authn` accessors and never looks at the app or its template itself
 `internal/gateway/authn/authn.go:131-141`, `:224-232`, `:455-478`, `internal/gateway/apps/apiaccess.go:124-163`

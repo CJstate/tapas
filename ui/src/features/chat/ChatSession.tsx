@@ -145,11 +145,14 @@ function Parts({
 }) {
   const steps = message.parts.filter(isStep)
   const first = message.parts.findIndex(isStep)
+  // Pi writes its answer: the last part is text that still streams.
+  const end = message.parts.at(-1)
+  const answering = streaming && end?.type === 'text' && end.state === 'streaming'
   return (
     <>
       {message.parts.map((p, i) => {
         const key = `${message.id}-${i}`
-        const block = i === first && <WorkSteps key={`${message.id}-steps`} id={message.id} parts={steps} streaming={streaming} links={links} />
+        const block = i === first && <WorkSteps key={`${message.id}-steps`} id={message.id} parts={steps} streaming={streaming} answering={answering} links={links} />
         switch (p.type) {
           case 'text':
             return message.role === 'user' ? (

@@ -9,19 +9,20 @@ import { cn } from "@/lib/utils";
 import { highlight } from "@/features/chat/highlight";
 import type { ToolUIPart } from "ai";
 import { ChevronRightIcon } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { ComponentProps, ReactNode } from "react";
 import { isValidElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HighlightToken } from "streamdown";
 import { CodeBlock } from "./code-block";
-import { PANEL_MOTION } from "./motion";
+import { DURATION_BASE, EASE_STANDARD, PANEL_MOTION } from "./motion";
 import { Shimmer } from "./shimmer";
 
 /**
  * A work step: one thing pi did, as the Intelligence Hub draws it. One line
  * that says what, in the present while it runs and the past once done. A
  * click opens its detail: what went in and what came out. A step that runs
- * now is not a line but the live box (StepLive), which becomes the line once
- * the step is done.
+ * now is not a line: it shows in the live box (StepLive), and gets its line
+ * once it is done.
  */
 export type StepProps = ComponentProps<typeof Collapsible>;
 
@@ -88,17 +89,21 @@ export type StepLiveProps = {
   text: string;
   /** The language of code; left out for prose, which wraps. */
   language?: string;
+  /** Names the step shown. When it changes, the new step's words fade in. */
+  id?: string;
+  /** The step shown is over and none has taken its place yet: its writing dims. */
+  idle?: boolean;
   className?: string;
 };
 
 /**
- * The live box: the step that runs now, in place of its line. What pi is
- * doing on the left, and what it writes on the right as it comes in. The
- * box keeps its height: the writing fills it from the top, then follows the
- * newest line, fading out at the edge. The writing is drawn for the eye
- * only; a screen reader hears the title and the state.
+ * The live box: what pi does now. One box serves every step of a reply in
+ * turn. What pi is doing on the left, and what it writes on the right as it
+ * comes in. The box keeps its height: the writing fills it from the top,
+ * then follows the newest line, fading out at the edge. The writing is drawn
+ * for the eye only; a screen reader hears the title and the state.
  */
-export const StepLive = ({ title, caption, said, text, language, className }: StepLiveProps) => {
+export const StepLive = ({ title, caption, said, text, language, id, idle = false, className }: StepLiveProps) => {
   const stream = useRef<HTMLDivElement>(null);
   const tail = text.split("\n").slice(-LIVE_LINES).join("\n");
   const lines = useLiveTokens(tail, language);
@@ -110,10 +115,12 @@ export const StepLive = ({ title, caption, said, text, language, className }: St
     const over = el.scrollHeight > el.clientHeight + 1 || text.length > tail.length;
     el.scrollTop = el.scrollHeight;
     el.dataset.over = String(over);
-  }, [text, tail, lines]);
+  }, [text, tail, lines, id]);
 
   return (
-    <div className={cn("work-live", className)}>
+    <div className={cn("work-live", className)} data-idle={idle || undefined}>
+      {/* Keyed by the step: the box stays, and a new step's words fade in. */}
+      <div className="work-live-in" key={id}>
       <div className="work-live-summary">
         <span className="work-live-title">
           {title}
@@ -133,7 +140,33 @@ export const StepLive = ({ title, caption, said, text, language, className }: St
           </span>
         ))}
       </div>
+      </div>
     </div>
+  );
+};
+
+/**
+ * Where the live box sits: it opens when there is a box to show and closes
+ * when there is none, by height and a fade, so the steps around it move
+ * instead of jumping. No motion when the person asks for less.
+ */
+export const StepLiveSlot = ({ children }: { children?: ReactNode }) => {
+  const reduce = useReducedMotion();
+  return (
+    <AnimatePresence initial>
+      {children ? (
+        <motion.div
+          key="live"
+          className="work-live-slot"
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: "auto", opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={{ duration: reduce ? 0 : DURATION_BASE, ease: EASE_STANDARD }}
+        >
+          {children}
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
   );
 };
 

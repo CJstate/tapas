@@ -775,12 +775,21 @@ p.sub.con-setup{margin:0 0 16px}
 /* Following the newest line: the older lines fade out at the top instead. */
 .work-live-stream[data-over=true]{margin:0 16px 12px 8px;-webkit-mask-image:linear-gradient(to top,#000 55%,transparent);mask-image:linear-gradient(to top,#000 55%,transparent)}
 @media (max-width:600px){.work-live{flex-direction:column;gap:0;height:160px}.work-live-summary{flex:none;padding:14px 16px 6px;gap:2px}.work-live-stream,.work-live-stream[data-over=true]{flex:1;margin:0 16px 10px}}
-/* A file a step read or wrote: its name over its contents, at a set height; a longer file scrolls inside. */
+/* A file a step read or wrote, as a card: a header (icon, name, what it is, copy) over its contents at a set height; a longer file scrolls inside. Closed, it is the header alone. */
 .file-viewer{margin:0;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);overflow:hidden}
-.file-viewer-name{padding:6px 12px;border-bottom:1px solid var(--border);font-family:var(--font-mono);font-size:var(--fs-2xs);line-height:18px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.file-viewer-code{border:0;border-radius:0}
-.work-step-body .file-viewer-code pre{max-height:320px;padding:12px;font-size:var(--fs-2xs);line-height:20px;white-space:pre;overflow-wrap:normal}
+.file-viewer-head{display:flex;align-items:center;gap:8px;padding:4px 8px 4px 0}
+.file-viewer-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 4px 4px 12px;border:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer;border-radius:var(--radius-sm)}
+.file-viewer-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.file-viewer-icon{width:16px;height:16px;flex:none;color:var(--text-3)}
+.file-viewer-name{font-size:var(--fs-xs);font-weight:500;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-viewer-meta{flex:none;font-size:var(--fs-2xs);line-height:18px;color:var(--text-3)}
+.file-viewer-copy{flex:none}
+.file-viewer-code{border:0;border-top:1px solid var(--border);border-radius:0}
+.work-step-body .file-viewer-code pre{max-height:400px;padding:12px;font-size:var(--fs-2xs);line-height:20px;white-space:pre;overflow-wrap:normal}
 .work-step-body .file-viewer-code pre code{white-space:pre;overflow-wrap:normal}
+/* Several steps of one kind in a row, opened: their cards or lines, hung off a rule of their own. */
+.work-group{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:6px 0 4px 3px;padding-left:16px;border-left:1px solid var(--border)}
+.work-group-file{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 .file-viewer-code pre:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 /* The user's message: its paragraph sits in the bubble's padding, with no margin of its own. */
 .chat-log .is-user p{margin:0}

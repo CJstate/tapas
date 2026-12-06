@@ -1,5 +1,5 @@
 import type { DynamicToolUIPart } from 'ai'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import type { Plan } from '../../api'
 import { FileViewer } from '@/components/ai-elements/code-block'
@@ -12,7 +12,7 @@ import { usePlan } from '../ai/ai'
 import { ApprovalCard } from '../approvals/ApprovalCard'
 import { useToast } from '../approvals/parts'
 import { languageOf } from '../files/fileKind'
-import { STATE_SAID, STATE_SHOWN, type StepFile, type StepState, stepCaption, stepFile, stepTitle } from './steps'
+import { type GroupKind, STATE_SAID, STATE_SHOWN, type StepFile, type StepState, failedShown, fileMeta, groupTitle, stepCaption, stepFile, stepTitle } from './steps'
 
 /** The start of the name pi gives a tool of Tapas's MCP endpoint (pi-setup.mjs names the server tapas). */
 const TAPAS = 'mcp__tapas__'
@@ -147,7 +147,7 @@ export function ToolStep({ part, streaming }: { part: DynamicToolUIPart; streami
           <StepLive title={title} caption={t.tapas ? [reads, service ?? 'Tapas'].filter(Boolean).join(' · ') : stepCaption(part.toolName)} {...liveOf(part, file)} />
         ) : file ? (
           <div className="work-step-part">
-            <FileViewer name={file.name} path={file.path} code={file.contents} language={languageOf(file.name)} />
+            <StepFileCard part={part} file={file} />
           </div>
         ) : (
           <>
@@ -160,6 +160,49 @@ export function ToolStep({ part, streaming }: { part: DynamicToolUIPart; streami
           </>
         )}
         {file && error && <ToolOutput output={undefined} errorText={error} />}
+      </StepContent>
+    </Step>
+  )
+}
+
+/** A step's file as a card: its name, what it is, and its contents. */
+function StepFileCard({ part, file, defaultOpen, note }: { part: DynamicToolUIPart; file: StepFile; defaultOpen?: boolean; note?: ReactNode }) {
+  const language = languageOf(file.name)
+  return <FileViewer name={file.name} path={file.path} meta={fileMeta(language, file.contents, part.toolName !== 'edit')} note={note} code={file.contents} language={language} defaultOpen={defaultOpen} />
+}
+
+/**
+ * Several steps of one kind in a row, as one line: "Wrote 3 files". Open, a
+ * group of files is their cards, the first one open (all closed while the
+ * group still works, so the file being written stays in view); any other group, and
+ * a step with no file to show yet (it runs, or it failed), is the steps'
+ * own lines. The group is open while one of its steps runs.
+ */
+export function StepGroup({ kind, parts, streaming }: { kind: GroupKind; parts: DynamicToolUIPart[]; streaming: boolean }) {
+  const [picked, setPicked] = useState<boolean>()
+  const unfinished = (p: DynamicToolUIPart) => p.state === 'input-streaming' || p.state === 'input-available'
+  const running = streaming && parts.some(unfinished)
+  const failed = failedShown(parts.filter((p) => p.state === 'output-error').length)
+  let opened = false
+  return (
+    <Step open={picked ?? running} onOpenChange={setPicked}>
+      <StepHeader title={groupTitle(kind, parts.length, running)} running={running} said={[STATE_SAID[running ? 'running' : 'done'], failed].filter(Boolean).join(', ')} shown={failed} tone="error" />
+      <StepContent>
+        <div className="work-group">
+          {parts.map((p) => {
+            const file = unfinished(p) ? undefined : stepFile(p.toolName, p.input, outputOf(p))
+            if (!file) return <ToolStep key={p.toolCallId} part={p} streaming={streaming} />
+            const first = !opened
+            opened = true
+            const error = p.state === 'output-error' ? p.errorText : undefined
+            return (
+              <div key={p.toolCallId} className="work-group-file">
+                <StepFileCard part={p} file={file} defaultOpen={first && !running} note={error && <span className="work-step-state error">{STATE_SHOWN.failed}</span>} />
+                {error && <ToolOutput output={undefined} errorText={error} />}
+              </div>
+            )
+          })}
+        </div>
       </StepContent>
     </Step>
   )

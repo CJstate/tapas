@@ -437,6 +437,54 @@ describe('The chat at /chat', () => {
     expect((await screen.findByRole('region', { name: 'Contents of app.py' })).textContent).toContain('print("hi")')
   })
 
+  it('folds steps of one kind in a row into one line, which opens to the files as cards', async () => {
+    const write = (n: number, path: string, content: string, over: object = {}) => ({ type: 'dynamic-tool', toolName: 'write', toolCallId: `w${n}`, state: 'output-available', input: { path, content }, output: { content: [{ type: 'text', text: 'ok' }] }, ...over })
+    api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
+      {
+        [`GET /api/chat/conversations/${CONV}`]: {
+          body: {
+            id: CONV,
+            messages: [
+              { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Make an app' }] },
+              {
+                id: 'a1',
+                role: 'assistant',
+                parts: [
+                  { type: 'step-start' },
+                  write(1, 'app.py', 'import os\nprint(os.name)\n'),
+                  { type: 'step-start' },
+                  write(2, 'util.ts', 'export const x = 1\n'),
+                  write(3, 'README.md', '# App\n', { state: 'output-error', output: undefined, errorText: 'The disk is full.' }),
+                  { type: 'dynamic-tool', toolName: 'bash', toolCallId: 'b1', state: 'output-available', input: { command: 'ls' }, output: { content: [{ type: 'text', text: 'app.py' }] } },
+                  { type: 'text', text: 'Made the app.', state: 'done' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    await screen.findByText('Made the app.')
+    await userEvent.click(screen.getByRole('button', { name: 'Wrote 3 files and ran a command' }))
+    // One line for the three writes; the lone command keeps its own.
+    const group = screen.getByRole('button', { name: /Wrote 3 files\s*, done, 1 failed/ })
+    expect(screen.getByRole('button', { name: /Ran ls\s*, done/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Wrote app\.py/ })).toBeNull()
+    await userEvent.click(group)
+    // The first file is open, the others are their headers; each says what it is.
+    expect((await screen.findByRole('region', { name: 'Contents of app.py' })).textContent).toContain('print(os.name)')
+    expect(screen.getByRole('button', { name: /app\.py\s*Python · 2 lines/ }).getAttribute('aria-expanded')).toBe('true')
+    const second = screen.getByRole('button', { name: /util\.ts\s*TypeScript · 1 line/ })
+    expect(second.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button', { name: /README\.md\s*Markdown · 1 line\s*Failed/ })).toBeTruthy()
+    expect(screen.getByText('The disk is full.')).toBeTruthy()
+    await userEvent.click(second)
+    expect((await screen.findByRole('region', { name: 'Contents of util.ts' })).textContent).toContain('export const x = 1')
+    expect(screen.getByRole('button', { name: 'Copy util.ts' })).toBeTruthy()
+  })
+
   it('shows a change held for approval at the end of the reply, under its text, with the steps closed', async () => {
     api(
       { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },

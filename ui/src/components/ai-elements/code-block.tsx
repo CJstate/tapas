@@ -2,11 +2,15 @@
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { CopyButton } from "@/components/CopyButton";
+import { CheckIcon, CopyIcon, FileTextIcon } from "lucide-react";
+import { PANEL_MOTION } from "./motion";
 import {
   type ComponentProps,
   createContext,
   type HTMLAttributes,
+  type ReactNode,
   useContext,
   useEffect,
   useState,
@@ -108,23 +112,39 @@ export type FileViewerProps = {
   name: string;
   /** The whole path, shown on hover. */
   path?: string;
+  /** After the name, such as the language and how long the file is ("TypeScript · 19 lines"). */
+  meta?: string;
+  /** After the meta, such as that the step failed. */
+  note?: ReactNode;
   code: string;
   language: string;
+  /** Closed, the card is its header alone. Open unless said otherwise. */
+  defaultOpen?: boolean;
   className?: string;
 };
 
 /**
- * A file in a reply: its name over its contents, colored, with line
- * numbers. It keeps a set height (.file-viewer in pages.css); a longer file
- * scrolls inside it.
+ * A file in a reply, as a card: a header with the file's name, what it is
+ * and a copy button, over its contents, colored, with line numbers. A click
+ * on the header opens and closes the contents. They keep a set height
+ * (.file-viewer in pages.css); a longer file scrolls inside it.
  */
-export const FileViewer = ({ name, path, code, language, className }: FileViewerProps) => (
-  <figure className={cn("file-viewer", className)}>
-    <figcaption className="file-viewer-name" title={path}>
-      {name}
-    </figcaption>
-    <CodeBlock code={code} language={language} showLineNumbers scrollLabel={`Contents of ${name}`} className="file-viewer-code" />
-  </figure>
+export const FileViewer = ({ name, path, meta, note, code, language, defaultOpen = true, className }: FileViewerProps) => (
+  <Collapsible defaultOpen={defaultOpen} className={cn("file-viewer", className)}>
+    <div className="file-viewer-head">
+      <CollapsibleTrigger className="file-viewer-toggle" title={path}>
+        <FileTextIcon className="file-viewer-icon" aria-hidden="true" />
+        <span className="file-viewer-name">{name}</span>
+        {meta && <span className="file-viewer-meta">{meta}</span>}
+        {note}
+      </CollapsibleTrigger>
+      <CopyButton text={() => code} label={`Copy ${name}`} className="file-viewer-copy" />
+    </div>
+    <CollapsibleContent className={cn(PANEL_MOTION, "outline-none")}>
+      {/* Without the file's last line break, which would draw as an empty numbered line. */}
+      <CodeBlock code={code.replace(/\n$/, "")} language={language} showLineNumbers scrollLabel={`Contents of ${name}`} className="file-viewer-code" />
+    </CollapsibleContent>
+  </Collapsible>
 );
 
 export type CodeBlockCopyButtonProps = ComponentProps<typeof Button> & {

@@ -1015,7 +1015,7 @@ function reply(status: number, body: unknown, headers: Record<string, string> = 
   })
 }
 
-// The chat's canned reply: reasoning, a file read, more reasoning, a file
+// The chat's canned reply: reasoning, a file read, more reasoning, two files
 // written a piece at a time, then markdown with a code block and a table,
 // streamed like a real one.
 const CHAT_MARKDOWN = `The CSV has \`month\` and \`revenue\` columns, so one line chart fits.
@@ -1079,6 +1079,24 @@ with st.expander("Rows"):
     st.dataframe(shown, use_container_width=True)
 `
 
+const CHAT_PIXI = `[project]
+name = "sales-by-month"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.12.*"
+pandas = "*"
+streamlit = "*"
+`
+
+const CHAT_README = `# Sales by month
+
+A Streamlit app that charts \`sales.csv\` by month.
+
+Run it with \`pixi run streamlit run app.py\`.
+`
+
 const CHAT_CSV = 'month,region,revenue,units,average_order_value,returning_customer_share,notes\n2026-01,north-america-east,120,48,2.50,0.41,first month after the price change on the annual plan\n2026-02,north-america-east,135,52,2.60,0.44,'
 
 // The models the admin allows, the default first (?models=one: only the default, and nothing to pick).
@@ -1095,6 +1113,8 @@ const chatHistory = [
       { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: CHAT_CSV }] } },
       { type: 'step-start' },
       { type: 'dynamic-tool', toolName: 'write', toolCallId: 'c2', state: 'output-available', input: { path: '/home/jovyan/app.py', content: CHAT_FILE }, output: { content: [{ type: 'text', text: 'Wrote app.py' }] } },
+      { type: 'dynamic-tool', toolName: 'write', toolCallId: 'c2b', state: 'output-available', input: { path: '/home/jovyan/pixi.toml', content: CHAT_PIXI }, output: { content: [{ type: 'text', text: 'Wrote pixi.toml' }] } },
+      { type: 'dynamic-tool', toolName: 'write', toolCallId: 'c2c', state: 'output-available', input: { path: '/home/jovyan/README.md', content: CHAT_README }, output: { content: [{ type: 'text', text: 'Wrote README.md' }] } },
       { type: 'dynamic-tool', toolName: 'bash', toolCallId: 'c3', state: 'output-error', input: { command: 'pixi run streamlit run app.py --server.headless true' }, errorText: 'pixi: no task named streamlit' },
       // A change pi may not make on its own: held, with the card to decide it in the reply.
       {
@@ -1130,6 +1150,11 @@ function chatReply(model?: string): Response {
     ...JSON.stringify({ path: '/home/jovyan/app.py', content: CHAT_FILE }).match(/.{1,12}/gs)!.map((d) => ({ type: 'tool-input-delta', toolCallId: `${id}-c2`, inputTextDelta: d })),
     { type: 'tool-input-available', toolCallId: `${id}-c2`, toolName: 'write', input: { path: '/home/jovyan/app.py', content: CHAT_FILE }, dynamic: true },
     { type: 'tool-output-available', toolCallId: `${id}-c2`, output: { content: [{ type: 'text', text: 'Wrote app.py' }] }, dynamic: true },
+    // A second file right after: the two writes show as one group.
+    { type: 'tool-input-start', toolCallId: `${id}-c3`, toolName: 'write', dynamic: true },
+    ...JSON.stringify({ path: '/home/jovyan/pixi.toml', content: CHAT_PIXI }).match(/.{1,6}/gs)!.map((d) => ({ type: 'tool-input-delta', toolCallId: `${id}-c3`, inputTextDelta: d })),
+    { type: 'tool-input-available', toolCallId: `${id}-c3`, toolName: 'write', input: { path: '/home/jovyan/pixi.toml', content: CHAT_PIXI }, dynamic: true },
+    { type: 'tool-output-available', toolCallId: `${id}-c3`, output: { content: [{ type: 'text', text: 'Wrote pixi.toml' }] }, dynamic: true },
     { type: 'finish-step' },
     { type: 'start-step' },
     { type: 'text-start', id: 't1' },

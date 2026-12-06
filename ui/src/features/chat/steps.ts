@@ -159,6 +159,47 @@ export function stepFile(tool: string, input: unknown, output: unknown): StepFil
 
 const count = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`)
 
+/** The kinds of step that fold into one line when pi does several in a row. */
+export type GroupKind = 'read' | 'write' | 'edit' | 'run' | 'look'
+
+const GROUPS: Record<GroupKind, { tools: string[]; doing: (n: number) => string; done: (n: number) => string }> = {
+  read: { tools: ['read'], doing: (n) => `Reading ${n} files`, done: (n) => `Read ${n} files` },
+  write: { tools: ['write'], doing: (n) => `Writing ${n} files`, done: (n) => `Wrote ${n} files` },
+  edit: { tools: ['edit'], doing: (n) => `Editing ${n} files`, done: (n) => `Edited ${n} files` },
+  run: { tools: ['bash'], doing: (n) => `Running ${n} commands`, done: (n) => `Ran ${n} commands` },
+  look: { tools: ['grep', 'find', 'ls'], doing: () => 'Looking through files', done: () => 'Looked through files' },
+}
+
+/** The group a tool's steps fold into, or undefined for a step that always has its own line. */
+export function groupKind(tool: string): GroupKind | undefined {
+  return (Object.keys(GROUPS) as GroupKind[]).find((k) => GROUPS[k].tools.includes(tool))
+}
+
+/** The line of several steps of one kind in a row: "Wrote 3 files", in the present while one runs. */
+export function groupTitle(kind: GroupKind, n: number, running: boolean): string {
+  return running ? GROUPS[kind].doing(n) : GROUPS[kind].done(n)
+}
+
+/** How many steps of a group failed, as its line shows it. */
+export function failedShown(n: number): string | undefined {
+  return n > 0 ? `${n} failed` : undefined
+}
+
+const LANGUAGES: Record<string, string> = {
+  python: 'Python', markdown: 'Markdown', json: 'JSON', yaml: 'YAML', javascript: 'JavaScript', jsx: 'JSX',
+  typescript: 'TypeScript', tsx: 'TSX', html: 'HTML', css: 'CSS', sql: 'SQL', shell: 'Shell',
+}
+
+/**
+ * What a file card says after the name: "TypeScript · 19 lines". The language
+ * is the highlighter's (files/fileKind languageOf). An edit shows only part
+ * of its file, so it has no line count.
+ */
+export function fileMeta(language: string, contents: string, whole: boolean): string {
+  const lines = contents.replace(/\n$/, '').split('\n').length
+  return [LANGUAGES[language], whole ? count(lines, '1 line', 'lines') : undefined].filter(Boolean).join(' · ')
+}
+
 /** What a group of steps did, by the kind of step. */
 const DID: [kind: string, tools: string[], say: (n: number) => string][] = [
   ['think', [], () => 'thought'],

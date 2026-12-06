@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderIn } from '../../test/api'
 import { me, plan } from '../../test/fixtures'
-import { ToolNotice, ToolStep, actionName, followUpOf, markOf, toolOf } from './ToolCall'
+import { StepGroup, ToolNotice, ToolStep, actionName, followUpOf, markOf, toolOf } from './ToolCall'
 
 /** A tool call as a reply shows it: its line among the steps, and what it asks of the person under them. */
 function ToolCall({ part, streaming = false, onFollowUp }: { part: DynamicToolUIPart; streaming?: boolean; onFollowUp?: (text: string) => void }) {
@@ -170,6 +170,21 @@ describe('ToolCall', () => {
     const done = await screen.findByRole('button', { name: /Wrote app\.py\s*, done/ })
     expect(done.getAttribute('aria-expanded')).toBe('false')
     await waitFor(() => expect(container.querySelector('.work-live')).toBeNull())
+  })
+
+  it('keeps the live box for the file being written inside a group, with the finished files as cards', async () => {
+    mockApi({})
+    const done = part('write', { toolCallId: 'w1', input: { path: 'a.py', content: 'x = 1' } })
+    const writing = part('write', { toolCallId: 'w2', state: 'input-streaming', input: { path: 'b.py', content: 'import os' }, output: undefined })
+    const { container } = renderIn(<StepGroup kind="write" parts={[done, writing]} streaming />)
+    // The group is open while one of its steps runs.
+    const group = await screen.findByRole('button', { name: /Writing 2 files\s*, running/ })
+    expect(group.getAttribute('aria-expanded')).toBe('true')
+    // The finished file is its header alone, so the one being written stays in view.
+    expect(screen.getByRole('button', { name: /a\.py\s*Python · 1 line/ }).getAttribute('aria-expanded')).toBe('false')
+    expect((await screen.findByRole('button', { name: /Writing b\.py\s*, running/ })).getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.work-live-title')?.textContent).toBe('Writing b.py')
+    expect(container.querySelector('.work-live-stream')?.textContent).toContain('import os')
   })
 
   it('says a call was stopped when its reply ended before it finished', async () => {

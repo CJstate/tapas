@@ -52,11 +52,21 @@ describe('StepLive', () => {
 })
 
 describe('FileViewer', () => {
-  it('names the file over its contents, which the keyboard can scroll', () => {
-    render(<FileViewer name="app.py" path="/home/user/app.py" code={'print("hi")'} language="python" />)
-    expect(screen.getByText('app.py').getAttribute('title')).toBe('/home/user/app.py')
+  it('names the file and what it is over its contents, which the keyboard can scroll', () => {
+    render(<FileViewer name="app.py" path="/home/user/app.py" meta="Python · 1 line" code={'print("hi")'} language="python" />)
+    const head = screen.getByRole('button', { name: /app\.py\s*Python · 1 line/ })
+    expect(head.getAttribute('title')).toBe('/home/user/app.py')
+    expect(head.getAttribute('aria-expanded')).toBe('true')
     const code = screen.getByRole('region', { name: 'Contents of app.py' })
     expect(code.textContent).toContain('print("hi")')
     expect(code.tabIndex).toBe(0)
+    expect(screen.getByRole('button', { name: 'Copy app.py' })).toBeTruthy()
+  })
+
+  it('is its header alone when closed, and opens on a click', async () => {
+    render(<FileViewer name="app.py" code="x = 1" language="python" defaultOpen={false} />)
+    expect(screen.queryByRole('region', { name: 'Contents of app.py' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^app\.py/ }))
+    expect(screen.getByRole('region', { name: 'Contents of app.py' }).textContent).toContain('x = 1')
   })
 })

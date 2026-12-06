@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { stepFile, stepTitle, thinkingTopic, workSummary } from './steps'
+import { failedShown, fileMeta, groupKind, groupTitle, stepFile, stepTitle, thinkingTopic, workSummary } from './steps'
 
 describe('stepTitle', () => {
   it("says what pi's tools do, in the present while they run and the past once done", () => {
@@ -59,5 +59,37 @@ describe('thinkingTopic', () => {
   it("is the last heading of pi's reasoning, when it has any", () => {
     expect(thinkingTopic('**Reading the file**\n\nLook at columns.\n\n**Picking a chart**\n\nA line chart')).toBe('Picking a chart')
     expect(thinkingTopic('Look at the **columns** first.')).toBeUndefined()
+  })
+})
+
+describe('groups of steps', () => {
+  it("folds pi's file and command steps, and no other", () => {
+    expect(groupKind('write')).toBe('write')
+    expect(groupKind('bash')).toBe('run')
+    expect(groupKind('grep')).toBe('look')
+    expect(groupKind('ls')).toBe('look')
+    expect(groupKind('mcp__tapas__notion__notion-search')).toBeUndefined()
+  })
+
+  it('says how many, in the present while one runs', () => {
+    expect(groupTitle('write', 3, false)).toBe('Wrote 3 files')
+    expect(groupTitle('write', 3, true)).toBe('Writing 3 files')
+    expect(groupTitle('run', 2, false)).toBe('Ran 2 commands')
+    expect(groupTitle('look', 4, false)).toBe('Looked through files')
+    expect(failedShown(0)).toBeUndefined()
+    expect(failedShown(2)).toBe('2 failed')
+  })
+})
+
+describe('fileMeta', () => {
+  it('says the language and how long the file is', () => {
+    expect(fileMeta('typescript', 'a\nb\nc\n', true)).toBe('TypeScript · 3 lines')
+    expect(fileMeta('python', 'x = 1', true)).toBe('Python · 1 line')
+    expect(fileMeta('plain', 'a\nb', true)).toBe('2 lines')
+  })
+
+  it('has no line count for an edit, which shows only part of its file', () => {
+    expect(fileMeta('python', 'x = 1', false)).toBe('Python')
+    expect(fileMeta('plain', 'x', false)).toBe('')
   })
 })

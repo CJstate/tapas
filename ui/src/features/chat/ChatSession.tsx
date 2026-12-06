@@ -27,7 +27,7 @@ import { modelChanges, useChatModel } from './model'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
 import { ToolNotice } from './ToolCall'
-import { WorkSteps, isStep } from './WorkSteps'
+import { type WorkPart, WorkSteps, isStep } from './WorkSteps'
 
 /** How long after a reply the memory list is read once more: learning runs after the reply, in the background. */
 const MEMORY_LEARN_MS = 30_000
@@ -127,9 +127,13 @@ export function failureOf(err: Error, reason: string | undefined): { text: strin
 
 /**
  * A message's parts in order. A reply's reasoning and tool calls are drawn
- * once, as one block of steps where the first of them is. What a tool call
- * asks of the person (an approval card, a policy notice) comes last, under
- * the text pi wrote about it, in the order the calls were made.
+ * once, as one block of steps where the first of them is. What pi says
+ * between steps is in the block, where pi said it. While the reply is
+ * written all of its text from the first step on is in the block, so text
+ * is drawn where it is written and never moves when a step follows it. Once
+ * the reply is done, the text after the last step is the answer, under the
+ * block. What a tool call asks of the person (an approval card, a policy
+ * notice) comes last, in the order the calls were made.
  */
 function Parts({
   message,
@@ -145,6 +149,18 @@ function Parts({
 }) {
   const steps = message.parts.filter(isStep)
   const first = message.parts.findIndex(isStep)
+  const last = message.parts.map((p) => isStep(p)).lastIndexOf(true)
+  // The reply was written while this was on screen: its answer steps out of the block when it is done.
+  const live = useRef(streaming)
+  if (streaming) live.current = true
+  /** The text is in the block of steps, not under it. */
+  const within = (p: UIMessage['parts'][number], i: number) => first >= 0 && i > first && p.type === 'text' && (streaming || i < last)
+  const work = message.parts.filter((p, i): p is WorkPart => isStep(p) || (within(p, i) && p.type === 'text' && p.text.trim() !== ''))
+  const say = (text: string) => (
+    <MessageResponse plugins={{ code: tapasCode }} linkSafety={links}>
+      {text}
+    </MessageResponse>
+  )
   // Pi writes its answer: the last part is text that still streams.
   const end = message.parts.at(-1)
   const answering = streaming && end?.type === 'text' && end.state === 'streaming'
@@ -152,15 +168,16 @@ function Parts({
     <>
       {message.parts.map((p, i) => {
         const key = `${message.id}-${i}`
-        const block = i === first && <WorkSteps key={`${message.id}-steps`} id={message.id} parts={steps} streaming={streaming} answering={answering} links={links} />
+        const block = i === first && <WorkSteps key={`${message.id}-steps`} id={message.id} parts={work} streaming={streaming} answering={answering} links={links} say={say} />
         switch (p.type) {
           case 'text':
+            if (within(p, i)) return null
             return message.role === 'user' ? (
               <p key={key} className="whitespace-pre-wrap">
                 {p.text}
               </p>
             ) : (
-              <MessageResponse key={key} plugins={{ code: tapasCode }} linkSafety={links}>
+              <MessageResponse key={key} className={live.current && first >= 0 && i > last ? 'work-answer' : undefined} plugins={{ code: tapasCode }} linkSafety={links}>
                 {p.text}
               </MessageResponse>
             )

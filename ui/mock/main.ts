@@ -1112,6 +1112,7 @@ const chatHistory = [
       { type: 'reasoning', text: CHAT_REASONING, state: 'done' },
       { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: CHAT_CSV }] } },
       { type: 'step-start' },
+      { type: 'text', text: "It has `month` and `revenue`, so I'll write a line chart with a filter by region.", state: 'done' },
       { type: 'dynamic-tool', toolName: 'write', toolCallId: 'c2', state: 'output-available', input: { path: '/home/jovyan/app.py', content: CHAT_FILE }, output: { content: [{ type: 'text', text: 'Wrote app.py' }] } },
       { type: 'dynamic-tool', toolName: 'write', toolCallId: 'c2b', state: 'output-available', input: { path: '/home/jovyan/pixi.toml', content: CHAT_PIXI }, output: { content: [{ type: 'text', text: 'Wrote pixi.toml' }] } },
       { type: 'dynamic-tool', toolName: 'write', toolCallId: 'c2c', state: 'output-available', input: { path: '/home/jovyan/README.md', content: CHAT_README }, output: { content: [{ type: 'text', text: 'Wrote README.md' }] } },
@@ -1138,6 +1139,10 @@ function chatReply(model?: string): Response {
     { type: 'reasoning-start', id: 'r1' },
     ...CHAT_REASONING.split(/(?<=\s)/).map((w) => ({ type: 'reasoning-delta', id: 'r1', delta: w })),
     { type: 'reasoning-end', id: 'r1' },
+    // What pi says to the person between steps: it shows among the steps, where pi said it.
+    { type: 'text-start', id: 'n1' },
+    ..."I'll start by reading the CSV to see its columns.".split(/(?<=\s)/).map((w) => ({ type: 'text-delta', id: 'n1', delta: w })),
+    { type: 'text-end', id: 'n1' },
     { type: 'tool-input-available', toolCallId: `${id}-c1`, toolName: 'read', input: { path: 'sales.csv' }, dynamic: true },
     { type: 'tool-output-available', toolCallId: `${id}-c1`, output: { content: [{ type: 'text', text: CHAT_CSV }] }, dynamic: true },
     { type: 'finish-step' },
@@ -1145,6 +1150,10 @@ function chatReply(model?: string): Response {
     { type: 'reasoning-start', id: 'r2' },
     ...'**Writing the app**\n\nOne value per month, so a line chart. Cache the read, and let the person pick regions.'.split(/(?<=\s)/).map((w) => ({ type: 'reasoning-delta', id: 'r2', delta: w })),
     { type: 'reasoning-end', id: 'r2' },
+    // What pi says to the person between steps: it shows among the steps, where pi said it.
+    { type: 'text-start', id: 'n2' },
+    ..."It has `month` and `revenue`, so I'll write a line chart with a filter by region.".split(/(?<=\s)/).map((w) => ({ type: 'text-delta', id: 'n2', delta: w })),
+    { type: 'text-end', id: 'n2' },
     // The file comes in a piece at a time, as the model writes the call's input.
     { type: 'tool-input-start', toolCallId: `${id}-c2`, toolName: 'write', dynamic: true },
     ...JSON.stringify({ path: '/home/jovyan/app.py', content: CHAT_FILE }).match(/.{1,12}/gs)!.map((d) => ({ type: 'tool-input-delta', toolCallId: `${id}-c2`, inputTextDelta: d })),

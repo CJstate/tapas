@@ -19,8 +19,9 @@ import { Shimmer } from "./shimmer";
 /**
  * A work step: one thing pi did, as the Intelligence Hub draws it. One line
  * that says what, in the present while it runs and the past once done. A
- * click opens its detail. While it runs the detail is the live box
- * (StepLive); once done, what went in and what came out.
+ * click opens its detail: what went in and what came out. A step that runs
+ * now is not a line but the live box (StepLive), which becomes the line once
+ * the step is done.
  */
 export type StepProps = ComponentProps<typeof Collapsible>;
 
@@ -79,8 +80,10 @@ const LIVE_LINES = 24;
 export type StepLiveProps = {
   /** What pi is doing, in words ("Writing app.py"). */
   title: string;
-  /** The kind of work, under the title ("Writing code"). */
-  caption: string;
+  /** The kind of work, under the title ("Writing code"), when it says more than the title. */
+  caption?: string;
+  /** The state as a screen reader hears it after the title ("running"). */
+  said?: string;
   /** What pi writes, as it comes in: its reasoning, a file, a command. */
   text: string;
   /** The language of code; left out for prose, which wraps. */
@@ -89,13 +92,13 @@ export type StepLiveProps = {
 };
 
 /**
- * The live box of a running step: what pi is doing on the left, and what it
- * writes on the right as it comes in. The box keeps its height: the writing
- * fills it from the top, then follows the newest line, fading out at the
- * edge. It is drawn for the eye only; the step's line says the same to a
- * screen reader.
+ * The live box: the step that runs now, in place of its line. What pi is
+ * doing on the left, and what it writes on the right as it comes in. The
+ * box keeps its height: the writing fills it from the top, then follows the
+ * newest line, fading out at the edge. The writing is drawn for the eye
+ * only; a screen reader hears the title and the state.
  */
-export const StepLive = ({ title, caption, text, language, className }: StepLiveProps) => {
+export const StepLive = ({ title, caption, said, text, language, className }: StepLiveProps) => {
   const stream = useRef<HTMLDivElement>(null);
   const tail = text.split("\n").slice(-LIVE_LINES).join("\n");
   const lines = useLiveTokens(tail, language);
@@ -112,8 +115,11 @@ export const StepLive = ({ title, caption, text, language, className }: StepLive
   return (
     <div className={cn("work-live", className)}>
       <div className="work-live-summary">
-        <span className="work-live-title">{title}</span>
-        <span className="work-live-caption">{caption}</span>
+        <span className="work-live-title">
+          {title}
+          {said && <span className="sr-only">, {said}</span>}
+        </span>
+        {caption && <span className="work-live-caption">{caption}</span>}
       </div>
       <div ref={stream} className={cn("work-live-stream", language ? "code" : "prose")} aria-hidden="true">
         {lines.map((line, i) => (

@@ -764,8 +764,8 @@ p.sub.con-setup{margin:0 0 16px}
 .work-step-label{margin:0;font-size:var(--fs-3xs);font-weight:500;line-height:16px;color:var(--text-2)}
 .work-step-error{color:var(--err)}
 .work-step-thought{padding:4px 0 6px;color:var(--text-2);font-size:var(--fs-xs);line-height:20px}
-/* The live box of a running step: what pi is doing on the left, what it writes on the right as it comes in. It keeps its height; the writing follows its newest line and fades at the edge. */
-.work-live{display:flex;align-items:stretch;gap:16px;height:120px;margin:6px 0;border-radius:var(--radius-xl);background:var(--accent-soft);overflow:hidden}
+/* The live box: the step running now, in place of its line. What pi is doing on the left, what it writes on the right as it comes in. It keeps its height; the writing follows its newest line and fades at the edge. */
+.work-live{display:flex;align-items:stretch;gap:16px;height:120px;margin:2px 0;border-radius:var(--radius-xl);background:var(--accent-soft);overflow:hidden}
 .work-live-summary{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between;gap:6px;padding:20px 4px 20px 20px}
 .work-live-title{font-size:var(--fs-sm);font-weight:600;line-height:20px;color:var(--text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .work-live-caption{font-size:var(--fs-3xs);line-height:16px;color:var(--accent-text)}

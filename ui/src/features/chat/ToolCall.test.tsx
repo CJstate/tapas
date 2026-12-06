@@ -146,7 +146,7 @@ describe('ToolCall', () => {
     expect(screen.getByText('Result')).toBeTruthy()
   })
 
-  it('shows a running call open, with what pi writes as it comes in, and closes it once done', async () => {
+  it('shows a running call as the live box alone, with what pi writes as it comes in, then as one closed line', async () => {
     mockApi({})
     const writing = part('write', { state: 'input-streaming', input: { path: 'app.py', content: 'import os' }, output: undefined })
     const written = part('write', { input: { path: 'app.py', content: 'import os' } })
@@ -162,8 +162,9 @@ describe('ToolCall', () => {
       )
     }
     const { container } = renderIn(<Reply />)
-    const head = await screen.findByRole('button', { name: /Writing app\.py\s*, running/ })
-    expect(head.getAttribute('aria-expanded')).toBe('true')
+    await waitFor(() => expect(container.querySelector('.work-live-title')?.textContent).toBe('Writing app.py, running'))
+    // The box is the step: no line says the same above it.
+    expect(screen.queryByRole('button', { name: /Writing app\.py/ })).toBeNull()
     expect(container.querySelector('.work-live-stream')?.textContent).toContain('import os')
     expect(screen.getByText('Writing code')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'finish' }))
@@ -182,8 +183,8 @@ describe('ToolCall', () => {
     expect(group.getAttribute('aria-expanded')).toBe('true')
     // The finished file is its header alone, so the one being written stays in view.
     expect(screen.getByRole('button', { name: /a\.py\s*Python · 1 line/ }).getAttribute('aria-expanded')).toBe('false')
-    expect((await screen.findByRole('button', { name: /Writing b\.py\s*, running/ })).getAttribute('aria-expanded')).toBe('true')
-    expect(container.querySelector('.work-live-title')?.textContent).toBe('Writing b.py')
+    expect(screen.queryByRole('button', { name: /Writing b\.py/ })).toBeNull()
+    expect(container.querySelector('.work-live-title')?.textContent).toBe('Writing b.py, running')
     expect(container.querySelector('.work-live-stream')?.textContent).toContain('import os')
   })
 

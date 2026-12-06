@@ -79,9 +79,6 @@ export function thinkingTopic(text: string): string | undefined {
   return heads.at(-1)?.[1].trim() || undefined
 }
 
-/** The kind of work pi's reasoning is, under its title in the live box. */
-export const THINKING_CAPTION = 'Reasoning'
-
 /** The kind of work a running step is, under its title in the live box. */
 export function stepCaption(tool: string): string {
   switch (tool) {

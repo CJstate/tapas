@@ -547,15 +547,19 @@ describe('The chat at /chat', () => {
     // Working: the block is open, and the step running now shows what pi writes.
     const work = await screen.findByRole('button', { name: 'Working…' })
     expect(work.getAttribute('aria-expanded')).toBe('true')
-    expect((await screen.findByRole('button', { name: /Thinking\s*, running/ })).getAttribute('aria-expanded')).toBe('true')
     await waitFor(() => expect(document.querySelector('.work-live-stream')?.textContent).toContain('Write the file first.'))
+    // The step running now is the box alone: "Thinking" once, with no line over it.
+    expect(document.querySelector('.work-live-title')?.textContent).toBe('Thinking, running')
+    expect(screen.queryByRole('button', { name: /Thinking/ })).toBeNull()
     send(
       { type: 'reasoning-end', id: 'r1' },
       { type: 'tool-input-start', toolCallId: 'c1', toolName: 'write', dynamic: true },
       { type: 'tool-input-delta', toolCallId: 'c1', inputTextDelta: '{"path":"app.py","content":"print(1)' },
     )
-    expect(await screen.findByRole('button', { name: /Writing app\.py\s*, running/ })).toBeTruthy()
+    await waitFor(() => expect(document.querySelector('.work-live-title')?.textContent).toBe('Writing app.py, running'))
+    expect(screen.queryByRole('button', { name: /Writing app\.py/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Thought\s*, done/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelectorAll('.work-live')).toHaveLength(1)
     await waitFor(() => expect(document.querySelector('.work-live-stream')?.textContent).toContain('print(1)'))
     expect(screen.getAllByRole('button', { name: 'Working…' })).toHaveLength(1)
     send(

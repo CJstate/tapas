@@ -41,6 +41,12 @@ describe('StepLive', () => {
     expect(stream?.getAttribute('aria-hidden')).toBe('true')
   })
 
+  it('has no caption when the title says it all, and says its state to a screen reader', () => {
+    const { container } = render(<StepLive title="Thinking" said="running" text="Look at the columns." />)
+    expect(container.querySelector('.work-live-caption')).toBeNull()
+    expect(container.querySelector('.work-live-title')?.textContent).toBe('Thinking, running')
+  })
+
   it('draws only the newest lines of a long text, so the box stays its size', () => {
     const text = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n')
     const { container } = render(<StepLive title="Thinking" caption="Thinking" text={text} />)

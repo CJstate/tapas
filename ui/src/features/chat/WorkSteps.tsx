@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { type LinkSafetyConfig, Streamdown } from 'streamdown'
 import { Step, StepContent, StepHeader, StepLive } from '@/components/ai-elements/step'
 import { Work, WorkContent, WorkHeader } from '@/components/ai-elements/work'
-import { type GroupKind, STATE_SAID, THINKING_CAPTION, WORKING, groupKind, thinkingTitle, thinkingTopic, workSummary } from './steps'
+import { type GroupKind, STATE_SAID, WORKING, groupKind, thinkingTitle, thinkingTopic, workSummary } from './steps'
 import { StepGroup, ToolStep } from './ToolCall'
 
 /** A part of a reply that is work behind it: pi's reasoning, or a tool call. */
@@ -13,21 +13,22 @@ export function isStep(p: { type: string }): p is StepPart {
   return p.type === 'reasoning' || p.type === 'dynamic-tool'
 }
 
-/** Pi's reasoning as one line of the steps: open, it streams in the live box, then reads as text. */
+/** Pi's reasoning as a step: the live box while pi thinks, then one line that opens to the text. */
 function ThinkingStep({ part, streaming, links }: { part: ReasoningUIPart; streaming: boolean; links: LinkSafetyConfig }) {
   const [picked, setPicked] = useState<boolean>()
   const running = streaming && part.state === 'streaming'
+  if (running) {
+    // The topic as the title when pi names one, over "Thinking"; else "Thinking" alone.
+    const topic = thinkingTopic(part.text)
+    return <StepLive title={topic ?? thinkingTitle(true)} caption={topic && thinkingTitle(true)} said={STATE_SAID.running} text={part.text.replace(/\*\*/g, '')} />
+  }
   return (
-    <Step open={picked ?? running} onOpenChange={setPicked}>
-      <StepHeader title={thinkingTitle(running)} running={running} said={STATE_SAID[running ? 'running' : 'done']} />
+    <Step open={picked ?? false} onOpenChange={setPicked}>
+      <StepHeader title={thinkingTitle(false)} said={STATE_SAID.done} />
       <StepContent>
-        {running ? (
-          <StepLive title={thinkingTopic(part.text) ?? thinkingTitle(true)} caption={THINKING_CAPTION} text={part.text.replace(/\*\*/g, '')} />
-        ) : (
-          <div className="work-step-thought">
-            <Streamdown linkSafety={links}>{part.text}</Streamdown>
-          </div>
-        )}
+        <div className="work-step-thought">
+          <Streamdown linkSafety={links}>{part.text}</Streamdown>
+        </div>
       </StepContent>
     </Step>
   )
@@ -63,8 +64,8 @@ export function rowsOf(id: string, parts: StepPart[]): Row[] {
 
 /**
  * All of a reply's reasoning and tool calls in one block, under one header.
- * While the reply is written the block is open: each step is one line, and
- * the step running now shows what pi writes in the live box. Steps of one
+ * While the reply is written the block is open: each finished step is one
+ * line, and the step running now is the live box, with what pi writes. Steps of one
  * kind in a row are one line ("Wrote 3 files"). Once the reply is done the
  * block closes to its header, which says what was done; a reply loaded from
  * history is the same, closed. Approval cards and policy notices are not in

@@ -108,10 +108,10 @@ function liveOf(part: DynamicToolUIPart, file: StepFile | undefined): { text: st
 }
 
 /**
- * A tool call as one line of a reply's steps. A connector's call says which
- * service it reaches and whether it reads or writes. Open, a running call
- * shows what pi writes as it comes in; a finished one shows the file it
- * read or wrote, or what went in and what came out.
+ * A tool call among a reply's steps. While it runs it is the live box, with
+ * what pi writes as it comes in. Once done it is one line: a connector's
+ * call says which service it reaches and whether it reads or writes. Open,
+ * the line shows the file it read or wrote, or what went in and what came out.
  */
 export function ToolStep({ part, streaming }: { part: DynamicToolUIPart; streaming: boolean }) {
   const { mark, t, conn, mode, plan, service } = useToolCall(part)
@@ -131,11 +131,14 @@ export function ToolStep({ part, streaming }: { part: DynamicToolUIPart; streami
   const error = part.state === 'output-error' ? part.errorText : undefined
   const command = (part.input as { command?: unknown } | undefined)?.command
 
+  // A call that runs now is the live box, in place of its line.
+  if (running) {
+    return <StepLive title={title} caption={t.tapas ? [reads, service ?? 'Tapas'].filter(Boolean).join(' · ') : stepCaption(part.toolName)} said={STATE_SAID.running} {...liveOf(part, file)} />
+  }
   return (
-    <Step open={picked ?? running} onOpenChange={setPicked}>
+    <Step open={picked ?? false} onOpenChange={setPicked}>
       <StepHeader
         title={title}
-        running={running}
         said={STATE_SAID[state]}
         shown={STATE_SHOWN[state]}
         tone={state === 'failed' ? 'error' : state === 'stopped' ? 'quiet' : 'warn'}
@@ -143,9 +146,7 @@ export function ToolStep({ part, streaming }: { part: DynamicToolUIPart; streami
         extra={reads && <span className="work-step-mode">{reads}</span>}
       />
       <StepContent>
-        {running ? (
-          <StepLive title={title} caption={t.tapas ? [reads, service ?? 'Tapas'].filter(Boolean).join(' · ') : stepCaption(part.toolName)} {...liveOf(part, file)} />
-        ) : file ? (
+        {file ? (
           <div className="work-step-part">
             <StepFileCard part={part} file={file} />
           </div>
@@ -175,8 +176,8 @@ function StepFileCard({ part, file, defaultOpen, note }: { part: DynamicToolUIPa
  * Several steps of one kind in a row, as one line: "Wrote 3 files". Open, a
  * group of files is their cards, the first one open (all closed while the
  * group still works, so the file being written stays in view); any other group, and
- * a step with no file to show yet (it runs, or it failed), is the steps'
- * own lines. The group is open while one of its steps runs.
+ * a step with no file to show yet (it runs, or it failed), is the step
+ * itself: its live box, or its line. The group is open while one of its steps runs.
  */
 export function StepGroup({ kind, parts, streaming }: { kind: GroupKind; parts: DynamicToolUIPart[]; streaming: boolean }) {
   const [picked, setPicked] = useState<boolean>()

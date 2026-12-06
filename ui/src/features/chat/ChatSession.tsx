@@ -21,6 +21,7 @@ import { Confirm } from '../../components/Confirm'
 import { ApiError, problemText } from '../../lib/http'
 import { keys, useMe } from '../../lib/queries'
 import { StartSteps } from '../apps/AppDetail'
+import { ChatSkeleton } from './ChatSkeleton'
 import { tapasCode } from './highlight'
 import { MemoryNote, rememberText } from './MemoryNote'
 import { modelChanges, useChatModel } from './model'
@@ -450,7 +451,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
             .map((m) => {
               const said = m.role === 'user' ? rememberText(textOf(m)) : undefined
               return (
-                <Message key={m.id} from={m.role as 'user' | 'assistant'}>
+                <Message key={m.id} from={m.role as 'user' | 'assistant'} className={saved.current.has(m.id) ? 'chat-saved' : undefined}>
                   {changed.has(m.id) && <p className="msg-note model-note">Answered by {changed.get(m.id)}</p>}
                   <MessageContent>
                     <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
@@ -460,6 +461,8 @@ export default function ChatSession({ id, first, onControls }: Props) {
                 </Message>
               )
             })}
+          {/* A saved conversation on its way: its shape, until its messages are here. */}
+          {!loaded && !history.isError && app.state.phase !== 'starting' && app.state.phase !== 'failed' && <ChatSkeleton />}
           {app.state.phase === 'starting' && (
             <Card className="chat-start" role="status">
               <p className="muted small">Starting your chat app. This takes a minute the first time.</p>

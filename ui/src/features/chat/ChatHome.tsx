@@ -22,6 +22,7 @@ import { Banner } from '../../components/Banner'
 import { BrandLogo } from '../../components/BrandLogo'
 import { useAgentStatus } from '../ai/ai'
 import type { ChatControls } from './ChatSession'
+import { ChatSkeleton } from './ChatSkeleton'
 import { conversationsKey, newConversationId, noteStarted, useChatStatus, useWarmChatApp } from './queries'
 import { AttachButton, Attachments, ConnectorsChip, MemoryChip, ModelChip, VoiceButton, withFiles } from './ComposerTools'
 import { titleOf, useChatTitle, withTransition } from './shell'
@@ -191,7 +192,7 @@ export function ChatHome() {
   return (
     <div className={`chat ${id ? 'chat-open' : 'chat-empty'}`}>
       {id ? (
-        <Suspense fallback={<div className="chat-log" />}>
+        <Suspense fallback={<div className="chat-log">{first?.id !== id && <div className="chat-column"><ChatSkeleton /></div>}</div>}>
           <ChatSession key={id} id={id} first={first?.id === id ? first.text : undefined} onControls={onControls} />
         </Suspense>
       ) : (

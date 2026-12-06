@@ -464,7 +464,10 @@ describe('The chat at /chat', () => {
       },
     )
     renderApp(`/chat/${CONV}`)
+    // The conversation's shape stands in for it while it loads.
+    expect(await screen.findByText('Loading the conversation…')).toBeTruthy()
     const answer = await screen.findByText('Done: app.py.')
+    expect(screen.queryByText('Loading the conversation…')).toBeNull()
     const work = (await log()).getByRole('button', { name: 'Thought and wrote a file' })
     const after = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
     // Text before the first step stays over the block; the answer is under it.

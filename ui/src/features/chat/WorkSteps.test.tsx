@@ -78,6 +78,15 @@ describe('WorkSteps', () => {
     expect(screen.queryByRole('button', { name: /Wrote a\.py\s*, done/ })).toBeNull()
   })
 
+  it('keeps what pi says between two steps of one kind from folding them into one line', () => {
+    const rows = rowsOf([
+      { part: write('w1', 'a.py', true), key: 'w1' },
+      { part: { type: 'text', text: 'Now the second file.' }, key: 'm1-1' },
+      { part: write('w2', 'b.py', true), key: 'w2' },
+    ])
+    expect(rows.map((r) => r.key)).toEqual(['w1', 'm1-1', 'w2'])
+  })
+
   it('closes the box once the reply is done, and shows none for a saved reply', async () => {
     mockApi({})
     function Live() {

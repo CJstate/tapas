@@ -1,5 +1,5 @@
-import type { DynamicToolUIPart, ReasoningUIPart } from 'ai'
-import { useEffect, useRef, useState } from 'react'
+import type { DynamicToolUIPart, ReasoningUIPart, TextUIPart } from 'ai'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { type LinkSafetyConfig, Streamdown } from 'streamdown'
 import { Step, StepContent, StepHeader, StepLive, StepLiveSlot } from '@/components/ai-elements/step'
 import { Work, WorkContent, WorkHeader } from '@/components/ai-elements/work'
@@ -13,9 +13,12 @@ export function isStep(p: { type: string }): p is StepPart {
   return p.type === 'reasoning' || p.type === 'dynamic-tool'
 }
 
+/** What a reply's block holds: its steps, and what pi said to the person between them. */
+export type WorkPart = StepPart | TextUIPart
+
 /** Whether pi works on this step now: its reasoning streams, or its call has no result yet. */
-function runs(p: StepPart, streaming: boolean): boolean {
-  if (!streaming) return false
+function runs(p: WorkPart, streaming: boolean): boolean {
+  if (!streaming || p.type === 'text') return false
   return p.type === 'reasoning' ? p.state === 'streaming' : p.state === 'input-streaming' || p.state === 'input-available'
 }
 
@@ -33,16 +36,17 @@ function ThinkingStep({ part, links }: { part: ReasoningUIPart; links: LinkSafet
   )
 }
 
-/** A reply's steps as its block draws them: one at a time, or several of one kind in a row as a group. */
-type Row = { key: string; part: StepPart } | { key: string; kind: GroupKind; parts: DynamicToolUIPart[] }
+/** What a reply's block draws: a step or what pi said, one at a time, or several steps of one kind in a row as a group. */
+type Row = { key: string; part: WorkPart } | { key: string; kind: GroupKind; parts: DynamicToolUIPart[] }
 
 /**
  * Folds steps of one kind that follow each other into a group. One alone
- * keeps its own line. A row is named by its first step, so a line that
+ * keeps its own line, and what pi says between two steps keeps them apart.
+ * A row is named by its first step, so a line that
  * becomes a group when a second step joins it is the same row: it changes
  * its words in place instead of leaving and coming back.
  */
-export function rowsOf(parts: { part: StepPart; key: string }[]): Row[] {
+export function rowsOf(parts: { part: WorkPart; key: string }[]): Row[] {
   const rows: Row[] = []
   let run: { key: string; kind: GroupKind; parts: DynamicToolUIPart[] } | undefined
   const close = () => {
@@ -118,7 +122,7 @@ function thinkingLive(part: ReasoningUIPart, key: string): Live {
  * the steps already done. It shows the step that runs now, turns to the next
  * one in place, and closes when the work is over.
  */
-function Now({ step, over }: { step: { part: StepPart; key: string } | undefined; over: boolean }) {
+function Now({ step, over }: { step: { part: WorkPart; key: string } | undefined; over: boolean }) {
   const tool = useToolLive(step?.part.type === 'dynamic-tool' ? step.part : undefined)
   const running = step?.part.type === 'reasoning' ? thinkingLive(step.part, step.key) : tool
   const { live, idle } = useHeld(running, over)
@@ -135,9 +139,10 @@ function Now({ step, over }: { step: { part: StepPart; key: string } | undefined
  * line, and under them one live box shows the step that runs now, with what
  * pi writes. Steps of one kind in a row are one line ("Wrote 3 files"). A
  * new line eases in, and the box turns from one step to the next in place,
- * so nothing flashes by. Once the reply is done the block closes to its
- * header, which says what was done; a reply loaded from history is the same,
- * closed. Approval cards and policy notices are not in here: the reply
+ * so nothing flashes by. What pi says to the person between steps is in the
+ * block too, where pi said it, so the block reads in the order things
+ * happened. Once the reply is done the block closes to its header, which
+ * says what was done; a reply loaded from history is the same, closed. Approval cards and policy notices are not in here: the reply
  * shows them at its end (ToolNotice).
  */
 export function WorkSteps({
@@ -146,28 +151,41 @@ export function WorkSteps({
   streaming,
   answering = false,
   links,
+  say,
 }: {
   id: string
-  parts: StepPart[]
+  parts: WorkPart[]
   streaming: boolean
   /** Pi writes the reply's text now: the work is over, though the reply still streams. */
   answering?: boolean
   links: LinkSafetyConfig
+  /** Draws what pi said between steps, as the reply draws its text. */
+  say?: (text: string) => ReactNode
 }) {
   const [picked, setPicked] = useState<boolean>()
-  const keyed = parts.map((part, i) => ({ part, key: part.type === 'reasoning' ? `${id}-${i}` : part.toolCallId }))
+  const keyed = parts.map((part, i) => ({ part, key: part.type === 'dynamic-tool' ? part.toolCallId : `${id}-${i}` }))
   const running = keyed.filter((s) => runs(s.part, streaming))
   const done = keyed.filter((s) => !runs(s.part, streaming))
   return (
     <Work open={picked ?? streaming} onOpenChange={setPicked}>
-      <WorkHeader working={streaming} workingText={WORKING} summary={workSummary(parts.map((p) => (p.type === 'reasoning' ? undefined : p.toolName)))} />
+      <WorkHeader working={streaming} workingText={WORKING} summary={workSummary(parts.filter(isStep).map((p) => (p.type === 'reasoning' ? undefined : p.toolName)))} />
       <WorkContent>
-        {rowsOf(done).map((row) => (
+        {rowsOf(done).map((row) => {
+          const said = 'kind' in row || row.part.type !== 'text' ? undefined : row.part.text
+          // What pi said fades in where it is written and stays there.
+          if (said !== undefined)
+            return (
+              <div key={row.key} className={streaming ? 'work-said work-said-in' : 'work-said'}>
+                {say ? say(said) : said}
+              </div>
+            )
           // A line that arrives while pi works eases in; the lines of a saved reply are just there.
-          <div key={row.key} className={streaming ? 'work-row work-row-in' : 'work-row'}>
-            {'kind' in row ? <StepGroup kind={row.kind} parts={row.parts} /> : row.part.type === 'reasoning' ? <ThinkingStep part={row.part} links={links} /> : <ToolStep part={row.part} />}
-          </div>
-        ))}
+          return (
+            <div key={row.key} className={streaming ? 'work-row work-row-in' : 'work-row'}>
+              {'kind' in row ? <StepGroup kind={row.kind} parts={row.parts} /> : row.part.type === 'reasoning' ? <ThinkingStep part={row.part} links={links} /> : row.part.type === 'dynamic-tool' ? <ToolStep part={row.part} /> : null}
+            </div>
+          )
+        })}
         <Now step={running.at(-1)} over={!streaming || answering} />
       </WorkContent>
     </Work>

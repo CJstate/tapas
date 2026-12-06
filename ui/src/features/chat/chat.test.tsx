@@ -437,6 +437,52 @@ describe('The chat at /chat', () => {
     expect((await screen.findByRole('region', { name: 'Contents of app.py' })).textContent).toContain('print("hi")')
   })
 
+  it('keeps what pi said between steps in the block, in order, and the answer under it', async () => {
+    api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
+      {
+        [`GET /api/chat/conversations/${CONV}`]: {
+          body: {
+            id: CONV,
+            messages: [
+              { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Make an app' }] },
+              {
+                id: 'a1',
+                role: 'assistant',
+                parts: [
+                  { type: 'step-start' },
+                  { type: 'text', text: 'On it.', state: 'done' },
+                  { type: 'reasoning', text: 'Look first.', state: 'done' },
+                  { type: 'text', text: 'I will write the file now.', state: 'done' },
+                  { type: 'dynamic-tool', toolName: 'write', toolCallId: 't1', state: 'output-available', input: { path: 'app.py', content: 'print("hi")' }, output: { content: [{ type: 'text', text: 'ok' }] } },
+                  { type: 'text', text: 'Done: app.py.', state: 'done' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    )
+    renderApp(`/chat/${CONV}`)
+    // The conversation's shape stands in for it while it loads.
+    expect(await screen.findByText('Loading the conversation…')).toBeTruthy()
+    const answer = await screen.findByText('Done: app.py.')
+    expect(screen.queryByText('Loading the conversation…')).toBeNull()
+    const work = (await log()).getByRole('button', { name: 'Thought and wrote a file' })
+    const after = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    // Text before the first step stays over the block; the answer is under it.
+    expect(after(screen.getByText('On it.'), work)).toBe(true)
+    expect(after(work, answer)).toBe(true)
+    expect(answer.closest('.work-steps')).toBeNull()
+    // What pi said between steps is closed with them.
+    expect(screen.queryByText('I will write the file now.')).toBeNull()
+    await userEvent.click(work)
+    const said = await screen.findByText('I will write the file now.')
+    expect(said.closest('.work-steps')).toBeTruthy()
+    expect(after(screen.getByRole('button', { name: /Thought\s*, done/ }), said)).toBe(true)
+    expect(after(said, screen.getByRole('button', { name: /Wrote app\.py/ }))).toBe(true)
+  })
+
   it('folds steps of one kind in a row into one line, which opens to the files as cards', async () => {
     const write = (n: number, path: string, content: string, over: object = {}) => ({ type: 'dynamic-tool', toolName: 'write', toolCallId: `w${n}`, state: 'output-available', input: { path, content }, output: { content: [{ type: 'text', text: 'ok' }] }, ...over })
     api(
@@ -569,13 +615,14 @@ describe('The chat at /chat', () => {
       { type: 'start-step' },
       { type: 'text-start', id: 't1' },
       { type: 'text-delta', id: 't1', delta: 'Made app.py.' },
-      { type: 'text-end', id: 't1' },
-      { type: 'finish-step' },
-      { type: 'finish', finishReason: 'stop' },
     )
+    // Text is drawn in the block while pi works, where it is written: a step may still follow it.
+    await waitFor(() => expect(screen.getByText('Made app.py.').closest('.work-steps')).toBeTruthy())
+    send({ type: 'text-end', id: 't1' }, { type: 'finish-step' }, { type: 'finish', finishReason: 'stop' })
     go.enqueue(enc.encode('data: [DONE]\n\n'))
     go.close()
-    expect(await screen.findByText('Made app.py.')).toBeTruthy()
+    // Done: the text after the last step is the answer, under the block.
+    await waitFor(() => expect(screen.getByText('Made app.py.').closest('.work-steps')).toBeNull())
     const done = await screen.findByRole('button', { name: 'Thought and wrote a file' })
     await waitFor(() => expect(done.getAttribute('aria-expanded')).toBe('false'))
     expect(document.querySelector('.work-live')).toBeNull()

@@ -689,6 +689,15 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-composer textarea:focus-visible{outline:none}
 /* Links in a reply are in Tapas's link color (Streamdown draws them as buttons, in ink). */
 .chat-log [data-streamdown=link]{color:var(--accent-text)}
+/* A saved conversation on its way. It waits a moment before it shows, so a fast load does not flash it. */
+.chat-skeleton{animation:work-fade var(--duration-base) var(--ease-standard) 150ms both}
+.chat-skeleton-rows{display:flex;flex-direction:column;gap:12px;animation:chat-skeleton 1.4s ease-in-out infinite}
+.chat-skeleton-asked{align-self:flex-end;height:44px;margin:8px 0;border-radius:16px;background:color-mix(in srgb,var(--text) 9%,transparent)}
+.chat-skeleton-line{height:14px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--text) 9%,transparent)}
+@keyframes chat-skeleton{50%{opacity:.5}}
+/* The saved messages, once here, fade in over it. */
+.chat-saved{animation:work-fade var(--duration-base) var(--ease-standard)}
+@media (prefers-reduced-motion:reduce){.chat-skeleton,.chat-skeleton-rows,.chat-saved{animation:none}}
 .chat-composer textarea{padding:20px 20px 4px;font-size:var(--fs-sm);line-height:22px}
 .chat-composer textarea::placeholder{color:var(--text-3)}
 .chat-composer [data-align=block-end].composer-bar{padding:8px 14px 14px 14px;gap:4px}
@@ -778,10 +787,16 @@ p.sub.con-setup{margin:0 0 16px}
 .work-live-slot{overflow:hidden}
 /* A step's line arriving while pi works: it opens and fades in, so the box under it moves down instead of jumping. */
 .work-row{min-width:0}
+/* What pi said between steps, in the block where pi said it, as the reply's text reads. */
+.work-said{min-width:0;padding:6px 0}
+.work-said-in{animation:work-fade var(--duration-base) var(--ease-standard)}
+/* The answer of a reply just written: it was in the block while pi worked, and steps out as the block closes. */
+.work-answer{animation:work-answer var(--duration-base) var(--ease-standard)}
+@keyframes work-answer{from{transform:translateX(24px)}}
 .work-row-in{animation:work-row-in var(--duration-base) var(--ease-standard)}
 @keyframes work-fade{from{opacity:0}}
 @keyframes work-row-in{from{opacity:0;max-height:0;transform:translateY(4px);overflow:hidden}to{opacity:1;max-height:28px;transform:none;overflow:hidden}}
-@media (prefers-reduced-motion:reduce){.work-live-in,.work-row-in{animation:none}.work-live-stream{transition:none}}
+@media (prefers-reduced-motion:reduce){.work-live-in,.work-row-in,.work-said-in,.work-answer{animation:none}.work-live-stream{transition:none}}
 .work-live-stream.code{font-family:var(--font-mono);white-space:pre}
 .work-live-stream.prose{white-space:pre-wrap;overflow-wrap:anywhere}
 /* Following the newest line: the older lines fade out at the top instead. */

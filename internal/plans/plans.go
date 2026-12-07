@@ -307,6 +307,23 @@ func (s *Service) Reject(ctx context.Context, actor model.Actor, owner, id strin
 	return s.after(ctx, owner, id), nil
 }
 
+// Withdraw ends owner's pending plan id as Failed with reason, when whoever
+// asked for it no longer waits for the decision. A plan already decided,
+// expired or gone is left as it is. It is not audited: nothing was decided.
+func (s *Service) Withdraw(ctx context.Context, owner, id, reason string) error {
+	p, err := s.Get(ctx, owner, id)
+	if errors.Is(err, ErrNotFound) || err == nil && p.State != Pending {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.DB.Plans().Transition(ctx, model.Actor{Person: owner}, p.row, Pending, Failed, reason, Audit{}); err != nil && !errors.Is(err, store.ErrConflict) {
+		return err
+	}
+	return nil
+}
+
 func (s *Service) after(ctx context.Context, owner, id string) Plan {
 	p, err := s.Get(ctx, owner, id)
 	if err != nil {

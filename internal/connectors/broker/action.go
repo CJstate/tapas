@@ -127,7 +127,8 @@ func (a *CallAction) auditStored(ctx context.Context, c *call) func(id string, e
 // Apply makes the approved call p for its owner: the checks again, the
 // policy in the apply phase (anything but allow refuses), the connection's
 // token, then the stored arguments forwarded once. Its audit row names the
-// plan. A tool error from the connector fails the plan.
+// plan. A tool error from the connector fails the plan. The answer goes to
+// the agent's call when it waits on the plan (hold.go).
 func (a *CallAction) Apply(ctx context.Context, p actions.Proposal) error {
 	c := a.newCall(ctx, phaseApply, p)
 	c.plan = plans.ApplyingID(ctx)
@@ -138,6 +139,9 @@ func (a *CallAction) Apply(ctx context.Context, p actions.Proposal) error {
 	if res == nil {
 		res = a.b.run(ctx, c)
 	}
+	// The agent's call that waits on this plan, if one does, gets the
+	// answer itself: the plan keeps none.
+	a.b.holds.deliver(c.plan, res)
 	// The connector may have acted: the outcome stands even when its row
 	// cannot be written (appendRow logs that).
 	_ = a.b.appendRow(ctx, c)

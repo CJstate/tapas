@@ -3,8 +3,8 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { type LinkSafetyConfig, Streamdown } from 'streamdown'
 import { Step, StepContent, StepHeader, StepLive, StepLiveSlot } from '@/components/ai-elements/step'
 import { Work, WorkContent, WorkHeader } from '@/components/ai-elements/work'
-import { type GroupKind, STATE_SAID, WORKING, groupKind, thinkingTitle, thinkingTopic, workSummary } from './steps'
-import { type Live, StepGroup, ToolStep, useToolLive } from './ToolCall'
+import { type GroupKind, STATE_SAID, WAITING, WORKING, groupKind, thinkingTitle, thinkingTopic, workSummary } from './steps'
+import { type Live, StepGroup, ToolStep, useToolLive, waits } from './ToolCall'
 
 /** A part of a reply that is work behind it: pi's reasoning, or a tool call. */
 export type StepPart = ReasoningUIPart | DynamicToolUIPart
@@ -142,8 +142,11 @@ function Now({ step, over }: { step: { part: WorkPart; key: string } | undefined
  * so nothing flashes by. What pi says to the person between steps is in the
  * block too, where pi said it, so the block reads in the order things
  * happened. Once the reply is done the block closes to its header, which
- * says what was done; a reply loaded from history is the same, closed. Approval cards and policy notices are not in here: the reply
- * shows them at its end (ToolNotice).
+ * says what was done; a reply loaded from history is the same, closed.
+ * Approval cards and policy notices are not in here (ToolNotice): a change
+ * held for approval ends the block, the reply shows its card under it, and
+ * what pi does once the person decided is the reply's next block. While pi
+ * waits for that decision the header says so and the live box is empty.
  */
 export function WorkSteps({
   id,
@@ -166,9 +169,12 @@ export function WorkSteps({
   const keyed = parts.map((part, i) => ({ part, key: part.type === 'dynamic-tool' ? part.toolCallId : `${id}-${i}` }))
   const running = keyed.filter((s) => runs(s.part, streaming))
   const done = keyed.filter((s) => !runs(s.part, streaming))
+  // Pi waits for the person: the block's last step is a call held open for their decision.
+  const end = parts.at(-1)
+  const waiting = streaming && running.length === 0 && end?.type === 'dynamic-tool' && waits(end)
   return (
     <Work open={picked ?? streaming} onOpenChange={setPicked}>
-      <WorkHeader working={streaming} workingText={WORKING} summary={workSummary(parts.filter(isStep).map((p) => (p.type === 'reasoning' ? undefined : p.toolName)))} />
+      <WorkHeader working={streaming} workingText={waiting ? WAITING : WORKING} summary={workSummary(parts.filter(isStep).map((p) => (p.type === 'reasoning' ? undefined : p.toolName)))} />
       <WorkContent>
         {rowsOf(done).map((row) => {
           const said = 'kind' in row || row.part.type !== 'text' ? undefined : row.part.text
@@ -186,7 +192,7 @@ export function WorkSteps({
             </div>
           )
         })}
-        <Now step={running.at(-1)} over={!streaming || answering} />
+        <Now step={running.at(-1)} over={!streaming || answering || waiting} />
       </WorkContent>
     </Work>
   )

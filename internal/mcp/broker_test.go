@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -195,4 +196,91 @@ func callText(t *testing.T, cs *sdk.ClientSession, name string) string {
 		t.Fatal(err)
 	}
 	return res.Content[0].(*sdk.TextContent).Text
+}
+
+// notifyingBroker tells the caller "held" when it may, and answers whether
+// it could.
+type notifyingBroker struct{ fakeBroker }
+
+func (b *notifyingBroker) Call(ctx context.Context, c connectors.Caller, _ string, _ json.RawMessage) (*sdk.CallToolResult, bool) {
+	text := "no way to tell"
+	if c.Notify != nil {
+		text = "told"
+		if err := c.Notify(ctx, "held"); err != nil {
+			text = err.Error()
+		}
+	}
+	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}}, true
+}
+
+// holding sets HoldHeader on every request.
+type holding struct{ value string }
+
+func (h holding) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer tok")
+	if h.value != "" {
+		r.Header.Set(mcp.HoldHeader, h.value)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// A client that set HoldHeader and gave a progress token can be told about
+// its call while the call is open; any other client cannot.
+func TestOnlyAClientThatAskedToWaitIsNotified(t *testing.T) {
+	t.Parallel()
+	verify := func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
+		info := &auth.TokenInfo{UserID: "alice", Scopes: []string{mcp.ScopeRead}}
+		mcp.SetCaller(info, connectors.Caller{Principal: authz.Principal{ID: "alice"}, Token: token.Token{ID: "t-1", Owner: "alice"}})
+		return info, nil
+	}
+	s := httptest.NewServer(mcp.NewHandler(mcp.Config{API: http.NotFoundHandler(), Doc: &huma.OpenAPI{}, Verify: verify, Broker: &notifyingBroker{}}))
+	t.Cleanup(s.Close)
+	for _, tc := range []struct {
+		name, header string
+		token        any
+		want         string
+		told         bool
+	}{
+		{"asked with a token", mcp.HoldApproval, "p-1", "told", true},
+		{"asked without a token", mcp.HoldApproval, nil, "no way to tell", false},
+		{"did not ask", "", "p-1", "no way to tell", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			told := make(chan string, 1)
+			c := sdk.NewClient(&sdk.Implementation{Name: "pi", Version: "1"}, &sdk.ClientOptions{
+				ProgressNotificationHandler: func(_ context.Context, req *sdk.ProgressNotificationClientRequest) {
+					told <- req.Params.Message
+				},
+			})
+			cs, err := c.Connect(context.Background(), &sdk.StreamableClientTransport{
+				Endpoint: s.URL, HTTPClient: &http.Client{Transport: holding{tc.header}}, MaxRetries: -1,
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cs.Close()
+			params := &sdk.CallToolParams{Name: "fake__post", Arguments: map[string]any{}}
+			if tc.token != nil {
+				params.SetProgressToken(tc.token)
+			}
+			res, err := cs.CallTool(context.Background(), params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.Content[0].(*sdk.TextContent).Text; got != tc.want {
+				t.Fatalf("answer %q, want %q", got, tc.want)
+			}
+			select {
+			case m := <-told:
+				if !tc.told || m != "held" {
+					t.Fatalf("told %q", m)
+				}
+			case <-time.After(200 * time.Millisecond):
+				if tc.told {
+					t.Fatal("the client was not told")
+				}
+			}
+		})
+	}
 }

@@ -337,6 +337,19 @@ test("pi reaches its owner's connectors through the helper's /mcp, holding no to
   assert.deepEqual(servers.docs, { url: 'https://docs.example.org/mcp' })
 })
 
+test('the chat asks Tapas to hold a write that needs approval; the terminal does not', () => {
+  const h = home()
+  configure({ ...platform(h), JAVO_MCP_HOLD: 'approval' })
+  assert.deepEqual(read(h, 'mcp.json').mcpServers.tapas, {
+    url: 'http://127.0.0.1:7690/mcp',
+    exposure: 'hidden',
+    toolExposure: { '*__*': 'direct' },
+    headers: { 'X-Javo-Hold': 'approval' },
+  })
+  configure(platform(h))
+  assert.equal(read(h, 'mcp.json').mcpServers.tapas.headers, undefined)
+})
+
 test('with no helper (javo local) no MCP server is added', () => {
   const h = home()
   configure({ ...platform(h), JAVO_AGENT_BASE_URL: 'https://model.example.org/v1', JAVO_AGENT_KEY: 'k' })

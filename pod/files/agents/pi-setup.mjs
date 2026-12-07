@@ -244,6 +244,14 @@ const MCP_URL = new URL('mcp', HELPER_URL).href
 // stay hidden, since the agent reaches the API through javo-api.
 const MCP_ENTRY = { url: MCP_URL, exposure: 'hidden', toolExposure: { '*__*': 'direct' } }
 
+// HOLD_HEADERS ask Tapas to keep a write that needs approval open until the
+// person decides (internal/mcp, HoldHeader), instead of answering with the
+// plan. Only the chat asks (chat-start.sh sets JAVO_MCP_HOLD=approval): it
+// shows the plan as a card while the call is open. In the terminal nothing
+// would show it, so pi there gets the plan and its approve link.
+const HOLD = 'approval'
+const HOLD_HEADERS = { 'X-Javo-Hold': HOLD }
+
 // ownMcp sets mcp.json's tapas server when tapas is true, and with tapas
 // false takes away a tapas server pi-setup wrote, which would point at a
 // helper that is not there. It makes mcpServers.frames (pi 1.4.0
@@ -253,8 +261,9 @@ const MCP_ENTRY = { url: MCP_URL, exposure: 'hidden', toolExposure: { '*__*': 'd
 // Tapas's to change is left byte for byte, and with neither no file is made.
 // A file that is not JSON, not an object, or whose mcpServers is not an
 // object (an array, null, a string) is replaced, its text kept in
-// mcp.json.javo-bak, when an entry is set, and left alone otherwise.
-export function ownMcp(dir, url, tapas) {
+// mcp.json.javo-bak, when an entry is set, and left alone otherwise. With
+// hold the tapas entry also carries HOLD_HEADERS.
+export function ownMcp(dir, url, tapas, hold) {
   const path = join(dir, 'mcp.json')
   const cur = readText(path)
   if (cur === undefined && !url && !tapas) return
@@ -272,7 +281,7 @@ export function ownMcp(dir, url, tapas) {
   let changed = Boolean(url || tapas)
   if (tapas) {
     cfg.mcpServers ??= {}
-    cfg.mcpServers[MCP_SERVER] = MCP_ENTRY
+    cfg.mcpServers[MCP_SERVER] = hold ? { ...MCP_ENTRY, headers: HOLD_HEADERS } : MCP_ENTRY
   } else if (cfg.mcpServers?.[MCP_SERVER]?.url === MCP_URL) {
     delete cfg.mcpServers[MCP_SERVER]
     changed = true
@@ -311,7 +320,7 @@ export function configure(env) {
   }
   const settings = signed ? undefined : nextSettings(dir, want, managed)
   if (settings !== undefined) next['settings.json'] = sha(settings)
-  ownMcp(dir, env.JAVO_FRAMES_URL, Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL))
+  ownMcp(dir, env.JAVO_FRAMES_URL, Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL), env.JAVO_MCP_HOLD === HOLD)
   const append = ownAppendSystem(dir, managed)
   if (append !== undefined) next[APPEND_SYSTEM] = sha(append)
   if (Object.keys(next).length > 0 || existsSync(join(dir, MANAGED))) {

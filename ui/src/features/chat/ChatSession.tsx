@@ -27,7 +27,7 @@ import { MemoryNote, rememberText } from './MemoryNote'
 import { modelChanges, useChatModel } from './model'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
-import { ToolNotice } from './ToolCall'
+import { ToolNotice, markOf } from './ToolCall'
 import { type WorkPart, WorkSteps, isStep } from './WorkSteps'
 
 /** How long after a reply the memory list is read once more: learning runs after the reply, in the background. */
@@ -128,13 +128,19 @@ export function failureOf(err: Error, reason: string | undefined): { text: strin
 
 /**
  * A message's parts in order. A reply's reasoning and tool calls are drawn
- * once, as one block of steps where the first of them is. What pi says
- * between steps is in the block, where pi said it. While the reply is
- * written all of its text from the first step on is in the block, so text
- * is drawn where it is written and never moves when a step follows it. Once
+ * as a block of steps where the first of them is. What pi says between
+ * steps is in the block, where pi said it. While the reply is written all
+ * of its text from the block's first step on is in the block, so text is
+ * drawn where it is written and never moves when a step follows it. Once
  * the reply is done, the text after the last step is the answer, under the
- * block. What a tool call asks of the person (an approval card, a policy
- * notice) comes last, in the order the calls were made.
+ * block.
+ *
+ * A call Tapas holds open for the person's approval ends a block: pi waits
+ * for it, so its card comes right under the block, and what pi does once
+ * the person decided is the reply's next block. What any other call asks of
+ * the person (a policy notice, or the card of a change the call was only
+ * answered with, which pi did not wait for) comes last, in the order the
+ * calls were made.
  */
 function Parts({
   message,
@@ -148,28 +154,47 @@ function Parts({
   /** Sends what the person decided in an approval card, so pi goes on. */
   onFollowUp: (text: string) => void
 }) {
-  const steps = message.parts.filter(isStep)
-  const first = message.parts.findIndex(isStep)
-  const last = message.parts.map((p) => isStep(p)).lastIndexOf(true)
+  const parts = message.parts
+  const first = parts.findIndex(isStep)
+  const last = parts.map((p) => isStep(p)).lastIndexOf(true)
+  /** Whether pi waited on this call for the person's decision. */
+  const isHeld = (p: UIMessage['parts'][number]) => {
+    const mark = p.type === 'dynamic-tool' ? markOf(p) : undefined
+    return mark?.kind === 'approval' && mark.held
+  }
+  // The calls held open for approval: each ends a block of steps.
+  const held = parts.flatMap((p, i) => (isHeld(p) ? [i] : []))
+  /** The block a part is of: how many held calls come before it. */
+  const blockOf = (i: number) => held.filter((h) => h < i).length
+  // Each block's first and last step, -1 for a block with none.
+  const blocks = Array.from({ length: held.length + 1 }, (_, b) => {
+    const steps = parts.flatMap((p, i) => (isStep(p) && blockOf(i) === b ? [i] : []))
+    return { first: steps[0] ?? -1, last: steps.at(-1) ?? -1 }
+  })
+  // The block pi works in now is the last one with a step.
+  const current = blocks.map((b) => b.first >= 0).lastIndexOf(true)
   // The reply was written while this was on screen: its answer steps out of the block when it is done.
   const live = useRef(streaming)
   if (streaming) live.current = true
-  /** The text is in the block of steps, not under it. */
-  const within = (p: UIMessage['parts'][number], i: number) => first >= 0 && i > first && p.type === 'text' && (streaming || i < last)
-  const work = message.parts.filter((p, i): p is WorkPart => isStep(p) || (within(p, i) && p.type === 'text' && p.text.trim() !== ''))
+  /** The text is in a block of steps, not under it. */
+  const within = (p: UIMessage['parts'][number], i: number) => {
+    const b = blockOf(i)
+    const { first, last } = blocks[b]
+    return p.type === 'text' && first >= 0 && i > first && (i < last || (streaming && b === current))
+  }
+  const work = (b: number) => parts.filter((p, i): p is WorkPart => blockOf(i) === b && (isStep(p) || (within(p, i) && p.type === 'text' && p.text.trim() !== '')))
   const say = (text: string) => (
     <MessageResponse plugins={{ code: tapasCode }} linkSafety={links}>
       {text}
     </MessageResponse>
   )
   // Pi writes its answer: the last part is text that still streams.
-  const end = message.parts.at(-1)
+  const end = parts.at(-1)
   const answering = streaming && end?.type === 'text' && end.state === 'streaming'
   return (
     <>
-      {message.parts.map((p, i) => {
+      {parts.map((p, i) => {
         const key = `${message.id}-${i}`
-        const block = i === first && <WorkSteps key={`${message.id}-steps`} id={message.id} parts={work} streaming={streaming} answering={answering} links={links} say={say} />
         switch (p.type) {
           case 'text':
             if (within(p, i)) return null
@@ -183,14 +208,20 @@ function Parts({
               </MessageResponse>
             )
           case 'reasoning':
-          case 'dynamic-tool':
-            return block || null
+          case 'dynamic-tool': {
+            const b = blockOf(i)
+            // The first block keeps the reply's own id, as when it was the only one.
+            const id = b === 0 ? message.id : `${message.id}-${b}`
+            const block = i === blocks[b].first && <WorkSteps key={`${id}-steps`} id={id} parts={work(b)} streaming={streaming && b === current} answering={answering} links={links} say={say} />
+            const card = held.includes(i) && p.type === 'dynamic-tool' && <ToolNotice key={`${p.toolCallId}-notice`} part={p} onFollowUp={onFollowUp} />
+            return block || card ? [block, card] : null
+          }
           default:
             // step-start, and any part the chat does not draw yet.
             return null
         }
       })}
-      {steps.map((p) => p.type === 'dynamic-tool' && <ToolNotice key={p.toolCallId} part={p} onFollowUp={onFollowUp} />)}
+      {parts.map((p) => p.type === 'dynamic-tool' && !isHeld(p) && <ToolNotice key={p.toolCallId} part={p} onFollowUp={onFollowUp} />)}
     </>
   )
 }

@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { DynamicToolUIPart } from 'ai'
 import type { Plan } from '../../api'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderIn } from '../../test/api'
 import { me, plan } from '../../test/fixtures'
@@ -67,6 +68,10 @@ const held = (over: Record<string, unknown> = {}) =>
   })
 
 const approval = { tapas: { kind: 'approval', planId: 'p4', approveUrl: 'https://tapas.example.org/approvals/p4' } }
+/** The mark of a call Tapas keeps open until the person decides. */
+const heldOpen = { tapas: { kind: 'approval', planId: 'p4', held: true } }
+/** That call while it waits: its output so far is the plan, as Tapas said it. */
+const waiting = { toolMetadata: heldOpen, preliminary: true, output: { content: [{ type: 'text', text: '{"planId":"p4","state":"awaiting_approval"}' }] } }
 const denial = { tapas: { kind: 'denied', message: "Not allowed by the platform's policy: Duplicating Notion pages is turned off." } }
 
 describe('tool names', () => {
@@ -85,7 +90,8 @@ describe('tool names', () => {
   })
 
   it('reads only marks with their fields', () => {
-    expect(markOf(part('x', { toolMetadata: approval }))).toEqual({ kind: 'approval', planId: 'p4' })
+    expect(markOf(part('x', { toolMetadata: approval }))).toEqual({ kind: 'approval', planId: 'p4', held: false })
+    expect(markOf(part('x', { toolMetadata: heldOpen }))).toEqual({ kind: 'approval', planId: 'p4', held: true })
     expect(markOf(part('x', { toolMetadata: { tapas: { kind: 'approval' } } }))).toBeUndefined()
     expect(markOf(part('x', { toolMetadata: { tapas: { kind: 'other' } } }))).toBeUndefined()
     expect(markOf(part('x'))).toBeUndefined()
@@ -171,6 +177,64 @@ describe('ToolCall', () => {
     expect(within(header).getByText(', done')).toBeTruthy()
     expect(followUp).toHaveBeenCalledTimes(1)
     expect(followUp.mock.calls[0][0]).toMatch(/^I approved notion-create-pages in Notion, and it ran\./)
+  })
+
+  it('shows a call held open for approval as waiting, and tells pi nothing once it is approved: pi waits for the call', async () => {
+    const calls = mockApi({
+      'GET /api/me': { body: me },
+      'GET /api/connectors': { body: { items: [notion] } },
+      'GET /api/plans/p4': { body: held() },
+      'POST /api/plans/p4/approve': { body: held({ state: 'applied' }) },
+    })
+    const followUp = vi.fn()
+    const name = 'mcp__tapas__notion__notion-create-pages'
+    let finish = () => {}
+    /** The call as the stream gives it: waiting, then with its own result. */
+    function Call() {
+      const [done, setDone] = useState(false)
+      finish = () => setDone(true)
+      return <ToolCall part={part(name, done ? { toolMetadata: heldOpen } : waiting)} onFollowUp={followUp} />
+    }
+    renderIn(<Call />)
+    const header = await screen.findByRole('button', { name: /Notion: Create pages/ })
+    expect(within(header).getByText(', waiting for you')).toBeTruthy()
+    // Open, the step does not show the plan as if it were the call's result.
+    await userEvent.click(header)
+    expect(screen.queryByText(/awaiting_approval/)).toBeNull()
+    const card = await screen.findByRole('article', { name: /run notion-create-pages in Notion/ })
+    await userEvent.click(within(card).getByRole('button', { name: 'Run notion-create-pages' }))
+    await waitFor(() => expect(calls.count('POST', '/api/plans/p4/approve')).toBe(1))
+    expect(await within(card).findByText('Done. Notion took the call.')).toBeTruthy()
+    expect(followUp).not.toHaveBeenCalled()
+    // The call's own result arrives: the step is done, and the card stays as what was decided.
+    act(() => finish())
+    expect(await within(screen.getByRole('button', { name: /Notion: Create pages/ })).findByText(', done')).toBeTruthy()
+    expect(screen.getByRole('article', { name: /run notion-create-pages in Notion/ })).toBeTruthy()
+  })
+
+  it('shows a held call the person declined as declined', async () => {
+    mockApi({
+      'GET /api/me': { body: me },
+      'GET /api/connectors': { body: { items: [notion] } },
+      'GET /api/plans/p4': { body: held({ state: 'rejected' }) },
+    })
+    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: heldOpen, state: 'output-error', output: undefined, errorText: 'The person declined this change.' })} />)
+    const header = await screen.findByRole('button', { name: /Notion: Create pages/ })
+    expect(await within(header).findByText('Declined')).toBeTruthy()
+  })
+
+  it('shows a held call whose change is no longer kept as its own result, with no card', async () => {
+    const calls = mockApi({
+      'GET /api/me': { body: me },
+      'GET /api/connectors': { body: { items: [notion] } },
+      'GET /api/plans/p4': { status: 404, body: { title: 'Not found' } },
+    })
+    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: heldOpen })} />)
+    const header = await screen.findByRole('button', { name: /Notion: Create pages/ })
+    await waitFor(() => expect(calls.count('GET', '/api/plans/p4')).toBeGreaterThan(0))
+    expect(within(header).getByText(', done')).toBeTruthy()
+    expect(screen.queryByText('This change waits for your approval')).toBeNull()
+    expect(screen.queryByText('Loading the change')).toBeNull()
   })
 
   it('shows a change decided elsewhere once it is read again', async () => {

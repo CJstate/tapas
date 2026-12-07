@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nebari-dev/javo/internal/connectors"
 	"github.com/nebari-dev/javo/internal/connectors/catalog"
 )
 
@@ -115,6 +116,26 @@ func TestAnEntryBecomesAValidConnector(t *testing.T) {
 		}
 		if c.CatalogID != e.ID || c.Enabled {
 			t.Errorf("%s: %+v", e.ID, c)
+		}
+	}
+}
+
+// GitHub's tools that only read run without an approval: an agent asks who
+// it works for (get_me) before nearly anything else, and a tool with no
+// mode is a write. Its tools that change something have no mode here.
+func TestGitHubReadsNeedNoApproval(t *testing.T) {
+	e, ok := catalog.Get("github")
+	if !ok {
+		t.Fatal("no github entry")
+	}
+	for _, tool := range []string{"get_me", "get_file_contents", "list_issues", "list_pull_requests", "search_repositories", "list_commits"} {
+		if got := connectors.ModeOf(e.ToolModes, tool); got != connectors.ToolRead {
+			t.Errorf("%s is %s, want read", tool, got)
+		}
+	}
+	for _, tool := range []string{"create_issue", "merge_pull_request", "push_files", "delete_file"} {
+		if got := connectors.ModeOf(e.ToolModes, tool); got != connectors.ToolWrite {
+			t.Errorf("%s is %s, want write", tool, got)
 		}
 	}
 }

@@ -856,10 +856,7 @@ p.sub.con-setup{margin:0 0 16px}
 /* Home: the daily brief. The animated mark and the greeting with the date,
  * then the person's recent apps. Sizes follow the Intelligence Hub "Sidebar
  * expanded" Home frame. */
-/* Home fills the content area: no width cap, 100px either side on standard screens. */
 .home{padding-top:16px;display:flex;flex-direction:column;gap:32px}
-.main:has(>.home){max-width:none}
-@media (min-width:1101px){.main:has(>.home){padding-inline:100px}}
 .home-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px 24px;flex-wrap:wrap}
 .home-hello{display:flex;align-items:center;gap:27px;min-width:0}
 .home-mark{flex:none;display:flex}

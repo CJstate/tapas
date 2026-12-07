@@ -84,7 +84,7 @@ func newConnectorBroker(cfg Config) connectorBroker {
 	}
 	return broker.New(broker.Config{
 		Connectors: cfg.Connectors, Forwarder: &client.Client{HTTP: connectorHTTP(cfg)}, Tokens: cfg.ConnectorTokens, Audit: cfg.Store.Audit(), Policy: cfg.ConnectorPolicy,
-		PublicURL: cfg.MCP.PublicURL, Now: cfg.Now,
+		PublicURL: cfg.MCP.PublicURL, Now: cfg.Now, Plans: cfg.Plans,
 	})
 }
 

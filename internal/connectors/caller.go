@@ -29,6 +29,12 @@ type Caller struct {
 	// cap checks of any proposal apply. A refusal by that route is a
 	// *ProposalRefused. nil when the caller cannot propose.
 	Propose func(ctx context.Context, p actions.Proposal) (Proposed, error)
+	// Notify tells the caller something about its call while the call is
+	// still open (an MCP progress notification). Set only for a caller that
+	// asked to wait on a held write and can be told: the broker then keeps
+	// the call open until the plan is decided, instead of answering with
+	// the plan. nil for every other caller.
+	Notify func(ctx context.Context, message string) error
 }
 
 // Proposed is a plan a proposal became: its handle and the page its owner

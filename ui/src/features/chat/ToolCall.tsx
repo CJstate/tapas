@@ -18,13 +18,20 @@ import { type GroupKind, STATE_SAID, STATE_SHOWN, type StepFile, type StepState,
 const TAPAS = 'mcp__tapas__'
 
 /** What the chat bridge marked a Tapas tool call as (internal/chatbridge, toolMetadata). */
-export type Mark = { kind: 'approval'; planId: string } | { kind: 'denied'; message: string }
+export type Mark =
+  | {
+      kind: 'approval'
+      planId: string
+      /** Tapas kept the call open until the person decided, so pi waited for it and has its result. */
+      held: boolean
+    }
+  | { kind: 'denied'; message: string }
 
 /** The bridge's mark on a tool call, or undefined when it has none. */
 export function markOf(p: DynamicToolUIPart): Mark | undefined {
   const t = (p.toolMetadata as { tapas?: Record<string, unknown> } | undefined)?.tapas
   if (!t) return undefined
-  if (t.kind === 'approval' && typeof t.planId === 'string' && t.planId) return { kind: 'approval', planId: t.planId }
+  if (t.kind === 'approval' && typeof t.planId === 'string' && t.planId) return { kind: 'approval', planId: t.planId, held: t.held === true }
   if (t.kind === 'denied' && typeof t.message === 'string') return { kind: 'denied', message: t.message }
   return undefined
 }
@@ -39,6 +46,15 @@ export function toolOf(name: string): { tapas: boolean; connector?: string; tool
   const rest = name.slice(TAPAS.length)
   const i = rest.indexOf('__')
   return i > 0 ? { tapas: true, connector: rest.slice(0, i), tool: rest.slice(i + 2) } : { tapas: true, tool: rest }
+}
+
+/**
+ * Whether a tool call is held open now for the person's decision: Tapas has
+ * said which change it waits on (a preliminary output), and its own result
+ * comes once the person decides. Pi waits for it.
+ */
+export function waits(p: DynamicToolUIPart): boolean {
+  return p.state === 'output-available' && p.preliminary === true
 }
 
 /** A tool's name in words, without its service's name in front: notion-create-pages in notion is "Create pages". */
@@ -60,9 +76,11 @@ function reasonOf(message: string): string {
 }
 
 /**
- * What the chat tells pi once the person decides a held change in the
- * chat, so pi goes on: pi only learned the change was held. Undefined for
- * a plan not decided yet, still applying or expired.
+ * What the chat tells pi once the person decides a change in the chat
+ * that the call was answered with (Tapas did not keep the call open), so pi
+ * goes on: pi only learned the change waits. Undefined for a plan not
+ * decided yet, still applying or expired. A call Tapas held open needs
+ * none: its result is the decision's.
  */
 export function followUpOf(p: Plan, tool: string, service: string): string | undefined {
   switch (p.state) {
@@ -79,7 +97,8 @@ export function followUpOf(p: Plan, tool: string, service: string): string | und
 
 /** A tool call's result as pi gave it to the model: its text blocks, else the whole value. */
 export function outputOf(p: DynamicToolUIPart): unknown {
-  if (p.state !== 'output-available') return undefined
+  // A held call's output so far is only the plan it waits on, which the card shows.
+  if (p.state !== 'output-available' || p.preliminary) return undefined
   const content = (p.output as { content?: { type?: string; text?: string }[] } | undefined)?.content
   if (Array.isArray(content)) {
     const text = content.flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n')
@@ -154,7 +173,12 @@ export function ToolStep({ part }: { part: DynamicToolUIPart }) {
   const unfinished = part.state === 'input-streaming' || part.state === 'input-available'
   let state: StepState = unfinished ? 'stopped' : part.state === 'output-error' ? 'failed' : 'done'
   if (mark?.kind === 'denied') state = 'blocked'
-  else if (mark?.kind === 'approval') state = !plan.data || plan.data.state === 'pending' ? 'waiting' : 'done'
+  else if (mark?.kind === 'approval') {
+    // A held call's own result says how it ended; any other was only answered with its plan.
+    if (plan.data?.state === 'rejected') state = 'declined'
+    else if (mark.held) state = waits(part) ? 'waiting' : part.state === 'output-error' ? 'failed' : 'done'
+    else state = !plan.data || plan.data.state === 'pending' ? 'waiting' : 'done'
+  }
 
   const title = titleOf(part, t, service, unfinished)
   const reads = mode && (mode === 'write' ? 'Writes' : 'Reads')
@@ -169,7 +193,7 @@ export function ToolStep({ part }: { part: DynamicToolUIPart }) {
         title={title}
         said={STATE_SAID[state]}
         shown={STATE_SHOWN[state]}
-        tone={state === 'failed' ? 'error' : state === 'stopped' ? 'quiet' : 'warn'}
+        tone={state === 'failed' ? 'error' : state === 'stopped' || state === 'declined' ? 'quiet' : 'warn'}
         icon={conn ? <ConnectorLogo catalogId={conn.catalogId} inline /> : undefined}
         extra={reads && <span className="work-step-mode">{reads}</span>}
       />
@@ -236,10 +260,11 @@ export function StepGroup({ kind, parts }: { kind: GroupKind; parts: DynamicTool
 }
 
 /**
- * What a tool call asks of the person, shown at the end of the reply and
- * not folded away with the steps: a change held for approval
- * as the card the Approvals page shows, to decide here, or why the policy
- * denied the call. Nothing for any other call.
+ * What a tool call asks of the person, not folded away with the steps: a
+ * change held for approval as the card the Approvals page shows, to decide
+ * here, or why the policy denied the call. Nothing for any other call. The
+ * reply puts a card where the call was made, between the steps before it
+ * and those after, and policy notices at its end.
  */
 export function ToolNotice({ part, onFollowUp }: { part: DynamicToolUIPart; onFollowUp?: (text: string) => void }) {
   const { mark, t, plan, service } = useToolCall(part)
@@ -255,8 +280,11 @@ export function ToolNotice({ part, onFollowUp }: { part: DynamicToolUIPart; onFo
         <Approval
           id={mark.planId}
           plan={plan}
+          // A change decided long ago is no longer kept: the step's own line says how the call ended.
+          gone={mark.held && !waits(part)}
           onDecided={(p) => {
-            const text = followUpOf(p, t.tool, service ?? 'Tapas')
+            // Pi waits on a held call and gets its result: there is nothing to tell it.
+            const text = mark.held ? undefined : followUpOf(p, t.tool, service ?? 'Tapas')
             if (text) onFollowUp?.(text)
           }}
         />
@@ -265,17 +293,18 @@ export function ToolNotice({ part, onFollowUp }: { part: DynamicToolUIPart; onFo
   )
 }
 
-/** The change waiting for the person, as the Approvals page shows it, read again until it is decided. */
-function Approval({ id, plan, onDecided }: { id: string; plan: ReturnType<typeof usePlan>; onDecided: (p: Plan) => void }) {
+/** The change waiting for the person, as the Approvals page shows it, read again until it is decided. With gone, a change that cannot be read shows nothing. */
+function Approval({ id, plan, gone, onDecided }: { id: string; plan: ReturnType<typeof usePlan>; gone: boolean; onDecided: (p: Plan) => void }) {
   const toast = useToast()
   if (plan.isError) {
+    if (gone) return null
     return (
       <Banner tone="warn" title="This change waits for your approval">
         {problemText(plan.error)} <Link to={`/approvals/${id}`}>Open it in Approvals</Link>
       </Banner>
     )
   }
-  if (!plan.data) return <p className="muted">Loading the change</p>
+  if (!plan.data) return gone ? null : <p className="muted">Loading the change</p>
   return (
     <div className="rq-stack chat-approval">
       <ApprovalCard plan={plan.data} toast={toast.show} onDecided={onDecided} />

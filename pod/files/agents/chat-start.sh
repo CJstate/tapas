@@ -5,8 +5,10 @@
 # is the one the environment's install step copied beside the activation
 # (internal/pixienv). The bridge starts pi from PATH, where pod-user.sh put
 # the environment's, with chat-results.mjs, which keeps a pending approval or
-# a policy denial in the saved conversation.
+# a policy denial in the saved conversation. JAVO_MCP_HOLD has pi-setup ask
+# Tapas to keep a write that needs approval open until the person decides in
+# the chat, so pi does not go on without the answer.
 set -e
 files="${JAVO_FILES_DIR:-/opt/javo}"
-node "$files/agents/pi-setup.mjs"
+JAVO_MCP_HOLD=approval node "$files/agents/pi-setup.mjs"
 exec "${JAVO_ENV_DIR:-/opt/javo-env}/javo" chat-bridge --pi-extension="$files/agents/chat-results.mjs" "$@"

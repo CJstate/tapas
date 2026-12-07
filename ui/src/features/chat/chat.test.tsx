@@ -628,6 +628,87 @@ describe('The chat at /chat', () => {
     expect(document.querySelector('.work-live')).toBeNull()
   })
 
+  it('stops at a call held open for approval, shows its card there, and starts a new block once the person decided', async () => {
+    const enc = new TextEncoder()
+    let go!: ReadableStreamDefaultController<Uint8Array>
+    const send = (...chunks: object[]) => chunks.forEach((c) => go.enqueue(enc.encode(`data: ${JSON.stringify(c)}\n\n`)))
+    const change = {
+      id: 'p4',
+      source: 'mcp:pi',
+      requestedBy: { app: 'pi-chat', appName: 'pi chat', appKind: 'chat' },
+      expiresAt: new Date(Date.now() + 9 * 60_000).toISOString(),
+      planned: { action: 'connector-call', target: 'notion__notion-create-pages', targetName: 'Notion', params: { arguments: '{"title":"Notes"}' }, summary: 'Notion: notion-create-pages', destructive: false, changes: [{ field: 'title', from: '', to: '"Notes"' }] },
+    }
+    const calls = api(
+      { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },
+      {
+        'GET /api/connectors': { body: { items: [] } },
+        'GET /api/plans/p4': { body: plan(change) },
+        'POST /api/plans/p4/approve': { body: plan({ ...change, state: 'applied' }) },
+      },
+    )
+    const fetchMock = globalThis.fetch as unknown as (input: Request) => Promise<Response>
+    let sent = 0
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(new URL(String(input), window.location.origin), init)
+      if (req.method === 'POST' && /\/messages$/.test(new URL(req.url).pathname)) {
+        sent++
+        return new Response(new ReadableStream<Uint8Array>({ start: (c) => void (go = c) }), { headers: { 'Content-Type': 'text/event-stream', 'X-Vercel-Ai-Ui-Message-Stream': 'v1' } })
+      }
+      return fetchMock(req)
+    }) as typeof fetch
+
+    renderApp('/chat')
+    await userEvent.type(await composer(), 'Save my notes{Enter}')
+    await waitFor(() => expect(go).toBeTruthy())
+    const held = { tapas: { kind: 'approval', planId: 'p4', held: true } }
+    send(
+      { type: 'start', messageId: 'm1' },
+      { type: 'start-step' },
+      { type: 'tool-input-available', toolCallId: 'c1', toolName: 'mcp__tapas__notion__notion-create-pages', input: { title: 'Notes' }, dynamic: true },
+      // Tapas keeps the call open and says which change it waits on.
+      { type: 'tool-output-available', toolCallId: 'c1', output: { content: [{ type: 'text', text: '{"planId":"p4","state":"awaiting_approval"}' }] }, preliminary: true, dynamic: true, toolMetadata: held },
+    )
+    // Pi waits: the block says so, and the card is under it.
+    const waiting = await screen.findByRole('button', { name: 'Waiting for you…' })
+    expect(waiting.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.queryByRole('button', { name: 'Working…' })).toBeNull()
+    const card = await screen.findByRole('article', { name: /run notion-create-pages in Notion/ })
+    expect(waiting.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await userEvent.click(within(card).getByRole('button', { name: 'Run notion-create-pages' }))
+    await waitFor(() => expect(calls.count('POST', '/api/plans/p4/approve')).toBe(1))
+    // The call returns with what the approved call answered, and pi goes on.
+    send(
+      { type: 'tool-output-available', toolCallId: 'c1', output: { content: [{ type: 'text', text: 'Made the page.' }] }, dynamic: true, toolMetadata: held },
+      { type: 'finish-step' },
+      { type: 'start-step' },
+      { type: 'tool-input-available', toolCallId: 'c2', toolName: 'bash', input: { command: 'ls' }, dynamic: true },
+    )
+    // What pi does next is a new block, under the card; the first one closes to what was done.
+    const first = await screen.findByRole('button', { name: 'Used a tool' })
+    await waitFor(() => expect(first.getAttribute('aria-expanded')).toBe('false'))
+    const next = await screen.findByRole('button', { name: 'Working…' })
+    expect(first.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(card.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    send(
+      { type: 'tool-output-available', toolCallId: 'c2', output: { content: [{ type: 'text', text: 'notes.md' }] }, dynamic: true },
+      { type: 'finish-step' },
+      { type: 'start-step' },
+      { type: 'text-start', id: 't1' },
+      { type: 'text-delta', id: 't1', delta: 'Saved your notes.' },
+      { type: 'text-end', id: 't1' },
+      { type: 'finish-step' },
+      { type: 'finish', finishReason: 'stop' },
+    )
+    go.enqueue(enc.encode('data: [DONE]\n\n'))
+    go.close()
+    const answer = await screen.findByText('Saved your notes.')
+    await waitFor(() => expect(answer.closest('.work-steps')).toBeNull())
+    expect(card.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Pi had the call's result: the chat sent it nothing more.
+    expect(sent).toBe(1)
+  })
+
   it('says a conversation that does not exist is gone, with a way to start again', async () => {
     api(
       { enabled: true, template: 'chat', app: { name: 'pi-chat', phase: 'Running' } },

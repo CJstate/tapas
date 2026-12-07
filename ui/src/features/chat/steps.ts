@@ -99,7 +99,7 @@ export function stepCaption(tool: string): string {
 }
 
 /** Where a step is. A step whose reply stopped before it finished is stopped. */
-export type StepState = 'running' | 'done' | 'failed' | 'blocked' | 'waiting' | 'stopped'
+export type StepState = 'running' | 'done' | 'failed' | 'blocked' | 'waiting' | 'declined' | 'stopped'
 
 /** A step's state as a screen reader hears it after the title. */
 export const STATE_SAID: Record<StepState, string> = {
@@ -108,6 +108,7 @@ export const STATE_SAID: Record<StepState, string> = {
   failed: 'failed',
   blocked: 'blocked',
   waiting: 'waiting for you',
+  declined: 'declined',
   stopped: 'stopped',
 }
 
@@ -116,11 +117,15 @@ export const STATE_SHOWN: Partial<Record<StepState, string>> = {
   failed: 'Failed',
   blocked: 'Blocked',
   waiting: 'Waiting for you',
+  declined: 'Declined',
   stopped: 'Stopped',
 }
 
 /** The header of a reply's steps while the reply is written. */
 export const WORKING = 'Working…'
+
+/** The header of a reply's steps while pi waits for the person to decide a held change. */
+export const WAITING = 'Waiting for you…'
 
 /** A file a step read, wrote or edited, for the inline viewer. */
 export interface StepFile {

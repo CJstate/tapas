@@ -112,6 +112,11 @@ type piEvent struct {
 		Details           json.RawMessage `json:"details"`
 		StructuredContent json.RawMessage `json:"structuredContent"`
 	} `json:"result"`
+	// PartialResult is what a running tool says so far (tool_execution_update).
+	PartialResult *struct {
+		Content json.RawMessage `json:"content"`
+		Details json.RawMessage `json:"details"`
+	} `json:"partialResult"`
 	IsError bool `json:"isError"`
 	Aborted bool `json:"aborted"`
 }
@@ -148,11 +153,14 @@ type openPart struct{ kind, id string }
 // contentIndex, not by order: a text or thinking block can end after a tool
 // call of the same message has started.
 type Translator struct {
-	msgID   string
-	n       int
-	inMsg   bool
-	parts   map[int]openPart
-	tools   map[string]string
+	msgID string
+	n     int
+	inMsg bool
+	parts map[int]openPart
+	tools map[string]string
+	// held are the marks of the Tapas calls held open for approval, by
+	// pi's tool call id.
+	held    map[string]map[string]any
 	usage   Usage
 	model   string
 	stop    string
@@ -163,7 +171,7 @@ type Translator struct {
 // NewTranslator translates one reply, whose UI message has the id
 // messageID. Part ids start with it, so they are unique in the conversation.
 func NewTranslator(messageID string) *Translator {
-	return &Translator{msgID: messageID, parts: map[int]openPart{}, tools: map[string]string{}}
+	return &Translator{msgID: messageID, parts: map[int]openPart{}, tools: map[string]string{}, held: map[string]map[string]any{}}
 }
 
 // Done reports whether the reply has finished (agent_settled was seen).
@@ -237,6 +245,24 @@ func (t *Translator) Event(line []byte) []Chunk {
 			}
 			emit(Chunk{"type": "error", "errorText": msg})
 		}
+	case "tool_execution_update":
+		// A Tapas call held open for approval says so once the plan
+		// exists: the browser gets it as a preliminary output, so it can
+		// show the plan while pi waits for the call. Tapas says it again
+		// while it waits; only the first is passed on.
+		if e.PartialResult == nil || t.held[e.ToolCallID] != nil {
+			break
+		}
+		id, ok := t.tools[e.ToolCallID]
+		mark := heldMark(e.ToolName, e.PartialResult.Details, e.PartialResult.Content)
+		if !ok || mark == nil {
+			break
+		}
+		t.held[e.ToolCallID] = mark
+		emit(Chunk{
+			"type": "tool-output-available", "toolCallId": id, "output": toolOutput{Content: e.PartialResult.Content},
+			"preliminary": true, "dynamic": true, "toolMetadata": map[string]any{"tapas": mark},
+		})
 	case "tool_execution_end":
 		id, ok := t.tools[e.ToolCallID]
 		if !ok {
@@ -257,7 +283,11 @@ func (t *Translator) Event(line []byte) []Chunk {
 		} else {
 			c = Chunk{"type": "tool-output-available", "toolCallId": id, "output": toolOutput{Content: content}, "dynamic": true}
 		}
-		if meta := toolMetadata(e.ToolName, e.IsError, details, structured); meta != nil {
+		if mark := t.held[e.ToolCallID]; mark != nil {
+			// The call was held: its result is the decision's, with no
+			// mark of its own.
+			c["toolMetadata"] = map[string]any{"tapas": mark}
+		} else if meta := toolMetadata(e.ToolName, e.IsError, details, structured); meta != nil {
 			c["toolMetadata"] = meta
 		}
 		emit(c)

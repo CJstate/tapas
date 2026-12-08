@@ -105,6 +105,9 @@ type call struct {
 	proposer string
 	// hold is set when the call became a plan its caller waits on.
 	hold *hold
+	// upstreamCalls is how many calls a narrowed call made to the
+	// connector (narrow.go); zero when it was not narrowed.
+	upstreamCalls int
 }
 
 // approvedConnector pins a plan to a connector by id and address.

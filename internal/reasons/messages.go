@@ -383,6 +383,10 @@ const (
 	MsgConnectorNoAnswer            MessageCode = "ConnectorNoAnswer"
 	MsgConnectorCallFailed          MessageCode = "ConnectorCallFailed"
 	MsgConnectorSaid                MessageCode = "ConnectorSaid"
+	// What an agent reads when a calendar listing that a Workspace policy
+	// refused was asked again in parts (broker, narrow.go), or could not be.
+	MsgConnectorEventsWithheld   MessageCode = "ConnectorEventsWithheld" // arg: the windows left out, "start to end; ..."
+	MsgConnectorRangeNotNarrowed MessageCode = "ConnectorRangeNotNarrowed"
 	// What an agent that waited on a held call (broker, hold.go) reads
 	// once the person decided, or nobody did.
 	MsgConnectorCallDeclined   MessageCode = "ConnectorCallDeclined"
@@ -762,6 +766,8 @@ var messages = map[MessageCode]string{
 	MsgConnectorNoAnswer:            "The connector gave no answer.",
 	MsgConnectorCallFailed:          "The connector answered that the call failed.",
 	MsgConnectorSaid:                "%s It said: %s",
+	MsgConnectorEventsWithheld:      "This list is incomplete. A Google Workspace policy restricts at least one event, so Tapas asked for the range in parts and left out the parts that stayed restricted or that it did not have room to ask for. No events are shown for these times: %s. Tell the person the calendar is incomplete for those times. To narrow a part, ask again for a shorter range inside it.",
+	MsgConnectorRangeNotNarrowed:    "A Google Workspace policy restricts at least one event in this range. Tapas can leave restricted events out only when the call gives startTime and no pageToken. Ask again that way to get the other events.",
 	MsgConnectorCallDeclined:        "The person declined this change, so it was not made. Do not try to make it another way.",
 	MsgConnectorCallNotDecided:      "Nobody approved this change in time, so it was not made.",
 	MsgConnectorCallApproved:        "The person approved this change and it was made. Its result is not available here.",

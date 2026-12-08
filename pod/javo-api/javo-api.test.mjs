@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { run } from './javo-api.mjs'
 
@@ -7,10 +10,11 @@ import { run } from './javo-api.mjs'
 async function server(reply) {
   const seen = []
   const s = createServer((req, res) => {
-    let body = ''
-    req.on('data', (c) => (body += c))
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
     req.on('end', () => {
-      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, type: req.headers['content-type'], body })
+      const raw = Buffer.concat(chunks)
+      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, type: req.headers['content-type'], length: req.headers['content-length'], body: raw.toString(), raw })
       const [status, text] = reply(req)
       res.writeHead(status, { 'content-type': 'application/json' }).end(text)
     })
@@ -106,10 +110,11 @@ async function socketServer(reply) {
   const { join } = await import('node:path')
   const seen = []
   const s = createServer((req, res) => {
-    let body = ''
-    req.on('data', (c) => (body += c))
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
     req.on('end', () => {
-      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, host: req.headers.host, body })
+      const raw = Buffer.concat(chunks)
+      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, host: req.headers.host, type: req.headers['content-type'], body: raw.toString(), raw })
       const [status, text] = reply(req)
       res.writeHead(status, { 'content-type': 'application/json' }).end(text)
     })
@@ -142,6 +147,47 @@ test('with JAVO_API_SOCKET an error answer still fails and odd paths are refused
       assert.equal(await run([path], { JAVO_API_SOCKET: s.path }, () => {}), 2, path)
     }
     assert.equal(s.seen.length, 1)
+  } finally {
+    s.close()
+  }
+})
+
+test('a body of @FILE sends the picture as it is', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'javo-api-'))
+  const file = join(dir, 'card.PNG')
+  const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff])
+  await writeFile(file, bytes)
+  const s = await server(() => [200, '{"name":"demo"}'])
+  const code = await run(['PUT', '/api/workspaces/demo/thumbnail', `@${file}`], { JAVO_URL: s.url, JAVO_TOKEN: 't' }, () => {})
+  s.close()
+  assert.equal(code, 0)
+  assert.equal(s.seen[0].type, 'image/png')
+  assert.equal(s.seen[0].length, String(bytes.length))
+  assert.deepEqual(s.seen[0].raw, bytes)
+})
+
+test('a file body that is no picture, or cannot be read, is refused before anything is sent', async () => {
+  for (const [arg, want] of [
+    ['@notes.svg', /\.png, \.jpg or \.jpeg/],
+    ['@/nowhere/card.png', /Cannot read \/nowhere\/card\.png: ENOENT/],
+  ]) {
+    const o = capture()
+    const code = await run(['PUT', '/api/workspaces/demo/thumbnail', arg], { JAVO_URL: 'http://127.0.0.1:9', JAVO_TOKEN: 't' }, o.write)
+    assert.equal(code, 2)
+    assert.match(o.out.join(''), want)
+  }
+})
+
+test('with JAVO_API_SOCKET a file body reaches the helper byte for byte', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'javo-api-')), 'card.jpg')
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x80, 0xfe])
+  await writeFile(file, bytes)
+  const s = await socketServer(() => [200, '{"name":"demo"}'])
+  try {
+    const code = await run(['PUT', '/api/workspaces/demo/thumbnail', `@${file}`], { JAVO_API_SOCKET: s.path }, () => {})
+    assert.equal(code, 0)
+    assert.equal(s.seen[0].type, 'image/jpeg')
+    assert.deepEqual(s.seen[0].raw, bytes)
   } finally {
     s.close()
   }

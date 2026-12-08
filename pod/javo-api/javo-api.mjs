@@ -4,21 +4,26 @@
 // $JAVO_API_SOCKET instead, which adds the token: the agent never has it.
 //   javo-api /api/me
 //   javo-api POST /api/workspaces '{"displayName":"Demo","template":"custom","command":"python -m http.server {{.Port}}"}'
+// A body of @FILE sends that PNG or JPEG file, for an app's card picture:
+//   javo-api PUT /api/workspaces/demo/thumbnail @card.png
 // It prints the answer as indented JSON, exits 1 on an error answer and 2 on a
 // usage mistake. The token is sent, never printed.
+import { readFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { pathToFileURL } from 'node:url'
 
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
+// The files a body of @FILE may be, by extension; the API checks the bytes.
+const FILE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' }
 
 export async function run(args, env, write) {
   const usage = (msg) => {
-    write(`${msg}\nusage: javo-api [GET|POST|PUT|PATCH|DELETE] /api/PATH [JSON]\n`)
+    write(`${msg}\nusage: javo-api [GET|POST|PUT|PATCH|DELETE] /api/PATH [JSON | @FILE.png]\n`)
     return 2
   }
   const socket = env.JAVO_API_SOCKET
   if (!socket && (!env.JAVO_URL || !env.JAVO_TOKEN)) return usage('JAVO_URL and JAVO_TOKEN must be set (they are, inside an app with API access).')
-  const [method, path, body] = METHODS.has((args[0] ?? '').toUpperCase()) ? [args[0].toUpperCase(), args[1], args[2]] : ['GET', args[0], args[1]]
+  const [method, path, arg] = METHODS.has((args[0] ?? '').toUpperCase()) ? [args[0].toUpperCase(), args[1], args[2]] : ['GET', args[0], args[1]]
   if (!path || !path.startsWith('/api/')) return usage('Give a path such as /api/me.')
   // The token goes to the javo API only: never to another host (a path such
   // as //host/x or /\host/x resolves to one) nor outside /api/.
@@ -27,14 +32,25 @@ export async function run(args, env, write) {
   const url = new URL(path, base)
   if (url.origin !== new URL(base).origin || !url.pathname.startsWith('/api/') || /[\\\s]/.test(path))
     return usage('Give a path on the javo API, such as /api/me.')
-  if (body !== undefined) {
+  let body = arg
+  let headers = {}
+  if (arg?.startsWith('@')) {
+    const type = FILE_TYPES[arg.split('.').pop().toLowerCase()]
+    if (!type) return usage('A file body is a .png, .jpg or .jpeg file.')
     try {
-      JSON.parse(body)
+      body = await readFile(arg.slice(1))
+    } catch (err) {
+      return usage(`Cannot read ${arg.slice(1)}: ${err.code ?? err.message}.`)
+    }
+    headers = { 'Content-Type': type, 'Content-Length': String(body.length) }
+  } else if (arg !== undefined) {
+    try {
+      JSON.parse(arg)
     } catch {
       return usage('The body is not JSON.')
     }
+    headers = { 'Content-Type': 'application/json' }
   }
-  const headers = body !== undefined ? { 'Content-Type': 'application/json' } : {}
   let res
   if (socket) {
     res = await viaSocket(socket, url, method, headers, body)

@@ -64,6 +64,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pcre2-10.47-h8b3dc9c_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/perl-5.44.0-1_h7cc23a3_perl5.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pi-coding-agent-1.4.0-h5585027_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/resvg-0.47.0-hdab8a38_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/ripgrep-15.2.0-hf19af3b_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/tmux-3.8_-hd13ee6d_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/ttyd-1.7.7-h1639841_2.conda
@@ -111,6 +112,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/pcre2-10.47-he574923_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/perl-5.44.0-1_h5bc82ec_perl5.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/pi-coding-agent-1.4.0-hc5b7237_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/resvg-0.47.0-h1ebd7d5_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/ripgrep-15.2.0-h328a733_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/tmux-3.8_-he308f0e_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/ttyd-1.7.7-hba6fc1f_2.conda
@@ -153,6 +155,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pcre2-10.47-he63d830_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/perl-5.44.0-1_hb001647_perl5.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pi-coding-agent-1.4.0-h64c0594_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/resvg-0.47.0-h748bcf4_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ripgrep-15.2.0-hc2d82ec_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tmux-3.8_-hf586bf8_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ttyd-1.7.7-h89ed22c_2.conda
@@ -743,6 +746,18 @@ packages:
   run_exports: {}
   size: 16104894
   timestamp: 1792627580995
+- conda: https://conda.anaconda.org/conda-forge/linux-64/resvg-0.47.0-hdab8a38_0.conda
+  sha256: 1223401ae2af67015e4d29d3fce863113e8df13afb2a5604d978607c93c10b98
+  md5: 70ef0222fca96a0e685c8c0f63daffd9
+  depends:
+  - __glibc >=2.17,<3.0.a0
+  - libgcc >=14
+  constrains:
+  - __glibc >=2.17
+  license: Apache-2.0 OR MIT
+  run_exports: {}
+  size: 1357060
+  timestamp: 1770678797425
 - conda: https://conda.anaconda.org/conda-forge/linux-64/ripgrep-15.2.0-hf19af3b_1.conda
   sha256: 47922fad56e78fbcda015396644a0dbe7ffda1313a1047f74709905679835f57
   md5: 459e81eea2a50590d9b56a4d5572d32c
@@ -1349,6 +1364,17 @@ packages:
   run_exports: {}
   size: 16104861
   timestamp: 1792627591392
+- conda: https://conda.anaconda.org/conda-forge/linux-aarch64/resvg-0.47.0-h1ebd7d5_0.conda
+  sha256: 48cf2747cd2bd33cd6a9063fb0f4cd51ace63ce83ecb64642ed88acd6ab62a2f
+  md5: 312bdf039102e0a5e69dc2f4edec01a9
+  depends:
+  - libgcc >=14
+  constrains:
+  - __glibc >=2.17
+  license: Apache-2.0 OR MIT
+  run_exports: {}
+  size: 1274967
+  timestamp: 1770678820960
 - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/ripgrep-15.2.0-h328a733_1.conda
   sha256: 23f53e0c6696e137190588c46b1cc212440ec597442107fcb7dc0f8d6ad4c53b
   md5: 47ef8119adab59e46d54adc2dd120b79
@@ -1883,6 +1909,17 @@ packages:
   run_exports: {}
   size: 16104360
   timestamp: 1792627580337
+- conda: https://conda.anaconda.org/conda-forge/osx-arm64/resvg-0.47.0-h748bcf4_0.conda
+  sha256: ef311b0d63c2ae1043e1b13840b2dfc4444474abe58025ec4b7472da1555042d
+  md5: 70b738eb7f66b5932e06a8f800fa5229
+  depends:
+  - __osx >=11.0
+  constrains:
+  - __osx >=11.0
+  license: Apache-2.0 OR MIT
+  run_exports: {}
+  size: 1189466
+  timestamp: 1770679177750
 - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ripgrep-15.2.0-hc2d82ec_1.conda
   sha256: 4ed5a07f1e90fadcbbee798a5a8222fdbf04a46ebd63466a5d7084c16d4b6844
   md5: 89bf6586b920d5d5eefbb738153b89cd

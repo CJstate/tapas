@@ -223,6 +223,51 @@ environment, pulling an image). When `phase` is `Failed` or a step stays
 Fix it with the calls above, restart, and check again. To fix an app the
 person names, find it in `GET /api/workspaces` and do the same.
 
+## Give a new app its card picture
+
+When an app you created is `Running` and its view has a `thumbnail` field
+with no `url`, draw the picture for its card. With no `thumbnail` field,
+pictures are off: skip this. Leave a picture that is there (`thumbnail.url`)
+unless the person asks for a new one.
+
+The picture is a simple drawing of the app's main screen in Tapas's own
+style, so every card looks like part of one set. It is not a screenshot.
+
+1. Write `/tmp/card-NAME.svg` with `viewBox="0 0 960 540"`:
+   - Fill the canvas the way the app's page fills a window: a ground of
+     `#f7f8fc`, the page's top bar at the top if it has one, and below it
+     the one thing the app is for (its chart, table, form, map or text) as
+     plain shapes. Lay it out as the app does.
+   - Cards cut the picture from the top left, some down to its top half, and
+     show it as small as 64 by 40 pixels. Put what makes the app
+     recognizable in the top left, and draw few, large shapes.
+   - No text, letters, logos or images: lines of text are rounded bars. The
+     renderer has no fonts.
+   - Flat fills and rounded corners (`rx` 8 to 18). No gradients, shadows or
+     filters.
+   - Only these colors, whatever the app's own are: ground `#f7f8fc`; panels
+     `#ffffff` with a 2 unit `#e4e4e7` stroke; navy `#022791` for the main
+     shape; blue `#4d75fe`, pale blue `#c9d3f7` and soft blue `#e7ecfc` for
+     the rest; amber `#faa944` and green `#34d399` once each at most, as
+     accents.
+2. Turn it into a PNG, and look at the PNG if you can read images: nothing
+   cut off or overlapping, and the top left quarter alone still says what
+   the app is. Fix the SVG and render again, three rounds at most.
+
+   ```sh
+   resvg --width 960 /tmp/card-NAME.svg /tmp/card-NAME.png
+   ```
+
+3. Set it. A body of `@FILE` sends a `.png` or `.jpg` file:
+
+   ```sh
+   javo-api PUT /api/workspaces/NAME/thumbnail @/tmp/card-NAME.png
+   ```
+
+Do not hold up the person for this: give them the app's link first, and
+do not report a picture that failed as a problem with the app. Only they can
+remove a picture, on the app's page in the browser.
+
 ## Stop when idle, and share
 
 `PUT /api/workspaces/NAME/idle-stop` with `{"idleStopMinutes":60}` stops an

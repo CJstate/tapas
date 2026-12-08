@@ -1,14 +1,17 @@
 package client_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -258,5 +261,102 @@ func TestOnlyAnApprovedCallConfirmsTheServersForm(t *testing.T) {
 		if res.IsError == approved {
 			t.Fatalf("approved %v: result %+v", approved, res.Content[0])
 		}
+	}
+}
+
+// counted serves an echo tool and counts the requests by JSON-RPC method.
+// limit, when set, answers a tools/call (numbered from 1) with HTTP 429.
+func counted(t *testing.T, limit func(call int) bool) (string, func(method string) int) {
+	t.Helper()
+	server := sdk.NewServer(&sdk.Implementation{Name: "fake", Version: "1"}, nil)
+	server.AddTool(tool("echo"), func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "ok"}}}, nil
+	})
+	mcp := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
+	var mu sync.Mutex
+	seen := map[string]int{}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var msg struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(body, &msg)
+		mu.Lock()
+		seen[msg.Method]++
+		n := seen[msg.Method]
+		mu.Unlock()
+		if msg.Method == "tools/call" && limit != nil && limit(n) {
+			w.Header().Set("Retry-After", "7")
+			http.Error(w, "Quota exceeded for project 123", http.StatusTooManyRequests)
+			return
+		}
+		mcp.ServeHTTP(w, r)
+	}))
+	t.Cleanup(s.Close)
+	return s.URL, func(method string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return seen[method]
+	}
+}
+
+// Many calls of one tool share one session: the connector is sent one
+// request per call, not a session's worth.
+func TestManyCallsShareOneSession(t *testing.T) {
+	t.Parallel()
+	url, seen := counted(t, nil)
+	err := newClient().CallTools(ctx, client.Target{URL: url}, "tok", "echo", func(call client.CallFunc) error {
+		var wg sync.WaitGroup
+		errs := make([]error, 8)
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res, err := call(ctx, json.RawMessage(`{}`))
+				if err == nil && (res.IsError || len(res.Content) != 1) {
+					err = errors.New("an unexpected result")
+				}
+				errs[i] = err
+			}()
+		}
+		wg.Wait()
+		return errors.Join(errs...)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen("initialize") != 1 || seen("tools/list") != 1 || seen("tools/call") != 8 {
+		t.Errorf("%d initialize, %d tools/list, %d tools/call; want 1, 1, 8", seen("initialize"), seen("tools/list"), seen("tools/call"))
+	}
+}
+
+// HTTP 429 is its own class, with the wait the connector named and never
+// what it wrote. It is one call's failure: the session's next call is
+// answered.
+func TestARateLimitedCallSaysHowLongToWait(t *testing.T) {
+	t.Parallel()
+	url, _ := counted(t, func(call int) bool { return call == 1 })
+	var first, second error
+	err := newClient().CallTools(ctx, client.Target{URL: url}, "tok", "echo", func(call client.CallFunc) error {
+		_, first = call(ctx, json.RawMessage(`{}`))
+		_, second = call(ctx, json.RawMessage(`{}`))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rl *client.RateLimitedError
+	if !errors.As(first, &rl) || rl.RetryAfter != 7*time.Second || !errors.Is(first, client.ErrUpstream) || strings.Contains(first.Error(), "Quota") {
+		t.Errorf("the limited call: %v", first)
+	}
+	if second != nil {
+		t.Errorf("the call after it: %v", second)
+	}
+
+	// A single call is classed the same way.
+	url, _ = counted(t, func(int) bool { return true })
+	if _, err := newClient().CallTool(ctx, client.Target{URL: url}, "tok", "echo", nil); !errors.As(err, &rl) || rl.RetryAfter != 7*time.Second {
+		t.Errorf("a single limited call: %v", err)
 	}
 }

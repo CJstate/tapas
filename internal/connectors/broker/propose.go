@@ -20,7 +20,8 @@ import (
 // propose turns a write into a plan its owner approves in the browser,
 // through the plans route with the caller's own credentials (the
 // connector-call action checks it there again). Nothing is forwarded: the
-// agent gets the plan's id and the page to approve it at.
+// agent gets the plan's id and the page to approve it at, or, when it asked
+// to wait, the call is held until the plan is decided (hold.go).
 func (b *Broker) propose(ctx context.Context, c *call) *sdk.CallToolResult {
 	if c.mode == connectors.ToolRead {
 		return nil
@@ -62,6 +63,9 @@ func (b *Broker) propose(ctx context.Context, c *call) *sdk.CallToolResult {
 		return errorResult(c, outcomeUpstreamError, serverError)
 	}
 	c.outcome, c.plan = outcomeProposed, plans.StoredID(p.ID)
+	if c.caller.Notify != nil && b.c.Plans != nil {
+		c.hold = &hold{id: p.ID, got: b.holds.add(c.plan)}
+	}
 	out := map[string]any{"planId": p.ID, "state": "awaiting_approval", "approveUrl": p.ApproveURL}
 	text, _ := json.Marshal(out) // strings only: cannot fail
 	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: string(text)}}, StructuredContent: out}

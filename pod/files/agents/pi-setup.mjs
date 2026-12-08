@@ -244,6 +244,14 @@ const MCP_URL = new URL('mcp', HELPER_URL).href
 // stay hidden, since the agent reaches the API through javo-api.
 const MCP_ENTRY = { url: MCP_URL, exposure: 'hidden', toolExposure: { '*__*': 'direct' } }
 
+// HOLD_HEADERS ask Tapas to keep a write that needs approval open until the
+// person decides (internal/mcp, HoldHeader), instead of answering with the
+// plan. Only the chat asks (chat-start.sh sets JAVO_MCP_HOLD=approval): it
+// shows the plan as a card while the call is open. In the terminal nothing
+// would show it, so pi there gets the plan and its approve link.
+const HOLD = 'approval'
+const HOLD_HEADERS = { 'X-Javo-Hold': HOLD }
+
 // OLD_FRAMES_URL is where the helper served Frames before Frames became one
 // of Tapas's connectors: a frames entry pi-setup wrote with it is taken away.
 const OLD_FRAMES_URL = new URL('frames', HELPER_URL).href
@@ -258,8 +266,9 @@ const OLD_FRAMES_URL = new URL('frames', HELPER_URL).href
 // for byte, and with nothing to write no file is made. A file that is not
 // JSON, not an object, or whose mcpServers is not an object (an array,
 // null, a string) is replaced, its text kept in mcp.json.javo-bak, when the
-// tapas entry is set, and left alone otherwise.
-export function ownMcp(dir, tapas) {
+// tapas entry is set, and left alone otherwise. With hold the tapas entry
+// also carries HOLD_HEADERS.
+export function ownMcp(dir, tapas, hold) {
   const path = join(dir, 'mcp.json')
   const cur = readText(path)
   if (cur === undefined && !tapas) return
@@ -277,7 +286,7 @@ export function ownMcp(dir, tapas) {
   let changed = Boolean(tapas)
   if (tapas) {
     cfg.mcpServers ??= {}
-    cfg.mcpServers[MCP_SERVER] = MCP_ENTRY
+    cfg.mcpServers[MCP_SERVER] = hold ? { ...MCP_ENTRY, headers: HOLD_HEADERS } : MCP_ENTRY
   } else if (cfg.mcpServers?.[MCP_SERVER]?.url === MCP_URL) {
     delete cfg.mcpServers[MCP_SERVER]
     changed = true
@@ -316,7 +325,7 @@ export function configure(env) {
   // The helper serves /mcp whenever it holds the app's API token
   // (JAVO_MCP_URL), with or without a model behind it: a person who signs
   // in to pi with their own provider still reaches their connectors.
-  ownMcp(dir, Boolean(env.JAVO_MCP_URL) || (Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL)))
+  ownMcp(dir, Boolean(env.JAVO_MCP_URL) || (Boolean(want) && behindHelper(env.JAVO_AGENT_BASE_URL)), env.JAVO_MCP_HOLD === HOLD)
   const append = ownAppendSystem(dir, managed)
   if (append !== undefined) next[APPEND_SYSTEM] = sha(append)
   if (Object.keys(next).length > 0 || existsSync(join(dir, MANAGED))) {

@@ -592,7 +592,9 @@ config:
   # Pictures on app cards: an app's owner (or a platform admin) uploads a PNG
   # or JPEG screenshot, shown on its card to everyone who may open the app.
   # Uploads are checked by their bytes, encoded again and shrunk, and stored
-  # in the database. Off: no upload, and cards show the app kind's logo.
+  # in the database. A coding agent draws a picture for each app it builds
+  # and uploads it the same way. Off: no upload, and cards show the app
+  # kind's logo.
   thumbnails:
     enabled: false
   # Stop when idle: an app with a timeout is stopped after that many minutes

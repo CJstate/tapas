@@ -99,7 +99,9 @@
 .app.collapsed .side-chats{display:none}
 .app.collapsed .side-foot{padding-top:0}
 }
-.main{padding:32px 32px 64px;max-width:1440px;width:100%;margin-inline:auto}
+/* Every page but chat fills the content area: no width cap, 100px either side on standard screens. */
+.main{padding:32px 32px 64px;width:100%;margin-inline:auto}
+@media (min-width:1101px){.main{padding-inline:100px}}
 /* Phones only: a bar across the top with the menu button and the page's name. Content scrolls under it, behind a frosted ground. */
 .topbar{display:none;position:sticky;top:0;z-index:20;height:52px;flex:none;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bg) 85%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
 .topbar .icon-btn{width:var(--btn-h);height:var(--btn-h)}

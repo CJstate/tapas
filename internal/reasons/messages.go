@@ -383,6 +383,12 @@ const (
 	MsgConnectorNoAnswer            MessageCode = "ConnectorNoAnswer"
 	MsgConnectorCallFailed          MessageCode = "ConnectorCallFailed"
 	MsgConnectorSaid                MessageCode = "ConnectorSaid"
+	// What an agent that waited on a held call (broker, hold.go) reads
+	// once the person decided, or nobody did.
+	MsgConnectorCallDeclined   MessageCode = "ConnectorCallDeclined"
+	MsgConnectorCallNotDecided MessageCode = "ConnectorCallNotDecided"
+	MsgConnectorCallApproved   MessageCode = "ConnectorCallApproved"
+	MsgConnectorCallWithdrawn  MessageCode = "ConnectorCallWithdrawn"
 
 	// Environments picked from an environment manager (internal/ext/envsource).
 	MsgEnvironmentsOff        MessageCode = "EnvironmentsOff"
@@ -756,6 +762,10 @@ var messages = map[MessageCode]string{
 	MsgConnectorNoAnswer:            "The connector gave no answer.",
 	MsgConnectorCallFailed:          "The connector answered that the call failed.",
 	MsgConnectorSaid:                "%s It said: %s",
+	MsgConnectorCallDeclined:        "The person declined this change, so it was not made. Do not try to make it another way.",
+	MsgConnectorCallNotDecided:      "Nobody approved this change in time, so it was not made.",
+	MsgConnectorCallApproved:        "The person approved this change and it was made. Its result is not available here.",
+	MsgConnectorCallWithdrawn:       "The agent stopped waiting before this change was decided, so it was not made.",
 
 	MsgEnvironmentsOff:        "Environments are not set up on this platform.",
 	MsgEnvironmentUnknown:     "That environment was not found: it is not yours or shared with you, or it has no version yet.",

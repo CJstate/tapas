@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { Workspace } from '../../api'
@@ -191,9 +191,10 @@ describe('Home', () => {
     expect(screen.queryByRole('region', { name: 'New updates' })).toBeNull()
   })
 
-  it('shows the four most recently used apps, each with when it was used, linking to its page', async () => {
+  it('shows the four most recently used apps, each with when it was used, and leaves out the chat app', async () => {
     api([
       app('sales', 'Sales dashboard', { lastActiveAt: hoursAgo(0.5) }),
+      app('pi-chat', 'pi chat', { lastActiveAt: hoursAgo(0.1), template: 'chat', kind: 'chat' }),
       app('old', 'Old notebook', { createdAt: hoursAgo(24 * 400) }),
       app('report', 'Weekly report', { lastActiveAt: hoursAgo(24 * 30) }),
       app('fresh', 'Fresh app', { createdAt: hoursAgo(1) }),
@@ -202,13 +203,45 @@ describe('Home', () => {
     renderApp('/')
     const recent = await screen.findByRole('region', { name: 'Recent apps' })
     await within(recent).findByText('Sales dashboard')
-    const links = within(recent).getAllByRole('link').filter((a) => a.classList.contains('home-tile'))
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/apps/sales', '/apps/fresh', '/apps/lab', '/apps/report'])
-    expect(links[0].textContent).toContain('Sales dashboard')
-    expect(links[0].textContent).toMatch(/Today|Yesterday/)
-    expect(links[1].textContent).toContain('Not opened yet')
+    expect(within(recent).queryByText('pi chat')).toBeNull()
+    const tiles = Array.from(recent.querySelectorAll('.home-tile'))
+    expect(tiles.map((a) => a.textContent)).toEqual([
+      expect.stringMatching(/Sales dashboard(Today|Yesterday)/),
+      expect.stringMatching(/Fresh appNot opened yet/),
+      expect.stringContaining('Lab'),
+      expect.stringContaining('Weekly report'),
+    ])
     await userEvent.click(within(recent).getByRole('link', { name: 'View all' }))
     expect(location()).toBe('/apps')
+  })
+
+  it('launches a running app in a new tab', async () => {
+    api([app('sales', 'Sales dashboard', { lastActiveAt: hoursAgo(0.5) })])
+    renderApp('/')
+    const recent = await screen.findByRole('region', { name: 'Recent apps' })
+    const tile = await within(recent).findByRole('link', { name: 'Open Sales dashboard in a new tab' })
+    expect(tile.getAttribute('href')).toBe('/u/alice/sales/')
+    expect(tile.getAttribute('target')).toBe('_blank')
+  })
+
+  it('starts a stopped app and goes to its page to watch it come up', async () => {
+    const calls = api([ws('lab', 'Lab', 'Stopped', allReady(), { lastActiveAt: hoursAgo(2) })], true, {
+      'POST /api/workspaces/lab/start': { body: ws('lab', 'Lab', 'Starting', allReady()) },
+      'GET /api/workspaces/lab': { body: ws('lab', 'Lab', 'Starting', allReady()) },
+    })
+    renderApp('/')
+    const recent = await screen.findByRole('region', { name: 'Recent apps' })
+    await userEvent.click(await within(recent).findByRole('button', { name: 'Start Lab' }))
+    expect(calls.count('POST', '/api/workspaces/lab/start')).toBe(1)
+    await waitFor(() => expect(location()).toBe('/apps/lab'))
+  })
+
+  it('takes an app that is neither running nor stopped to its page', async () => {
+    api([ws('broken', 'Broken app', 'Failed', stepsAt(2, 'ImagePullFailed'), { lastActiveAt: hoursAgo(2) })])
+    renderApp('/')
+    const recent = await screen.findByRole('region', { name: 'Recent apps' })
+    await within(recent).findByText('Broken app')
+    expect(recent.querySelector('.home-tile')?.getAttribute('href')).toBe('/apps/broken')
   })
 
   it('points a person with no apps at making one', async () => {

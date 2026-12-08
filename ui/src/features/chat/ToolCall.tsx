@@ -1,7 +1,9 @@
-import type { DynamicToolUIPart, ToolUIPart } from 'ai'
+import type { DynamicToolUIPart } from 'ai'
+import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import type { Plan } from '../../api'
-import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/components/ai-elements/tool'
+import { FileViewer } from '@/components/ai-elements/code-block'
+import { Step, StepContent, StepHeader, ToolInput, ToolOutput } from '@/components/ai-elements/step'
 import { Banner } from '../../components/Banner'
 import { ConnectorLogo } from '../../components/KindLogo'
 import { problemText } from '../../lib/http'
@@ -9,19 +11,27 @@ import { useMyConnectors } from '../../lib/queries'
 import { usePlan } from '../ai/ai'
 import { ApprovalCard } from '../approvals/ApprovalCard'
 import { useToast } from '../approvals/parts'
-import { stepTitle } from './steps'
+import { languageOf } from '../files/fileKind'
+import { type GroupKind, STATE_SAID, STATE_SHOWN, type StepFile, type StepState, failedShown, fileMeta, groupTitle, stepCaption, stepFile, stepTitle } from './steps'
 
 /** The start of the name pi gives a tool of Tapas's MCP endpoint (pi-setup.mjs names the server tapas). */
 const TAPAS = 'mcp__tapas__'
 
 /** What the chat bridge marked a Tapas tool call as (internal/chatbridge, toolMetadata). */
-export type Mark = { kind: 'approval'; planId: string } | { kind: 'denied'; message: string }
+export type Mark =
+  | {
+      kind: 'approval'
+      planId: string
+      /** Tapas kept the call open until the person decided, so pi waited for it and has its result. */
+      held: boolean
+    }
+  | { kind: 'denied'; message: string }
 
 /** The bridge's mark on a tool call, or undefined when it has none. */
 export function markOf(p: DynamicToolUIPart): Mark | undefined {
   const t = (p.toolMetadata as { tapas?: Record<string, unknown> } | undefined)?.tapas
   if (!t) return undefined
-  if (t.kind === 'approval' && typeof t.planId === 'string' && t.planId) return { kind: 'approval', planId: t.planId }
+  if (t.kind === 'approval' && typeof t.planId === 'string' && t.planId) return { kind: 'approval', planId: t.planId, held: t.held === true }
   if (t.kind === 'denied' && typeof t.message === 'string') return { kind: 'denied', message: t.message }
   return undefined
 }
@@ -36,6 +46,15 @@ export function toolOf(name: string): { tapas: boolean; connector?: string; tool
   const rest = name.slice(TAPAS.length)
   const i = rest.indexOf('__')
   return i > 0 ? { tapas: true, connector: rest.slice(0, i), tool: rest.slice(i + 2) } : { tapas: true, tool: rest }
+}
+
+/**
+ * Whether a tool call is held open now for the person's decision: Tapas has
+ * said which change it waits on (a preliminary output), and its own result
+ * comes once the person decides. Pi waits for it.
+ */
+export function waits(p: DynamicToolUIPart): boolean {
+  return p.state === 'output-available' && p.preliminary === true
 }
 
 /** A tool's name in words, without its service's name in front: notion-create-pages in notion is "Create pages". */
@@ -57,9 +76,11 @@ function reasonOf(message: string): string {
 }
 
 /**
- * What the chat tells pi once the person decides a held change in the
- * chat, so pi goes on: pi only learned the change was held. Undefined for
- * a plan not decided yet, still applying or expired.
+ * What the chat tells pi once the person decides a change in the chat
+ * that the call was answered with (Tapas did not keep the call open), so pi
+ * goes on: pi only learned the change waits. Undefined for a plan not
+ * decided yet, still applying or expired. A call Tapas held open needs
+ * none: its result is the decision's.
  */
 export function followUpOf(p: Plan, tool: string, service: string): string | undefined {
   switch (p.state) {
@@ -74,55 +95,196 @@ export function followUpOf(p: Plan, tool: string, service: string): string | und
   }
 }
 
-/**
- * A tool call in a reply. A connector's call says which service it reaches
- * and whether it reads or writes. A change held for approval shows the same
- * card the Approvals page does, to decide here. A call the policy denied
- * says why, apart from calls that failed.
- */
-export function ToolCall({ part, output, onFollowUp }: { part: DynamicToolUIPart; output: unknown; onFollowUp?: (text: string) => void }) {
+/** A tool call's result as pi gave it to the model: its text blocks, else the whole value. */
+export function outputOf(p: DynamicToolUIPart): unknown {
+  // A held call's output so far is only the plan it waits on, which the card shows.
+  if (p.state !== 'output-available' || p.preliminary) return undefined
+  const content = (p.output as { content?: { type?: string; text?: string }[] } | undefined)?.content
+  if (Array.isArray(content)) {
+    const text = content.flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n')
+    if (text) return text
+  }
+  return p.output
+}
+
+/** What a tool call is and where it stands: its service, its mark, and the plan a held change waits on. */
+export function useToolCall(part: DynamicToolUIPart) {
   const mark = markOf(part)
   const t = toolOf(part.toolName)
   const connectors = useMyConnectors({ enabled: t.connector !== undefined }).data
   const conn = t.connector !== undefined ? connectors?.find((c) => c.slug === t.connector) : undefined
   const mode = conn?.tools?.find((x) => sameTool(x.name, `${t.connector}__${t.tool}`))?.mode ?? (mark?.kind === 'approval' && t.connector ? 'write' : undefined)
   const plan = usePlan(mark?.kind === 'approval' ? mark.planId : '', { watch: true })
+  return { mark, t, conn, mode, plan, service: conn?.name ?? t.connector }
+}
 
+/** A call's title: pi's own tool in the words of steps.ts, any other by its service and action. */
+function titleOf(part: DynamicToolUIPart, t: ReturnType<typeof toolOf>, service: string | undefined, unfinished: boolean): string {
   const action = actionName(t.tool, t.connector)
-  const service = conn?.name ?? t.connector
-  const running = part.state === 'input-streaming' || part.state === 'input-available'
-  const title = !t.tapas ? stepTitle(part.toolName, part.input, running) : service ? `${service}: ${action}` : `Tapas: ${action}`
-  let state: ToolUIPart['state'] = part.state
-  if (mark?.kind === 'denied') state = 'output-denied'
-  else if (mark?.kind === 'approval') state = !plan.data || plan.data.state === 'pending' ? 'approval-requested' : 'approval-responded'
+  return !t.tapas ? stepTitle(part.toolName, part.input, unfinished) : service ? `${service}: ${action}` : `Tapas: ${action}`
+}
+
+/** What the live box shows of a step: its words, and what pi writes. */
+export interface Live {
+  /** Names the step, so the box can tell one from the next. */
+  key: string
+  title: string
+  caption?: string
+  text: string
+  language?: string
+}
+
+/** A part that stands for "no tool call", so the hooks below run the same on every render. */
+const NO_CALL = { type: 'dynamic-tool', toolName: '', toolCallId: '', state: 'input-available', input: undefined } as DynamicToolUIPart
+
+/** What the live box shows of a running tool call; undefined with no call. */
+export function useToolLive(part: DynamicToolUIPart | undefined): Live | undefined {
+  const { t, mode, service } = useToolCall(part ?? NO_CALL)
+  if (!part) return undefined
+  const reads = mode && (mode === 'write' ? 'Writes' : 'Reads')
+  const file = t.tapas ? undefined : stepFile(part.toolName, part.input, undefined)
+  return {
+    key: part.toolCallId,
+    title: titleOf(part, t, service, true),
+    caption: t.tapas ? [reads, service ?? 'Tapas'].filter(Boolean).join(' · ') : stepCaption(part.toolName),
+    ...liveOf(part, file),
+  }
+}
+
+/** What a running call writes, for the live box: the file's text, the command, else its input. */
+function liveOf(part: DynamicToolUIPart, file: StepFile | undefined): { text: string; language: string } {
+  if (file) return { text: file.contents, language: languageOf(file.name) }
+  const command = (part.input as { command?: unknown } | undefined)?.command
+  if (part.toolName === 'bash' && typeof command === 'string') return { text: command, language: 'shell' }
+  return { text: part.input === undefined ? '' : JSON.stringify(part.input, null, 2), language: 'json' }
+}
+
+/**
+ * A tool call among a reply's steps, once it is done (while it runs, the
+ * live box shows it): one line. A connector's call says which service it
+ * reaches and whether it reads or writes. Open, the line shows the file it
+ * read or wrote, or what went in and what came out. A call whose reply
+ * ended before it finished says it was stopped.
+ */
+export function ToolStep({ part }: { part: DynamicToolUIPart }) {
+  const { mark, t, conn, mode, plan, service } = useToolCall(part)
+  const [picked, setPicked] = useState<boolean>()
+
+  const unfinished = part.state === 'input-streaming' || part.state === 'input-available'
+  let state: StepState = unfinished ? 'stopped' : part.state === 'output-error' ? 'failed' : 'done'
+  if (mark?.kind === 'denied') state = 'blocked'
+  else if (mark?.kind === 'approval') {
+    // A held call's own result says how it ended; any other was only answered with its plan.
+    if (plan.data?.state === 'rejected') state = 'declined'
+    else if (mark.held) state = waits(part) ? 'waiting' : part.state === 'output-error' ? 'failed' : 'done'
+    else state = !plan.data || plan.data.state === 'pending' ? 'waiting' : 'done'
+  }
+
+  const title = titleOf(part, t, service, unfinished)
+  const reads = mode && (mode === 'write' ? 'Writes' : 'Reads')
+  const output = outputOf(part)
+  const file = t.tapas ? undefined : stepFile(part.toolName, part.input, output)
+  const error = part.state === 'output-error' ? part.errorText : undefined
+  const command = (part.input as { command?: unknown } | undefined)?.command
 
   return (
+    <Step open={picked ?? false} onOpenChange={setPicked}>
+      <StepHeader
+        title={title}
+        said={STATE_SAID[state]}
+        shown={STATE_SHOWN[state]}
+        tone={state === 'failed' ? 'error' : state === 'stopped' || state === 'declined' ? 'quiet' : 'warn'}
+        icon={conn ? <ConnectorLogo catalogId={conn.catalogId} inline /> : undefined}
+        extra={reads && <span className="work-step-mode">{reads}</span>}
+      />
+      <StepContent>
+        {file ? (
+          <div className="work-step-part">
+            <StepFileCard part={part} file={file} />
+          </div>
+        ) : (
+          <>
+            {part.toolName === 'bash' && typeof command === 'string' ? (
+              <ToolInput input={part.input} label="Command" code={{ text: command, language: 'shell' }} />
+            ) : (
+              <ToolInput input={part.input} />
+            )}
+            <ToolOutput output={output} errorText={error} />
+          </>
+        )}
+        {file && error && <ToolOutput output={undefined} errorText={error} />}
+      </StepContent>
+    </Step>
+  )
+}
+
+/** A step's file as a card: its name, what it is, and its contents. */
+function StepFileCard({ part, file, defaultOpen, note }: { part: DynamicToolUIPart; file: StepFile; defaultOpen?: boolean; note?: ReactNode }) {
+  const language = languageOf(file.name)
+  return <FileViewer name={file.name} path={file.path} meta={fileMeta(language, file.contents, part.toolName !== 'edit')} note={note} code={file.contents} language={language} defaultOpen={defaultOpen} />
+}
+
+/**
+ * Several finished steps of one kind in a row, as one line: "Wrote 3
+ * files". Open, a group of files is their cards, the first one open; any
+ * other group, and a step with no file to show (it failed, or was stopped),
+ * is the steps' own lines.
+ */
+export function StepGroup({ kind, parts }: { kind: GroupKind; parts: DynamicToolUIPart[] }) {
+  const [picked, setPicked] = useState<boolean>()
+  const unfinished = (p: DynamicToolUIPart) => p.state === 'input-streaming' || p.state === 'input-available'
+  const failed = failedShown(parts.filter((p) => p.state === 'output-error').length)
+  let opened = false
+  return (
+    <Step open={picked ?? false} onOpenChange={setPicked}>
+      <StepHeader title={groupTitle(kind, parts.length, false)} said={[STATE_SAID.done, failed].filter(Boolean).join(', ')} shown={failed} tone="error" />
+      <StepContent>
+        <div className="work-group">
+          {parts.map((p) => {
+            const file = unfinished(p) ? undefined : stepFile(p.toolName, p.input, outputOf(p))
+            if (!file) return <ToolStep key={p.toolCallId} part={p} />
+            const first = !opened
+            opened = true
+            const error = p.state === 'output-error' ? p.errorText : undefined
+            return (
+              <div key={p.toolCallId} className="work-group-file">
+                <StepFileCard part={p} file={file} defaultOpen={first} note={error && <span className="work-step-state error">{STATE_SHOWN.failed}</span>} />
+                {error && <ToolOutput output={undefined} errorText={error} />}
+              </div>
+            )
+          })}
+        </div>
+      </StepContent>
+    </Step>
+  )
+}
+
+/**
+ * What a tool call asks of the person, not folded away with the steps: a
+ * change held for approval as the card the Approvals page shows, to decide
+ * here, or why the policy denied the call. Nothing for any other call. The
+ * reply puts a card where the call was made, between the steps before it
+ * and those after, and policy notices at its end.
+ */
+export function ToolNotice({ part, onFollowUp }: { part: DynamicToolUIPart; onFollowUp?: (text: string) => void }) {
+  const { mark, t, plan, service } = useToolCall(part)
+  if (!mark) return null
+  return (
     <div className="chat-tool">
-      <Tool>
-        <ToolHeader
-          title={title}
-          name={part.toolName}
-          state={state}
-          input={part.input}
-          icon={conn ? <ConnectorLogo catalogId={conn.catalogId} inline /> : undefined}
-          extra={mode && <span className="chat-tool-mode">{mode === 'write' ? 'Writes' : 'Reads'}</span>}
-        />
-        <ToolContent>
-          <ToolInput input={part.input} />
-          <ToolOutput output={output} errorText={part.state === 'output-error' ? part.errorText : undefined} />
-        </ToolContent>
-      </Tool>
-      {mark?.kind === 'denied' && (
+      {mark.kind === 'denied' && (
         <Banner tone="warn" title="Blocked by the platform's policy">
           {reasonOf(mark.message)} Asking again will not help. Change the request, or ask an admin about the policy.
         </Banner>
       )}
-      {mark?.kind === 'approval' && (
+      {mark.kind === 'approval' && (
         <Approval
           id={mark.planId}
           plan={plan}
+          // A change decided long ago is no longer kept: the step's own line says how the call ended.
+          gone={mark.held && !waits(part)}
           onDecided={(p) => {
-            const text = followUpOf(p, t.tool, service ?? 'Tapas')
+            // Pi waits on a held call and gets its result: there is nothing to tell it.
+            const text = mark.held ? undefined : followUpOf(p, t.tool, service ?? 'Tapas')
             if (text) onFollowUp?.(text)
           }}
         />
@@ -131,17 +293,18 @@ export function ToolCall({ part, output, onFollowUp }: { part: DynamicToolUIPart
   )
 }
 
-/** The change waiting for the person, as the Approvals page shows it, read again until it is decided. */
-function Approval({ id, plan, onDecided }: { id: string; plan: ReturnType<typeof usePlan>; onDecided: (p: Plan) => void }) {
+/** The change waiting for the person, as the Approvals page shows it, read again until it is decided. With gone, a change that cannot be read shows nothing. */
+function Approval({ id, plan, gone, onDecided }: { id: string; plan: ReturnType<typeof usePlan>; gone: boolean; onDecided: (p: Plan) => void }) {
   const toast = useToast()
   if (plan.isError) {
+    if (gone) return null
     return (
       <Banner tone="warn" title="This change waits for your approval">
         {problemText(plan.error)} <Link to={`/approvals/${id}`}>Open it in Approvals</Link>
       </Banner>
     )
   }
-  if (!plan.data) return <p className="muted">Loading the change</p>
+  if (!plan.data) return gone ? null : <p className="muted">Loading the change</p>
   return (
     <div className="rq-stack chat-approval">
       <ApprovalCard plan={plan.data} toast={toast.show} onDecided={onDecided} />

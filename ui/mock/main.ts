@@ -996,6 +996,15 @@ const pendingPlans = [
 ]
 const decidedPlans = new Set<string>()
 
+// The change pi asked for in the saved conversation: a Notion page, held for the person to approve in the chat.
+const chatPlan = () =>
+  plan({
+    id: 'chat1', source: 'mcp:pi', requestedBy: { app: 'pi-chat', appName: 'pi chat', appKind: 'chat' }, createdAt: minutesAgo(1), expiresAt: inMinutes(9),
+    state: decidedPlans.has('chat1') ? 'applied' : 'pending',
+    planned: { action: 'connector-call', target: 'notion__notion-create-pages', targetName: 'Notion', params: { arguments: '{"title":"Sales by month"}' }, destructive: false,
+      summary: 'Notion: notion-create-pages', changes: [{ field: 'title', from: '', to: '"Sales by month"' }] },
+  })
+
 /** An ISO time this many hours ago. */
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
 
@@ -1006,8 +1015,9 @@ function reply(status: number, body: unknown, headers: Record<string, string> = 
   })
 }
 
-// The chat's canned reply: reasoning, a tool call, then markdown with a code
-// block and a table, streamed a piece at a time like a real one.
+// The chat's canned reply: reasoning, a file read, more reasoning, two files
+// written a piece at a time, then markdown with a code block and a table,
+// streamed like a real one.
 const CHAT_MARKDOWN = `The CSV has \`month\` and \`revenue\` columns, so one line chart fits.
 
 \`\`\`python
@@ -1037,6 +1047,58 @@ df.groupby("month")["revenue"].sum().plot()
 
 Then write app.py and a pixi.toml so it runs as a Streamlit app.`
 
+// The file pi writes in the canned reply, long enough to scroll in the file viewer.
+const CHAT_FILE = `import pandas as pd
+import streamlit as st
+
+st.set_page_config(page_title="Sales by month", layout="wide")
+
+
+@st.cache_data
+def load(path: str) -> pd.DataFrame:
+    df = pd.read_csv(path, parse_dates=["month"])
+    return df.sort_values("month")
+
+
+df = load("sales.csv")
+regions = sorted(df["region"].unique())
+picked = st.multiselect("Regions", regions, default=regions)
+shown = df[df["region"].isin(picked)]
+
+st.title("Sales by month")
+st.caption(f"{len(shown)} rows from sales.csv")
+
+monthly = shown.groupby("month", as_index=False)["revenue"].sum()
+st.line_chart(monthly, x="month", y="revenue")
+
+left, right = st.columns(2)
+left.metric("Revenue", f"{monthly['revenue'].sum():,.0f}")
+right.metric("Best month", monthly.loc[monthly["revenue"].idxmax(), "month"].strftime("%B %Y"))
+
+with st.expander("Rows"):
+    st.dataframe(shown, use_container_width=True)
+`
+
+const CHAT_PIXI = `[project]
+name = "sales-by-month"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.12.*"
+pandas = "*"
+streamlit = "*"
+`
+
+const CHAT_README = `# Sales by month
+
+A Streamlit app that charts \`sales.csv\` by month.
+
+Run it with \`pixi run streamlit run app.py\`.
+`
+
+const CHAT_CSV = 'month,region,revenue,units,average_order_value,returning_customer_share,notes\n2026-01,north-america-east,120,48,2.50,0.41,first month after the price change on the annual plan\n2026-02,north-america-east,135,52,2.60,0.44,'
+
 // The models the admin allows, the default first (?models=one: only the default, and nothing to pick).
 const CHAT_MODELS = ['claude-sonnet-5', 'claude-haiku-5', 'claude-opus-5']
 
@@ -1048,7 +1110,18 @@ const chatHistory = [
     parts: [
       { type: 'step-start' },
       { type: 'reasoning', text: CHAT_REASONING, state: 'done' },
-      { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: 'month,region,revenue,units,average_order_value,returning_customer_share,notes\n2026-01,north-america-east,120,48,2.50,0.41,first month after the price change on the annual plan\n2026-02,north-america-east,135,52,2.60,0.44,' }] } },
+      { type: 'dynamic-tool', toolName: 'read', toolCallId: 'c1', state: 'output-available', input: { path: 'sales.csv' }, output: { content: [{ type: 'text', text: CHAT_CSV }] } },
+      { type: 'step-start' },
+      { type: 'text', text: "It has `month` and `revenue`, so I'll write a line chart with a filter by region.", state: 'done' },
+      { type: 'dynamic-tool', toolName: 'write', toolCallId: 'c2', state: 'output-available', input: { path: '/home/jovyan/app.py', content: CHAT_FILE }, output: { content: [{ type: 'text', text: 'Wrote app.py' }] } },
+      { type: 'dynamic-tool', toolName: 'write', toolCallId: 'c2b', state: 'output-available', input: { path: '/home/jovyan/pixi.toml', content: CHAT_PIXI }, output: { content: [{ type: 'text', text: 'Wrote pixi.toml' }] } },
+      { type: 'dynamic-tool', toolName: 'write', toolCallId: 'c2c', state: 'output-available', input: { path: '/home/jovyan/README.md', content: CHAT_README }, output: { content: [{ type: 'text', text: 'Wrote README.md' }] } },
+      { type: 'dynamic-tool', toolName: 'bash', toolCallId: 'c3', state: 'output-error', input: { command: 'pixi run streamlit run app.py --server.headless true' }, errorText: 'pixi: no task named streamlit' },
+      // A change pi may not make on its own: held, with the card to decide it in the reply.
+      {
+        type: 'dynamic-tool', toolName: 'mcp__tapas__notion__notion-create-pages', toolCallId: 'c4', state: 'output-available', input: { title: 'Sales by month' },
+        output: { content: [{ type: 'text', text: 'Held for approval.' }] }, toolMetadata: { tapas: { kind: 'approval', planId: 'chat1' } },
+      },
       { type: 'text', text: CHAT_MARKDOWN, state: 'done' },
     ],
     metadata: { model: CHAT_MODELS[0] },
@@ -1066,8 +1139,31 @@ function chatReply(model?: string): Response {
     { type: 'reasoning-start', id: 'r1' },
     ...CHAT_REASONING.split(/(?<=\s)/).map((w) => ({ type: 'reasoning-delta', id: 'r1', delta: w })),
     { type: 'reasoning-end', id: 'r1' },
+    // What pi says to the person between steps: it shows among the steps, where pi said it.
+    { type: 'text-start', id: 'n1' },
+    ..."I'll start by reading the CSV to see its columns.".split(/(?<=\s)/).map((w) => ({ type: 'text-delta', id: 'n1', delta: w })),
+    { type: 'text-end', id: 'n1' },
     { type: 'tool-input-available', toolCallId: `${id}-c1`, toolName: 'read', input: { path: 'sales.csv' }, dynamic: true },
-    { type: 'tool-output-available', toolCallId: `${id}-c1`, output: { content: [{ type: 'text', text: 'month,revenue\n2026-01,120' }] }, dynamic: true },
+    { type: 'tool-output-available', toolCallId: `${id}-c1`, output: { content: [{ type: 'text', text: CHAT_CSV }] }, dynamic: true },
+    { type: 'finish-step' },
+    { type: 'start-step' },
+    { type: 'reasoning-start', id: 'r2' },
+    ...'**Writing the app**\n\nOne value per month, so a line chart. Cache the read, and let the person pick regions.'.split(/(?<=\s)/).map((w) => ({ type: 'reasoning-delta', id: 'r2', delta: w })),
+    { type: 'reasoning-end', id: 'r2' },
+    // What pi says to the person between steps: it shows among the steps, where pi said it.
+    { type: 'text-start', id: 'n2' },
+    ..."It has `month` and `revenue`, so I'll write a line chart with a filter by region.".split(/(?<=\s)/).map((w) => ({ type: 'text-delta', id: 'n2', delta: w })),
+    { type: 'text-end', id: 'n2' },
+    // The file comes in a piece at a time, as the model writes the call's input.
+    { type: 'tool-input-start', toolCallId: `${id}-c2`, toolName: 'write', dynamic: true },
+    ...JSON.stringify({ path: '/home/jovyan/app.py', content: CHAT_FILE }).match(/.{1,12}/gs)!.map((d) => ({ type: 'tool-input-delta', toolCallId: `${id}-c2`, inputTextDelta: d })),
+    { type: 'tool-input-available', toolCallId: `${id}-c2`, toolName: 'write', input: { path: '/home/jovyan/app.py', content: CHAT_FILE }, dynamic: true },
+    { type: 'tool-output-available', toolCallId: `${id}-c2`, output: { content: [{ type: 'text', text: 'Wrote app.py' }] }, dynamic: true },
+    // A second file right after: the two writes show as one group.
+    { type: 'tool-input-start', toolCallId: `${id}-c3`, toolName: 'write', dynamic: true },
+    ...JSON.stringify({ path: '/home/jovyan/pixi.toml', content: CHAT_PIXI }).match(/.{1,6}/gs)!.map((d) => ({ type: 'tool-input-delta', toolCallId: `${id}-c3`, inputTextDelta: d })),
+    { type: 'tool-input-available', toolCallId: `${id}-c3`, toolName: 'write', input: { path: '/home/jovyan/pixi.toml', content: CHAT_PIXI }, dynamic: true },
+    { type: 'tool-output-available', toolCallId: `${id}-c3`, output: { content: [{ type: 'text', text: 'Wrote pixi.toml' }] }, dynamic: true },
     { type: 'finish-step' },
     { type: 'start-step' },
     { type: 'text-start', id: 't1' },
@@ -1165,6 +1261,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (key === 'GET /api/plans') return reply(200, aiParams.get('approvals') === 'none' ? [] : pendingPlans.filter((p) => !decidedPlans.has(p.id)))
   const pendingOne = pendingPlans.find((p) => url.pathname === `/api/plans/${p.id}`)
   if (pendingOne && req.method === 'GET') return reply(200, pendingOne)
+  if (key === 'GET /api/plans/chat1') return reply(200, chatPlan())
   if (key === 'GET /api/plans/p1') return reply(200, plan({ source: 'mcp:claude-code', planned: { action: 'stop', target: 'plots', summary: 'Stop Plot explorer', destructive: false, changes: [{ field: 'state', from: 'Running', to: 'Stopped' }] } }))
   const decided = url.pathname.match(/^\/api\/plans\/([^/]+)\/(approve|reject)$/)
   if (decided) {

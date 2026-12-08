@@ -40,7 +40,8 @@ func (b *Broker) withToken(ctx context.Context, caller connectors.Caller, conn c
 
 // forward calls the connector's tool with the arguments unchanged and
 // answers its result as it came (the client caps its size). A refused
-// token is replaced once (withToken).
+// token is replaced once (withToken). A Google Calendar listing a policy
+// refused is asked again in parts (narrowed).
 func (b *Broker) forward(ctx context.Context, c *call) *sdk.CallToolResult {
 	var res *sdk.CallToolResult
 	var err error
@@ -53,6 +54,9 @@ func (b *Broker) forward(ctx context.Context, c *call) *sdk.CallToolResult {
 	}
 	if err != nil {
 		return b.failed(c, err)
+	}
+	if narrowable(c) && restricted(res) {
+		return b.narrowed(ctx, c, res)
 	}
 	c.outcome = outcomeOK
 	if res.IsError {

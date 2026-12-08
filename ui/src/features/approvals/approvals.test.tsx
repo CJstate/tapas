@@ -6,7 +6,6 @@ import { allReady, me, plan, ws } from '../../test/fixtures'
 
 afterEach(() => vi.unstubAllGlobals())
 
-const inMinutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString()
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString()
 
 /** Pi, from inside the app Sales agent, asks to give Sales dashboard the secret STRIPE_KEY. */
@@ -16,7 +15,6 @@ function attach(over: Record<string, unknown> = {}) {
     source: 'mcp:pi',
     requestedBy: { app: 'sales-agent', appName: 'Sales agent', appKind: 'pi' },
     createdAt: minutesAgo(2),
-    expiresAt: inMinutes(8),
     planned: {
       action: 'attach-secret',
       target: 'sales-dashboard',
@@ -36,7 +34,6 @@ const restart = plan({
   source: 'mcp:claude-code',
   requestedBy: { token: 'laptop' },
   createdAt: minutesAgo(5),
-  expiresAt: inMinutes(12),
   planned: {
     action: 'restart',
     target: 'report-builder',
@@ -53,7 +50,6 @@ const del = plan({
   source: 'mcp:claude-code',
   requestedBy: { token: 'laptop' },
   createdAt: minutesAgo(9),
-  expiresAt: inMinutes(3),
   planned: {
     action: 'delete',
     target: 'research-lab',
@@ -70,7 +66,6 @@ const post = plan({
   source: 'mcp:claude-code',
   requestedBy: { token: 'laptop' },
   createdAt: minutesAgo(1),
-  expiresAt: inMinutes(9),
   planned: {
     action: 'connector-call',
     target: 'chat__post_message',
@@ -90,7 +85,7 @@ const ATTACH_Q = 'Let the Sales dashboard app use your secret STRIPE_KEY?'
 const chips = (card: HTMLElement) => within(within(card).getByRole('list', { name: 'What happens' })).getAllByRole('listitem').map((li) => li.textContent)
 
 describe('Approvals inbox', () => {
-  it('asks a question built from the plan, with who asked, what happens and when it expires', async () => {
+  it('asks a question built from the plan, with who asked and what happens', async () => {
     mockApi({ 'GET /api/me': { body: me }, 'GET /api/plans': { body: [attach()] } })
     renderApp('/approvals')
     const card = await screen.findByRole('article', { name: ATTACH_Q })
@@ -102,7 +97,7 @@ describe('Approvals inbox', () => {
     const named = within(card).getAllByRole('link', { name: 'Sales dashboard' })
     expect(named.map((a) => a.getAttribute('href'))).toEqual(['/apps/sales-dashboard', '/apps/sales-dashboard'])
     expect(chips(card)).toEqual(['Sales dashboard restarts', 'Hidden from Pi', 'You can remove it later'])
-    expect(within(card).getByText('8 min left')).toBeTruthy()
+    expect(within(card).queryByText(/min left|Expired/)).toBeNull()
     expect(within(card).getByRole('button', { name: 'Give access' })).toBeTruthy()
     expect(within(card).getByRole('button', { name: 'Decline' })).toBeTruthy()
     expect(screen.getByText('1 request needs your decision. Nothing happens until you decide.')).toBeTruthy()
@@ -292,7 +287,7 @@ describe('One request', () => {
     const card = await screen.findByRole('article', { name: ATTACH_Q })
     expect(within(card).getByText('in Sales agent, 2 minutes ago')).toBeTruthy()
     expect(chips(card)).toEqual(['Sales dashboard restarts', 'Hidden from Pi', 'You can remove it later'])
-    expect(within(card).getByText('8 min left')).toBeTruthy()
+    expect(within(card).queryByText(/min left|Expired/)).toBeNull()
     expect(within(card).getByRole('button', { name: 'Give access' })).toBeTruthy()
     expect(within(card).getByRole('button', { name: 'Details' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'See all approvals (2)' })).toBeTruthy()

@@ -91,11 +91,6 @@ function credential(plan: Plan): string {
   return 'You, signed in here'
 }
 
-/** Minutes until plan expires, rounded up; 0 once it has. */
-export function minutesLeft(plan: Plan, now = Date.now()): number {
-  return Math.max(0, Math.ceil((Date.parse(plan.expiresAt) - now) / 60_000))
-}
-
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 const restarts = (app: string): Consequence => ({ tone: 'warn', icon: RotateCw, text: `${app} restarts`, detail: 'It is offline for a moment while the change is made.' })
@@ -124,7 +119,6 @@ export function describe(plan: Plan): Request {
     { label: 'Asked with', value: credential(plan) },
     ...(plan.source.startsWith('mcp:') ? [{ label: 'Agent calls itself', value: plan.source.slice(4) }] : []),
     { label: 'Request', value: <code>{plan.id}</code> },
-    { label: 'Expires', value: new Date(plan.expiresAt).toLocaleString() },
   ]
   const r = ((): Omit<Request, 'details'> & { details: Request['details'] } => {
     switch (p.action) {
@@ -325,15 +319,12 @@ export function outcome(plan: Plan, r: Request, earlier = false): ReactNode {
 
 /** What became of a decided plan, in plain words, for a toast or an error: the result of deciding it now, or of an earlier decision. */
 export function outcomeText(plan: Plan, r: Request, earlier = false): string {
-  const agent = agentOf(plan).name
   switch (plan.state) {
     case 'applied':
     case 'applying':
       return earlier ? `Already decided. ${r.past}` : r.toast
     case 'rejected':
       return earlier ? 'Already decided. You declined it. Nothing changed.' : 'Declined. Nothing changed.'
-    case 'expired':
-      return `Expired. Nothing changed. ${agent} can ask again.`
     case 'failed':
       return failed(r, plan.error || 'it did not work')
   }

@@ -231,8 +231,10 @@ func CodeHosts(p config.Platform) *registry.Registry[codehost.Host] {
 }
 
 // extractionInstructions tell mem0 what to keep from a conversation: lasting
-// facts about the person, nothing about the task at hand.
-const extractionInstructions = "Extract only lasting facts about the person themself that would help an assistant in future, unrelated conversations: their name, role, team, skills, tools and languages they prefer, how they like answers or code written, and standing instructions. Ignore the task at hand, code, file contents, errors, command output and anything the assistant suggested or did. If there is no such fact, extract nothing."
+// facts about the person and their work, nothing about the task at hand. mem0
+// adds them to its own extraction prompt as custom instructions, which take
+// priority over it.
+const extractionInstructions = "Extract lasting facts that would help an assistant in later conversations, about the person and about their work. About the person: their name, role, team, skills, the tools and languages they prefer, how they like answers or code written, and standing instructions. About their work: the projects, products, repositories, datasets and services they work on and what they are for, where their data lives, team conventions, decisions they or their team made and why, deadlines and milestones with their dates, and the people they work with. Extract these even when they are mentioned in passing while asking for something else. Do not extract one-off details of the task at hand, code, file contents, error messages, command output, secrets or credentials, or anything the assistant suggested that the person did not take up. If there is no such fact, extract nothing."
 
 // ssnCheck refuses a memory write when any message holds a US Social Security
 // number. The error names the kind of data, never the number.

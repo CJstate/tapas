@@ -16,7 +16,7 @@ func TestConnectorMessagesAreInCatalogAndTakeTheirArguments(t *testing.T) {
 		MsgConnectorSessionOnly, MsgConnectorChangeSessionOnly, MsgConnectorChanged, MsgConnectorSlugInvalid, MsgConnectorNameInvalid,
 		MsgConnectorScopesInvalid, MsgConnectorGroupsInvalid, MsgConnectorToolModesInvalid,
 		MsgConnectorEndpointsPaired, MsgConnectorCatalogUnknown, MsgConnectorServerMoved,
-		MsgConnectorArgumentsInvalid, MsgConnectorNoAnswer, MsgConnectorCallFailed,
+		MsgConnectorArgumentsInvalid, MsgConnectorNoAnswer, MsgConnectorCallFailed, MsgConnectorRangeNotNarrowed,
 	}
 	for _, c := range plain {
 		if Msg(c) == Msg(MsgInvalidRequest) {
@@ -34,6 +34,7 @@ func TestConnectorMessagesAreInCatalogAndTakeTheirArguments(t *testing.T) {
 		{MsgConnectorNotConnected, []any{"Slack", "https://tapas.example.org/settings/connections"}},
 		{MsgConnectorSignInFailed, []any{"access_denied"}},
 		{MsgConnectorDeniedByPolicy, []any{"writes to Slack need approval on weekends"}},
+		{MsgConnectorEventsWithheld, []any{"2026-12-08T09:00:00 to 2026-12-08T09:30:00"}},
 	}
 	for _, c := range withArgs {
 		got := Msg(c.code, c.args...)

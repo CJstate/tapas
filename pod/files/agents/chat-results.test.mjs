@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import extension, { HELD_NOTE, keepMark, markOf } from './chat-results.mjs'
+import extension, { HELD_NOTE, keepMark, markOf, noteHeld } from './chat-results.mjs'
 
 // An MCP tool's tool_result event as pi's MCP adapter gives it.
 const event = (server, structured, isError = false) => ({
@@ -46,8 +46,45 @@ test('marks need their fields', () => {
   assert.equal(markOf(null), undefined)
 })
 
-test('registers the handler on tool_result', () => {
+// A progress notification of a held call, as pi's MCP adapter gives it.
+const update = (server, text, toolCallId = 'call-1') => ({
+  type: 'tool_execution_update',
+  toolCallId,
+  toolName: `mcp__${server}__notion__notion-create-pages`,
+  partialResult: { content: [{ type: 'text', text }], details: { server, tool: 'notion__notion-create-pages' } },
+})
+
+test('keeps the plan a call was held for in the details of its result, once', () => {
+  noteHeld(update('tapas', JSON.stringify(plan)))
+  // Tapas says it again while the call waits.
+  noteHeld(update('tapas', JSON.stringify(plan)))
+  const result = { ...event('tapas', { id: 'page' }), toolCallId: 'call-1' }
+  assert.deepEqual(keepMark(result), {
+    details: { server: 'tapas', tool: 'notion__notion-create-pages', structuredContent: { planId: 'p-1', state: 'held' } },
+  })
+  assert.equal(keepMark(result), undefined)
+})
+
+test('keeps the plan of a held call the person declined', () => {
+  noteHeld(update('tapas', JSON.stringify(plan), 'call-2'))
+  const out = keepMark({ ...event('tapas', undefined, true), toolCallId: 'call-2' })
+  assert.deepEqual(out?.details.structuredContent, { planId: 'p-1', state: 'held' })
+  assert.equal(out?.content, undefined)
+})
+
+test("takes no plan from other progress, or another server's", () => {
+  noteHeld(update('tapas', 'Progress 1/3', 'call-3'))
+  noteHeld(update('tapas', JSON.stringify(denied), 'call-3'))
+  noteHeld(update('elsewhere', JSON.stringify(plan), 'call-3'))
+  noteHeld({ type: 'tool_execution_update', toolCallId: 'call-3' })
+  assert.equal(keepMark({ ...event('tapas', { id: 'page' }), toolCallId: 'call-3' }), undefined)
+})
+
+test('registers the handlers', () => {
   const on = []
   extension({ on: (name, fn) => on.push([name, fn]) })
-  assert.deepEqual(on, [['tool_result', keepMark]])
+  assert.deepEqual(on, [
+    ['tool_execution_update', noteHeld],
+    ['tool_result', keepMark],
+  ])
 })

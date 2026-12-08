@@ -214,3 +214,26 @@ func TestWhatAnAgentMakesOrChangesIsMarkedUntilItsOwnerChangesIt(t *testing.T) {
 	wantCode(t, "alice changes its command", f.Do("PUT", "/api/jobs/morning-summary", `{"displayName":"Summary","template":"lab","engine":"command","command":"python summary.py --short"}`, f.alice), http.StatusOK)
 	mark("after alice changed its command in the browser", "/api/jobs/morning-summary", false)
 }
+
+// A coding agent gives an app it may change a card picture, and none to an
+// app that holds a secret. The picture does not decide what the app runs,
+// so it leaves the owner's app hers.
+func TestAgentTokenSetsACardPicture(t *testing.T) {
+	f := newAgentFixtureWith(t, true, apitest.Options{Thumbnails: true})
+	put := func(app string) *httptest.ResponseRecorder {
+		return f.Bearer("PUT", "/api/workspaces/"+app+"/thumbnail", string(apitest.TestPNG(t)), f.token, nil, "Content-Type", "image/png")
+	}
+	w := put("plain")
+	wantCode(t, "the agent sets the picture", w, http.StatusOK)
+	if th := apitest.ThumbOf(t, w); th == nil || th.URL == "" {
+		t.Fatalf("after the agent's upload: %+v", th)
+	}
+	if f.madeByAgent("/api/workspaces/plain") {
+		t.Fatal("a picture marked the app as made by an agent")
+	}
+	wantCode(t, "the agent sets the picture of an app that holds a secret", put("keyed"), http.StatusForbidden)
+	wantCode(t, "the agent removes a picture", f.agent("DELETE", "/api/workspaces/plain/thumbnail", ""), http.StatusForbidden)
+
+	off := newAgentFixtureWith(t, false, apitest.Options{Thumbnails: true})
+	wantCode(t, "a token without agentDeploy sets a picture", off.Bearer("PUT", "/api/workspaces/plain/thumbnail", string(apitest.TestPNG(t)), off.token, nil, "Content-Type", "image/png"), http.StatusForbidden)
+}

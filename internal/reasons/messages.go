@@ -167,20 +167,15 @@ const (
 	MsgTokenExpiryTooLong      MessageCode = "TokenExpiryTooLong" // arg: the most days allowed
 	MsgTokenAdminNotAllowed    MessageCode = "TokenAdminNotAllowed"
 	MsgSignInBusy              MessageCode = "SignInBusy"
-	// Agent-facing texts of the Frames tools (internal/frames/framesmcp).
-	MsgFramesWritesNeedApproval MessageCode = "FramesWritesNeedApproval"
-	MsgFramesSignInAgain        MessageCode = "FramesSignInAgain"
-	MsgFramesUnavailable        MessageCode = "FramesUnavailable"
-	MsgFramesNotForThisApp      MessageCode = "FramesNotForThisApp"
-	MsgFramesOff                MessageCode = "FramesOff"
-	MsgFramesAnswerTooLarge     MessageCode = "FramesAnswerTooLarge"
-	MsgModeWordsPerUser         MessageCode = "ModeWordsPerUser" // where files are, inside a sentence
-	MsgModeWordsShared          MessageCode = "ModeWordsShared"
-	MsgHomeLabelPerUser         MessageCode = "HomeLabelPerUser" // the sidebar line
-	MsgHomeLabelShared          MessageCode = "HomeLabelShared"
-	MsgPlaceInvalid             MessageCode = "PlaceInvalid"
-	MsgNotFound                 MessageCode = "NotFound"
-	MsgHomesPerNode             MessageCode = "HomesPerNode" // args: count, CSI driver
+	// Agent-facing text of the built-in Frames connector (internal/gateway/frames_connector.go).
+	MsgFramesSignInAgain MessageCode = "FramesSignInAgain"
+	MsgModeWordsPerUser  MessageCode = "ModeWordsPerUser" // where files are, inside a sentence
+	MsgModeWordsShared   MessageCode = "ModeWordsShared"
+	MsgHomeLabelPerUser  MessageCode = "HomeLabelPerUser" // the sidebar line
+	MsgHomeLabelShared   MessageCode = "HomeLabelShared"
+	MsgPlaceInvalid      MessageCode = "PlaceInvalid"
+	MsgNotFound          MessageCode = "NotFound"
+	MsgHomesPerNode      MessageCode = "HomesPerNode" // args: count, CSI driver
 	// The first line of the admin storage page: where files are.
 	MsgStorageSummaryOneMachine MessageCode = "StorageSummaryOneMachine"
 	MsgStorageSummaryPerUser    MessageCode = "StorageSummaryPerUser"
@@ -196,7 +191,6 @@ const (
 	MsgActionNotNeeded  MessageCode = "ActionNotNeeded"  // arg: app display name
 	MsgActionNotAllowed MessageCode = "ActionNotAllowed" // a proposal outside what may be asked here
 	MsgPlanNotFound     MessageCode = "PlanNotFound"
-	MsgPlanExpired      MessageCode = "PlanExpired"
 	MsgPlanDone         MessageCode = "PlanDone" // arg: the state in words (MsgPlanState*)
 	MsgPlanStateApplied MessageCode = "PlanStateApplied"
 	MsgPlanStateReject  MessageCode = "PlanStateRejected"
@@ -388,6 +382,15 @@ const (
 	MsgConnectorNoAnswer            MessageCode = "ConnectorNoAnswer"
 	MsgConnectorCallFailed          MessageCode = "ConnectorCallFailed"
 	MsgConnectorSaid                MessageCode = "ConnectorSaid"
+	// What an agent reads when a calendar listing that a Workspace policy
+	// refused was asked again in parts (broker, narrow.go), or could not be.
+	MsgConnectorEventsWithheld   MessageCode = "ConnectorEventsWithheld" // arg: the windows left out, "start to end; ..."
+	MsgConnectorRangeNotNarrowed MessageCode = "ConnectorRangeNotNarrowed"
+	// What an agent that waited on a held call (broker, hold.go) reads
+	// once the person decided, or nobody did.
+	MsgConnectorCallDeclined  MessageCode = "ConnectorCallDeclined"
+	MsgConnectorCallApproved  MessageCode = "ConnectorCallApproved"
+	MsgConnectorCallWithdrawn MessageCode = "ConnectorCallWithdrawn"
 
 	// Environments picked from an environment manager (internal/ext/envsource).
 	MsgEnvironmentsOff        MessageCode = "EnvironmentsOff"
@@ -550,30 +553,25 @@ var messages = map[MessageCode]string{
 	MsgPortInvalid:             "Use a port from 1 to 65535.",
 	MsgPortNotTaken:            "This template sets its own port. Leave the port empty.",
 
-	MsgTokenInvalid:             "This API token is not valid. It may have been revoked or have expired.",
-	MsgTokenReadOnly:            "This API token can only read. Use a token that can read and write to make changes.",
-	MsgTokenSignInAgain:         "Your API tokens are paused because you have not signed in for a long time. Sign in again to use them.",
-	MsgTokenCannotManageTokens:  "API tokens cannot create, list or revoke tokens. Use Settings in the browser.",
-	MsgTokenNotFound:            "No token with that id.",
-	MsgTokenNameInvalid:         "Give the token a name of up to 64 characters.",
-	MsgTokenScopeInvalid:        "Pick read, propose, read and write, or admin.",
-	MsgTokenAdminNotAllowed:     "Only an admin can make an admin token.",
-	MsgSignInBusy:               "Too many sign-ins are being checked right now. Try again in a moment.",
-	MsgFramesWritesNeedApproval: "Creating or changing a Frame needs a person's approval, which is not available yet. Do not retry. Tell the person you could not save it, and give them the text to save themselves.",
-	MsgFramesSignInAgain:        "Frames needs the person to sign in to Tapas again. Ask them to sign in, then retry.",
-	MsgFramesUnavailable:        "Frames could not be reached or did not answer. Try again in a moment. If it keeps failing, carry on without Frames and say so.",
-	MsgFramesNotForThisApp:      "This app cannot use Frames. Frames is only for apps whose owner has given them agent access. Carry on without Frames.",
-	MsgFramesOff:                "Frames is not turned on here. Carry on without Frames.",
-	MsgFramesAnswerTooLarge:     "This answer from Frames is too large for a tool result. Ask for a single Frame by name, or ask for less.",
-	MsgTokenExpiryInvalid:       "Pick an expiry of 1 day or more.",
-	MsgTokenExpiryTooLong:       "Tokens here expire within %d days. Pick a shorter expiry.",
-	MsgModeWordsPerUser:         "a private disk",
-	MsgModeWordsShared:          "shared storage",
-	MsgHomeLabelPerUser:         "Files on one machine",
-	MsgHomeLabelShared:          "Files on shared storage",
-	MsgPlaceInvalid:             "Pick your home folder or one of your group folders.",
-	MsgNotFound:                 "Not found.",
-	MsgHomesPerNode:             "Up to %d user homes per node (CSINode allocatable count for %s).",
+	MsgTokenInvalid:            "This API token is not valid. It may have been revoked or have expired.",
+	MsgTokenReadOnly:           "This API token can only read. Use a token that can read and write to make changes.",
+	MsgTokenSignInAgain:        "Your API tokens are paused because you have not signed in for a long time. Sign in again to use them.",
+	MsgTokenCannotManageTokens: "API tokens cannot create, list or revoke tokens. Use Settings in the browser.",
+	MsgTokenNotFound:           "No token with that id.",
+	MsgTokenNameInvalid:        "Give the token a name of up to 64 characters.",
+	MsgTokenScopeInvalid:       "Pick read, propose, read and write, or admin.",
+	MsgTokenAdminNotAllowed:    "Only an admin can make an admin token.",
+	MsgSignInBusy:              "Too many sign-ins are being checked right now. Try again in a moment.",
+	MsgFramesSignInAgain:       "Frames needs the person to sign in to Tapas again. Ask them to sign in, then retry.",
+	MsgTokenExpiryInvalid:      "Pick an expiry of 1 day or more.",
+	MsgTokenExpiryTooLong:      "Tokens here expire within %d days. Pick a shorter expiry.",
+	MsgModeWordsPerUser:        "a private disk",
+	MsgModeWordsShared:         "shared storage",
+	MsgHomeLabelPerUser:        "Files on one machine",
+	MsgHomeLabelShared:         "Files on shared storage",
+	MsgPlaceInvalid:            "Pick your home folder or one of your group folders.",
+	MsgNotFound:                "Not found.",
+	MsgHomesPerNode:            "Up to %d user homes per node (CSINode allocatable count for %s).",
 
 	MsgStorageSummaryOneMachine: "Files are stored on this machine's disk.",
 	MsgStorageSummaryPerUser:    "Each person's files are on the disk of one machine, so their apps run there.",
@@ -587,8 +585,7 @@ var messages = map[MessageCode]string{
 	MsgActionResize:     "Run %s at size %s (it restarts)",
 	MsgActionNotNeeded:  "%s is already like that, so there is nothing to change.",
 	MsgActionNotAllowed: "That change cannot be asked for here.",
-	MsgPlanNotFound:     "No change with that id. It may have expired.",
-	MsgPlanExpired:      "This change expired before it was approved. Ask for it again.",
+	MsgPlanNotFound:     "No change with that id.",
 	MsgPlanDone:         "This change was already %s.",
 	MsgPlanStateApplied: "applied",
 	MsgPlanStateReject:  "turned down",
@@ -766,6 +763,11 @@ var messages = map[MessageCode]string{
 	MsgConnectorNoAnswer:            "The connector gave no answer.",
 	MsgConnectorCallFailed:          "The connector answered that the call failed.",
 	MsgConnectorSaid:                "%s It said: %s",
+	MsgConnectorEventsWithheld:      "This list is incomplete. A Google Workspace policy restricts at least one event, so Tapas asked for the range in parts and left out the parts that stayed restricted or that it did not have room to ask for. No events are shown for these times: %s. Tell the person the calendar is incomplete for those times. To narrow a part, ask again for a shorter range inside it.",
+	MsgConnectorRangeNotNarrowed:    "A Google Workspace policy restricts at least one event in this range. Tapas can leave restricted events out only when the call gives startTime and no pageToken. Ask again that way to get the other events.",
+	MsgConnectorCallDeclined:        "The person declined this change, so it was not made. Do not try to make it another way.",
+	MsgConnectorCallApproved:        "The person approved this change and it was made. Its result is not available here.",
+	MsgConnectorCallWithdrawn:       "The agent stopped waiting before this change was decided, so it was not made.",
 
 	MsgEnvironmentsOff:        "Environments are not set up on this platform.",
 	MsgEnvironmentUnknown:     "That environment was not found: it is not yours or shared with you, or it has no version yet.",

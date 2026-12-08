@@ -183,7 +183,7 @@ func (o parityOp) sessionOnly() bool {
 // apiOperations reads every operation the server documents.
 func apiOperations(t *testing.T) []parityOp {
 	t.Helper()
-	doc := apitest.New(t, apitest.Options{Files: &apitest.StubFilesLister{}}).Srv.API.OpenAPI()
+	doc := apitest.New(t, apitest.Options{Files: &apitest.StubFilesLister{}, Thumbnails: true}).Srv.API.OpenAPI()
 	var ops []parityOp
 	for path, item := range doc.Paths {
 		for method, op := range map[string]*huma.Operation{

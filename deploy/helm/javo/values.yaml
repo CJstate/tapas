@@ -592,7 +592,9 @@ config:
   # Pictures on app cards: an app's owner (or a platform admin) uploads a PNG
   # or JPEG screenshot, shown on its card to everyone who may open the app.
   # Uploads are checked by their bytes, encoded again and shrunk, and stored
-  # in the database. Off: no upload, and cards show the app kind's logo.
+  # in the database. A coding agent draws a picture for each app it builds
+  # and uploads it the same way. Off: no upload, and cards show the app
+  # kind's logo.
   thumbnails:
     enabled: false
   # Stop when idle: an app with a timeout is stopped after that many minutes
@@ -786,9 +788,6 @@ config:
     # It never creates one. Idle stop stops it again when unused. False
     # waits for the first message, for large or tight clusters.
     startOnHome: true
-  # Proposed changes wait this long for approval.
-  plans:
-    ttl: 10m
   # Nebi environments: New app and New job offer the person's Nebi
   # environments, and the app or job runs in the one picked (its pixi.lock
   # is copied in at that moment and installed in the pod at each start).
@@ -857,10 +856,11 @@ config:
   #       # The lowest scope of the agent's Tapas token this service is minted
   #       # for: read, propose or read-write (the default).
   #       minTokenScope: read
-  # Frames: lets coding agents read the organization's Frames, through the
-  # gateway, as the person. Off by default. Needs agentTokens (above) with an
-  # entry for frames whose minTokenScope is read, and Keycloak set up as the
-  # admin docs say (site/src/content/docs/admin/frames.md). Running agent apps
+  # Frames: lets coding agents read the organization's Frames, and propose
+  # changes the person approves, as the built-in connector frames on Tapas's
+  # MCP endpoint. Off by default. Needs mcp and connectors on, agentTokens
+  # (above) with an entry for frames whose minTokenScope is read, and
+  # Keycloak set up as the admin docs say (site/src/content/docs/admin/frames.md). Running agent apps
   # pick it up at their next start.
   # frames:
   #   enabled: true

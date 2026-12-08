@@ -609,8 +609,7 @@ export const AI_TEXT = {
   unavailable: 'The AI service cannot be reached right now. The cause and fix above do not depend on it.',
   withheld: '2 log lines were not sent: no secret scanner is set up to check them.',
   planDone: 'This change was already applied.',
-  planExpired: 'This change expired before it was approved. Ask for it again.',
-  planNotFound: 'No change with that id. It may have expired.',
+  planNotFound: 'No change with that id.',
 }
 
 /** The rules' diagnosis of a crashed app: a missing module, with a restart proposal. */
@@ -640,7 +639,6 @@ export function plan(over: Record<string, unknown> = {}) {
     source: 'rules',
     state: 'pending',
     createdAt: '2026-11-01T12:00:00Z',
-    expiresAt: '2026-11-01T12:10:00Z',
     requestedBy: {},
     planned: { action: 'restart', target: 'sales-app', summary: 'Restart Sales app', destructive: false, changes: [{ field: 'state', from: 'Failed', to: 'Restarted' }] },
     ...over,

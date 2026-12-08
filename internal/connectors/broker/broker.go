@@ -50,12 +50,19 @@ type Config struct {
 	PublicURL string
 	// Now is the clock; nil is the real one.
 	Now func() time.Time
+	// Plans follows the plan a held call waits on (hold.go). nil: no call
+	// waits, and a write is always answered with its plan.
+	Plans Plans
+	// HoldPoll is how often a held call reads its plan again and HoldPing
+	// how often it tells the caller it still waits; zero is the default.
+	HoldPoll, HoldPing time.Duration
 }
 
 // Broker lists and calls connectors' tools for a caller.
 type Broker struct {
 	c     Config
 	cache *cache
+	holds holds
 }
 
 // New returns a Broker over c.
@@ -96,6 +103,11 @@ type call struct {
 	// proposer is the agent that proposed an approved plan, as JSON
 	// (policy.Agent), for the policy's input when it is applied.
 	proposer string
+	// hold is set when the call became a plan its caller waits on.
+	hold *hold
+	// upstreamCalls is how many calls a narrowed call made to the
+	// connector (narrow.go); zero when it was not narrowed.
+	upstreamCalls int
 }
 
 // approvedConnector pins a plan to a connector by id and address.
@@ -112,13 +124,23 @@ const (
 
 // Call runs a connector's tool for caller. It answers false, and nothing
 // else, when name is not a connector's tool (it holds no separator); any
-// other name is answered here, never by Tapas's own tools.
+// other name is answered here, never by Tapas's own tools. A write that
+// became a plan is answered with the plan, unless the caller asked to wait
+// (Caller.Notify): then the call stays open until the plan is decided
+// (await). The call's audit row is written before the wait.
 func (b *Broker) Call(ctx context.Context, caller connectors.Caller, name string, args json.RawMessage) (*sdk.CallToolResult, bool) {
 	if !strings.Contains(name, connectors.ToolSeparator) {
 		return nil, false
 	}
 	c := &call{caller: caller, name: name, args: args, started: b.c.Now()}
-	return b.record(ctx, c, b.run(ctx, c)), true
+	res := b.record(ctx, c, b.run(ctx, c))
+	if c.hold != nil {
+		defer b.holds.drop(c.plan)
+		if !res.IsError {
+			res = b.await(ctx, c, res)
+		}
+	}
+	return res, true
 }
 
 // run passes c through the steps of its phase; the first that answers ends

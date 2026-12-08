@@ -4,7 +4,7 @@
 // owned by something that unmounts.
 import { useChat } from '@ai-sdk/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { DefaultChatTransport, type DynamicToolUIPart, type UIMessage } from 'ai'
+import { DefaultChatTransport, type UIMessage } from 'ai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COPIED_MS } from '../../components/CopyButton'
 import { ExternalLink } from 'lucide-react'
@@ -13,7 +13,6 @@ import type { LinkSafetyConfig, LinkSafetyModalProps } from 'streamdown'
 import { getChatConversation, stopChatReply } from '../../api'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message'
-import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Banner } from '../../components/Banner'
 import { Button } from '../../components/Button'
@@ -22,12 +21,14 @@ import { Confirm } from '../../components/Confirm'
 import { ApiError, problemText } from '../../lib/http'
 import { keys, useMe } from '../../lib/queries'
 import { StartSteps } from '../apps/AppDetail'
+import { ChatSkeleton } from './ChatSkeleton'
 import { tapasCode } from './highlight'
 import { MemoryNote, rememberText } from './MemoryNote'
 import { modelChanges, useChatModel } from './model'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
-import { ToolCall } from './ToolCall'
+import { ToolNotice, markOf } from './ToolCall'
+import { type WorkPart, WorkSteps, isStep } from './WorkSteps'
 
 /** How long after a reply the memory list is read once more: learning runs after the reply, in the background. */
 const MEMORY_LEARN_MS = 30_000
@@ -125,17 +126,22 @@ export function failureOf(err: Error, reason: string | undefined): { text: strin
   return { text: errorWords(err), label: 'Try again', action: 'retry' }
 }
 
-/** A tool call's result as pi gave it to the model: its text blocks, else the whole value. */
-function outputOf(p: DynamicToolUIPart): unknown {
-  if (p.state !== 'output-available') return undefined
-  const content = (p.output as { content?: { type?: string; text?: string }[] } | undefined)?.content
-  if (Array.isArray(content)) {
-    const text = content.flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n')
-    if (text) return text
-  }
-  return p.output
-}
-
+/**
+ * A message's parts in order. A reply's reasoning and tool calls are drawn
+ * as a block of steps where the first of them is. What pi says between
+ * steps is in the block, where pi said it. While the reply is written all
+ * of its text from the block's first step on is in the block, so text is
+ * drawn where it is written and never moves when a step follows it. Once
+ * the reply is done, the text after the last step is the answer, under the
+ * block.
+ *
+ * A call Tapas holds open for the person's approval ends a block: pi waits
+ * for it, so its card comes right under the block, and what pi does once
+ * the person decided is the reply's next block. What any other call asks of
+ * the person (a policy notice, or the card of a change the call was only
+ * answered with, which pi did not wait for) comes last, in the order the
+ * calls were made.
+ */
 function Parts({
   message,
   streaming,
@@ -148,36 +154,74 @@ function Parts({
   /** Sends what the person decided in an approval card, so pi goes on. */
   onFollowUp: (text: string) => void
 }) {
+  const parts = message.parts
+  const first = parts.findIndex(isStep)
+  const last = parts.map((p) => isStep(p)).lastIndexOf(true)
+  /** Whether pi waited on this call for the person's decision. */
+  const isHeld = (p: UIMessage['parts'][number]) => {
+    const mark = p.type === 'dynamic-tool' ? markOf(p) : undefined
+    return mark?.kind === 'approval' && mark.held
+  }
+  // The calls held open for approval: each ends a block of steps.
+  const held = parts.flatMap((p, i) => (isHeld(p) ? [i] : []))
+  /** The block a part is of: how many held calls come before it. */
+  const blockOf = (i: number) => held.filter((h) => h < i).length
+  // Each block's first and last step, -1 for a block with none.
+  const blocks = Array.from({ length: held.length + 1 }, (_, b) => {
+    const steps = parts.flatMap((p, i) => (isStep(p) && blockOf(i) === b ? [i] : []))
+    return { first: steps[0] ?? -1, last: steps.at(-1) ?? -1 }
+  })
+  // The block pi works in now is the last one with a step.
+  const current = blocks.map((b) => b.first >= 0).lastIndexOf(true)
+  // The reply was written while this was on screen: its answer steps out of the block when it is done.
+  const live = useRef(streaming)
+  if (streaming) live.current = true
+  /** The text is in a block of steps, not under it. */
+  const within = (p: UIMessage['parts'][number], i: number) => {
+    const b = blockOf(i)
+    const { first, last } = blocks[b]
+    return p.type === 'text' && first >= 0 && i > first && (i < last || (streaming && b === current))
+  }
+  const work = (b: number) => parts.filter((p, i): p is WorkPart => blockOf(i) === b && (isStep(p) || (within(p, i) && p.type === 'text' && p.text.trim() !== '')))
+  const say = (text: string) => (
+    <MessageResponse plugins={{ code: tapasCode }} linkSafety={links}>
+      {text}
+    </MessageResponse>
+  )
+  // Pi writes its answer: the last part is text that still streams.
+  const end = parts.at(-1)
+  const answering = streaming && end?.type === 'text' && end.state === 'streaming'
   return (
     <>
-      {message.parts.map((p, i) => {
+      {parts.map((p, i) => {
         const key = `${message.id}-${i}`
         switch (p.type) {
           case 'text':
+            if (within(p, i)) return null
             return message.role === 'user' ? (
               <p key={key} className="whitespace-pre-wrap">
                 {p.text}
               </p>
             ) : (
-              <MessageResponse key={key} plugins={{ code: tapasCode }} linkSafety={links}>
+              <MessageResponse key={key} className={live.current && first >= 0 && i > last ? 'work-answer' : undefined} plugins={{ code: tapasCode }} linkSafety={links}>
                 {p.text}
               </MessageResponse>
             )
           case 'reasoning':
-            return (
-              // Collapsed: the header says pi is thinking, or how long it thought; a click shows the reasoning.
-              <Reasoning key={key} isStreaming={streaming && p.state === 'streaming'} defaultOpen={false}>
-                <ReasoningTrigger />
-                <ReasoningContent linkSafety={links}>{p.text}</ReasoningContent>
-              </Reasoning>
-            )
-          case 'dynamic-tool':
-            return <ToolCall key={key} part={p} output={outputOf(p)} onFollowUp={onFollowUp} />
+          case 'dynamic-tool': {
+            const b = blockOf(i)
+            // The first block keeps the reply's own id, as when it was the only one.
+            const id = b === 0 ? message.id : `${message.id}-${b}`
+            const block = i === blocks[b].first && <WorkSteps key={`${id}-steps`} id={id} parts={work(b)} streaming={streaming && b === current} answering={answering} links={links} say={say} />
+            const card = held.includes(i) && p.type === 'dynamic-tool' && <ToolNotice key={`${p.toolCallId}-notice`} part={p} onFollowUp={onFollowUp} />
+            return block || card ? [block, card] : null
+          }
           default:
             // step-start, and any part the chat does not draw yet.
             return null
         }
       })}
+      {parts.map((p) => p.type === 'dynamic-tool' && !isHeld(p) && <ToolNotice key={p.toolCallId} part={p} onFollowUp={onFollowUp} />)}
     </>
   )
 }
@@ -438,7 +482,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
             .map((m) => {
               const said = m.role === 'user' ? rememberText(textOf(m)) : undefined
               return (
-                <Message key={m.id} from={m.role as 'user' | 'assistant'}>
+                <Message key={m.id} from={m.role as 'user' | 'assistant'} className={saved.current.has(m.id) ? 'chat-saved' : undefined}>
                   {changed.has(m.id) && <p className="msg-note model-note">Answered by {changed.get(m.id)}</p>}
                   <MessageContent>
                     <Parts message={m} streaming={streaming && m === last} links={links} onFollowUp={controls.current.send} />
@@ -448,6 +492,8 @@ export default function ChatSession({ id, first, onControls }: Props) {
                 </Message>
               )
             })}
+          {/* A saved conversation on its way: its shape, until its messages are here. */}
+          {!loaded && !history.isError && app.state.phase !== 'starting' && app.state.phase !== 'failed' && <ChatSkeleton />}
           {app.state.phase === 'starting' && (
             <Card className="chat-start" role="status">
               <p className="muted small">Starting your chat app. This takes a minute the first time.</p>

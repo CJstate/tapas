@@ -22,6 +22,7 @@ import { Banner } from '../../components/Banner'
 import { BrandLogo } from '../../components/BrandLogo'
 import { useAgentStatus } from '../ai/ai'
 import type { ChatControls } from './ChatSession'
+import { ChatSkeleton } from './ChatSkeleton'
 import { conversationsKey, newConversationId, noteStarted, useChatStatus, useWarmChatApp } from './queries'
 import { AttachButton, Attachments, ConnectorsChip, MemoryChip, ModelChip, VoiceButton, withFiles } from './ComposerTools'
 import { titleOf, useChatTitle, withTransition } from './shell'
@@ -156,7 +157,7 @@ export function ChatHome() {
     setFirst((f) => (f?.id === id ? f : undefined))
   }, [id])
 
-  // With no top bar, the open conversation's title names the browser tab.
+  // The open conversation's title names the browser tab.
   const title = useChatTitle()
   useEffect(() => {
     if (!title) return
@@ -191,13 +192,13 @@ export function ChatHome() {
   return (
     <div className={`chat ${id ? 'chat-open' : 'chat-empty'}`}>
       {id ? (
-        <Suspense fallback={<div className="chat-log" />}>
+        <Suspense fallback={<div className="chat-log">{first?.id !== id && <div className="chat-column"><ChatSkeleton /></div>}</div>}>
           <ChatSession key={id} id={id} first={first?.id === id ? first.text : undefined} onControls={onControls} />
         </Suspense>
       ) : (
         <div className="chat-intro">
           <div className="chat-mark" aria-hidden="true">
-            <BrandLogo animated />
+            <BrandLogo mark="idle" />
           </div>
           <h1 className="chat-hello">How can I help?</h1>
         </div>

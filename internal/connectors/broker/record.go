@@ -55,7 +55,10 @@ type callDetail struct {
 	Policy         string   `json:"policy"`
 	PolicyRules    []string `json:"policyRules,omitempty"`
 	PolicyRevision string   `json:"policyRevision,omitempty"`
-	Ms             int64    `json:"ms"`
+	// UpstreamCalls is how many calls a narrowed call made to the
+	// connector; absent when it was not narrowed.
+	UpstreamCalls int   `json:"upstreamCalls,omitempty"`
+	Ms            int64 `json:"ms"`
 }
 
 // record writes the call's audit row once its outcome is known and returns
@@ -91,7 +94,7 @@ func auditRow(c *call, now time.Time) store.AuditEvent {
 	d := callDetail{
 		Tool: c.tool, Mode: string(c.mode), Outcome: c.outcome, Client: c.caller.Client,
 		Plan: c.plan, Policy: string(c.decision.Effect), PolicyRules: c.decision.Rules, PolicyRevision: c.decision.Revision,
-		Ms: now.Sub(c.started).Milliseconds(),
+		UpstreamCalls: c.upstreamCalls, Ms: now.Sub(c.started).Milliseconds(),
 	}
 	if app := c.caller.Token.App; app != nil {
 		d.Agent = app.Name

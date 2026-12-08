@@ -97,7 +97,8 @@ export function ConnectorsChip() {
     <DropdownMenu>
       <DropdownMenuTrigger render={<button type="button" className="composer-chip" aria-label={`Connectors: ${connected.length} connected`} />}>
         <Plug size={12} aria-hidden="true" />
-        Connectors · {connected.length}
+        <span className="composer-chip-label">Connectors · </span>
+        {connected.length}
         <ChevronDown size={12} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="composer-menu">
@@ -145,7 +146,8 @@ export function MemoryChip() {
     <DropdownMenu>
       <DropdownMenuTrigger render={<button type="button" className="composer-chip" aria-label={`Memory: ${n} remembered`} />}>
         <Brain size={12} aria-hidden="true" />
-        Memory · {n}
+        <span className="composer-chip-label">Memory · </span>
+        {n}
         <ChevronDown size={12} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="composer-menu">
@@ -157,6 +159,17 @@ export function MemoryChip() {
         <DropdownMenuItem render={<Link to="/settings/memories" />}>Manage memories</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+/** A model's name, with its provider prefix (anthropic/) in a span that a phone leaves out. */
+function ModelName({ model }: { model: string }) {
+  const cut = model.lastIndexOf('/') + 1
+  return (
+    <span className="composer-chip-text">
+      {cut > 0 && <span className="composer-chip-provider">{model.slice(0, cut)}</span>}
+      {model.slice(cut)}
+    </span>
   )
 }
 
@@ -173,8 +186,8 @@ export function ModelChip() {
   if (choices.length > 0) {
     return (
       <DropdownMenu>
-        <DropdownMenuTrigger render={<button type="button" className="composer-chip quiet" aria-label={`Model: ${model}`} />}>
-          {model}
+        <DropdownMenuTrigger render={<button type="button" className="composer-chip quiet" aria-label={`Model: ${model}`} title={model} />}>
+          <ModelName model={model} />
           <ChevronDown size={14} aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="composer-menu">
@@ -194,8 +207,8 @@ export function ModelChip() {
   }
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<button type="button" className="composer-chip quiet" aria-label={`Model: ${model}`} />}>
-        {model}
+      <DropdownMenuTrigger render={<button type="button" className="composer-chip quiet" aria-label={`Model: ${model}`} title={model} />}>
+        <ModelName model={model} />
         <ChevronDown size={14} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="composer-menu">

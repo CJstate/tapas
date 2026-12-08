@@ -39,6 +39,13 @@ test("points pi at the app's model before the bridge starts pi", () => {
   assert.equal(models.providers.javo.models[0].id, 'admin/model')
 })
 
+test('asks Tapas to hold a write that needs approval until the person decides', () => {
+  const home = temp()
+  start(home, [], { JAVO_AGENT_MODE: 'platform', JAVO_AGENT_MODEL: 'admin/model', JAVO_AGENT_BASE_URL: 'http://127.0.0.1:7690/model' })
+  const mcp = JSON.parse(readFileSync(join(home, '.pi', 'agent', 'mcp.json'), 'utf8'))
+  assert.deepEqual(mcp.mcpServers.tapas.headers, { 'X-Javo-Hold': 'approval' })
+})
+
 test('leaves pi to its own sign-in when the app has no model', () => {
   const home = temp()
   start(home, [])

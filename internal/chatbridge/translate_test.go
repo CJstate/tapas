@@ -70,7 +70,7 @@ var chunkFields = map[string]struct{ required, optional []string }{
 	"tool-input-start":      {[]string{"toolCallId", "toolName"}, []string{"dynamic"}},
 	"tool-input-delta":      {[]string{"toolCallId", "inputTextDelta"}, nil},
 	"tool-input-available":  {[]string{"toolCallId", "toolName", "input"}, []string{"dynamic"}},
-	"tool-output-available": {[]string{"toolCallId", "output"}, []string{"dynamic", "toolMetadata"}},
+	"tool-output-available": {[]string{"toolCallId", "output"}, []string{"dynamic", "toolMetadata", "preliminary"}},
 	"tool-output-error":     {[]string{"toolCallId", "errorText"}, []string{"dynamic", "toolMetadata"}},
 	"error":                 {[]string{"errorText"}, nil},
 	"finish":                {nil, []string{"finishReason", "messageMetadata"}},
@@ -80,7 +80,8 @@ var chunkFields = map[string]struct{ required, optional []string }{
 // checkStream fails t unless chunks are one valid reply: start first and
 // finish last, every chunk of a known type with the fields it needs, every
 // part opened before it is written to and closed before the finish, every
-// tool's input before its output, and part ids never reused.
+// tool's input before its output (one, after any preliminary ones), and
+// part ids never reused.
 func checkStream(t *testing.T, chunks []Chunk) {
 	t.Helper()
 	if len(chunks) < 2 || chunks[0]["type"] != "start" || chunks[len(chunks)-1]["type"] != "finish" {
@@ -139,6 +140,10 @@ func checkStream(t *testing.T, chunks []Chunk) {
 		case "tool-output-available", "tool-output-error":
 			if !inputs[tool] || outputs[tool] {
 				t.Fatalf("chunk %d: output for tool call %s without its input, or twice", i, tool)
+			}
+			// A preliminary output is followed by the call's own.
+			if c["preliminary"] == true {
+				continue
 			}
 			outputs[tool] = true
 		}
@@ -551,6 +556,100 @@ func TestOnlyTapasMarksCount(t *testing.T) {
 		if c["toolMetadata"] != nil {
 			t.Errorf("bash result marked: %v", c)
 		}
+	}
+}
+
+// A Tapas call held open for approval tells of its plan while it runs (a
+// progress notification, pi's tool_execution_update). The browser gets the
+// plan once, as a preliminary output, and the call's own result keeps the
+// mark: it is what the approved call answered, with none of its own.
+func TestAHeldCallShowsItsPlanWhileItWaits(t *testing.T) {
+	update := func(text string) []byte {
+		b, _ := json.Marshal(map[string]any{
+			"type": "tool_execution_update", "toolCallId": "bash_1", "toolName": "mcp__tapas__notion__create",
+			"partialResult": map[string]any{"content": []map[string]string{{"type": "text", "text": text}}, "details": map[string]string{"server": "tapas", "tool": "notion__create"}},
+		})
+		return b
+	}
+	for _, tc := range []struct {
+		name    string
+		isError bool
+		typ     string
+	}{
+		{"approved", false, "tool-output-available"},
+		{"declined", true, "tool-output-error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var in [][]byte
+			for _, l := range tapasResult(t, TapasServer, `{"id":"page"}`, tc.isError) {
+				if bytes.Contains(l, []byte(`"type":"tool_execution_end","toolCallId":"bash_1"`)) {
+					// Other progress first, then the plan, said again while it waits.
+					in = append(in, update("Progress 1/3"), update(heldPlan), update(heldPlan))
+				}
+				in = append(in, l)
+			}
+			chunks, _ := reply(t, NewTranslator("r1"), in)
+			checkStream(t, chunks)
+			want := `{"tapas":{"approveUrl":"https://tapas.example.org/approvals/p-1","held":true,"kind":"approval","planId":"p-1"}}`
+			var early, last Chunk
+			n := 0
+			for _, c := range chunks {
+				if c["toolCallId"] != "r1-1-bash_1" || c["type"] != "tool-output-available" && c["type"] != "tool-output-error" {
+					continue
+				}
+				if c["preliminary"] == true {
+					early = c
+					n++
+					continue
+				}
+				if early == nil {
+					t.Fatal("the result came before the plan")
+				}
+				last = c
+			}
+			if n != 1 || encode(t, early["toolMetadata"]) != want {
+				t.Fatalf("%d preliminary outputs, toolMetadata %s", n, encode(t, early["toolMetadata"]))
+			}
+			if last == nil || last["type"] != tc.typ || encode(t, last["toolMetadata"]) != want {
+				t.Fatalf("result %v", last)
+			}
+		})
+	}
+	// Another server's progress claims no plan.
+	var in [][]byte
+	for _, l := range tapasResult(t, "elsewhere", `{"id":"page"}`, false) {
+		if bytes.Contains(l, []byte(`"type":"tool_execution_end","toolCallId":"bash_1"`)) {
+			in = append(in, bytes.ReplaceAll(update(heldPlan), []byte("tapas"), []byte("elsewhere")))
+		}
+		in = append(in, l)
+	}
+	chunks, _ := reply(t, NewTranslator("r1"), in)
+	for _, c := range ofType(chunks, "tool-output-available") {
+		if c["preliminary"] != nil || c["toolMetadata"] != nil {
+			t.Fatalf("marked: %v", c)
+		}
+	}
+}
+
+// A saved result of a call that was held has the plan in its details
+// (chat-results.mjs), whatever the decision made of the call.
+func TestHistoryKeepsTheMarkOfAHeldCall(t *testing.T) {
+	msgs := Messages([]json.RawMessage{
+		json.RawMessage(`{"role":"user","content":"make two pages"}`),
+		json.RawMessage(`{"role":"assistant","content":[` +
+			`{"type":"toolCall","id":"c1","name":"mcp__tapas__notion__create","arguments":{}},` +
+			`{"type":"toolCall","id":"c2","name":"mcp__tapas__notion__create","arguments":{}}],"stopReason":"toolUse"}`),
+		json.RawMessage(`{"role":"toolResult","toolCallId":"c1","toolName":"mcp__tapas__notion__create","content":[{"type":"text","text":"made"}],` +
+			`"details":{"server":"tapas","tool":"notion__create","structuredContent":{"planId":"p-1","state":"held"}},"isError":false}`),
+		json.RawMessage(`{"role":"toolResult","toolCallId":"c2","toolName":"mcp__tapas__notion__create","content":[{"type":"text","text":"declined"}],` +
+			`"details":{"server":"tapas","tool":"notion__create","structuredContent":{"planId":"p-2","state":"held"}},"isError":true}`),
+	})
+	parts := msgs[1].Parts
+	if got := encode(t, parts[1]["toolMetadata"]); got != `{"tapas":{"held":true,"kind":"approval","planId":"p-1"}}` || parts[1]["state"] != "output-available" {
+		t.Errorf("approved %s, %v", got, parts[1]["state"])
+	}
+	if got := encode(t, parts[2]["toolMetadata"]); got != `{"tapas":{"held":true,"kind":"approval","planId":"p-2"}}` || parts[2]["state"] != "output-error" {
+		t.Errorf("declined %s, %v", got, parts[2]["state"])
 	}
 }
 

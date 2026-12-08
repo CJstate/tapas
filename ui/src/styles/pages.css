@@ -663,7 +663,7 @@ p.sub.con-setup{margin:0 0 16px}
 
 /* The chat: the main column fills the window, with no page padding. A conversation reads at 800px; a new chat's composer stays at the design's 672px. */
 .main-chat{--chat-width:800px}
-.app-col:has(>.main-chat){display:flex;flex-direction:column;height:100dvh}
+.app-col:has(>.main-chat){display:flex;flex-direction:column;height:var(--visible-height,100dvh)}
 .main.main-chat{flex:1;min-height:0;max-width:none;padding:0;display:flex;flex-direction:column}
 .chat{flex:1;min-height:0;display:flex;flex-direction:column}
 /* No conversation: the mark, "How can I help?", the composer and suggestions in the middle of the screen. */
@@ -679,7 +679,7 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-log{flex:1;min-height:0}
 /* The message column has a capped width; the background fills the window. */
 .chat-column{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:32px 16px;gap:16px}
-.chat-dock{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:0 16px 16px;display:grid;gap:12px;view-transition-name:chat-composer}
+.chat-dock{width:100%;max-width:var(--chat-width);margin-inline:auto;padding:0 16px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;view-transition-name:chat-composer}
 .chat-empty .chat-dock{max-width:672px;padding-bottom:0;gap:48px}
 /* The composer: Tapas's field focus on the whole box (as .input), none on the text area inside it, and room around the text. */
 .chat-composer [data-slot=input-group]{border-color:var(--border);border-radius:var(--radius-2xl);background:var(--surface);box-shadow:var(--shadow-md)}
@@ -689,10 +689,19 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-composer textarea:focus-visible{outline:none}
 /* Links in a reply are in Tapas's link color (Streamdown draws them as buttons, in ink). */
 .chat-log [data-streamdown=link]{color:var(--accent-text)}
+/* A saved conversation on its way. It waits a moment before it shows, so a fast load does not flash it. */
+.chat-skeleton{animation:work-fade var(--duration-base) var(--ease-standard) 150ms both}
+.chat-skeleton-rows{display:flex;flex-direction:column;gap:12px;animation:chat-skeleton 1.4s ease-in-out infinite}
+.chat-skeleton-asked{align-self:flex-end;height:44px;margin:8px 0;border-radius:16px;background:color-mix(in srgb,var(--text) 9%,transparent)}
+.chat-skeleton-line{height:14px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--text) 9%,transparent)}
+@keyframes chat-skeleton{50%{opacity:.5}}
+/* The saved messages, once here, fade in over it. */
+.chat-saved{animation:work-fade var(--duration-base) var(--ease-standard)}
+@media (prefers-reduced-motion:reduce){.chat-skeleton,.chat-skeleton-rows,.chat-saved{animation:none}}
 .chat-composer textarea{padding:20px 20px 4px;font-size:var(--fs-sm);line-height:22px}
 .chat-composer textarea::placeholder{color:var(--text-3)}
 .chat-composer [data-align=block-end].composer-bar{padding:8px 14px 14px 14px;gap:4px}
-.composer-spacer{flex:1}
+.composer-spacer{flex:1;min-width:0}
 /* The composer's small controls: icon buttons, and chips with a menu. */
 .composer-icon{display:inline-grid;place-items:center;width:28px;height:28px;border:0;border-radius:var(--radius-md);background:transparent;color:var(--text-2);cursor:pointer}
 .composer-icon:hover{color:var(--text)}
@@ -700,12 +709,24 @@ p.sub.con-setup{margin:0 0 16px}
 .composer-icon:focus-visible,.composer-chip:focus-visible,.composer-file-remove:focus-visible,.chat-suggestion:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .composer-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:0;border-radius:var(--radius-sm);background:var(--idle-soft);color:var(--text-body);font:inherit;font-size:var(--fs-2xs);font-weight:500;line-height:18px;cursor:pointer}
 .composer-chip.quiet{background:transparent;padding:4px 8px}
+.composer-chip,.composer-icon,.composer-send{white-space:nowrap;flex-shrink:0}
+/* The model name gives way first: it shrinks to an ellipsis rather than wrap or push the send button out of the box. */
+.composer-chip.quiet{flex-shrink:1;min-width:0}
+.composer-chip-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.composer-chip svg{flex-shrink:0}
+/* On a phone the chips keep only their icon and count, and the model drops its provider; the full names stay in the aria-labels. */
+@media (max-width:600px){
+  .chat-dock{padding-inline:12px}
+  .chat-composer [data-align=block-end].composer-bar{padding-inline:10px}
+  .composer-chip:not(.quiet)>svg:last-child{display:none}
+  .composer-chip.quiet{padding-inline:4px}
+  .composer-chip-provider{display:none}
+  .composer-chip-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+}
 .composer-chip[data-popup-open]{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-strong)}
 .composer-send{width:32px;height:32px;border-radius:var(--radius-full)}
-/* A tool call in a reply, with the approval card or policy notice under it. */
+/* What a tool call asks of the person, in the reply: the approval card or the policy notice. */
 .chat-tool{display:grid;gap:8px;margin-bottom:16px}
-.chat-tool>[data-slot=collapsible],.chat-tool>.not-prose{margin-bottom:0}
-.chat-tool-mode{padding:0 6px;border-radius:var(--radius-xs);background:var(--idle-soft);color:var(--text-2);font-size:var(--fs-3xs);font-weight:500;line-height:18px}
 .chat-approval{max-width:none}
 .composer-send:disabled{background:var(--border);color:var(--surface);opacity:1}
 /* Files going with the message, above the text. */
@@ -727,44 +748,76 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-suggestion .tone-amber{color:var(--tone-amber)}
 .chat-suggestion .tone-green{color:var(--tone-green)}
 .chat-suggestion .tone-navy{color:var(--tone-navy)}
-/* A reply's thought process: a filled check (the Hub mark spinning while pi thinks), "Thought for 4s" and a chevron; a click shows the reasoning. */
-.reasoning-trigger{display:inline-flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:var(--text-2);font:inherit;font-size:var(--fs-xs);font-weight:500;line-height:20px;cursor:pointer;border-radius:var(--radius-sm)}
-.reasoning-trigger:hover{color:var(--text)}
-.reasoning-trigger p{margin:0}
-.reasoning-status{width:16px;height:16px;flex:none}
-.reasoning-done{display:inline-grid;place-items:center;border-radius:50%;background:var(--ink);color:var(--on-ink)}
-.reasoning-done svg{width:10px;height:10px}
-.reasoning-chevron{width:14px;height:14px;color:var(--text-3);transition:transform var(--duration-base) var(--ease-standard)}
-.reasoning-chevron.open{transform:rotate(180deg)}
-@media (prefers-reduced-motion:reduce){.reasoning-chevron{transition:none}}
-.reasoning-content{color:var(--text-2);font-size:var(--fs-xs);line-height:20px}
-/* Long lines in the reasoning and in a step's input and result wrap, so nothing hides past the card's edge. */
-.reasoning-content,.work-step-body{overflow-wrap:anywhere}
-.reasoning-content pre,.reasoning-content pre code,.work-step-body pre,.work-step-body pre code{white-space:pre-wrap;overflow-wrap:anywhere}
-.reasoning-content>div{margin-top:10px;padding-left:16px;margin-left:7px;border-left:1px solid var(--border)}
-/* Work steps: a done step is one quiet row (check, what pi did, "Show code"); a running one a brand-tinted card with the call's input on the right. */
-.work-step{width:100%;border-radius:var(--radius-xl);background:var(--surface);overflow:hidden}
-.work-step:has(>[data-phase=working]){background:var(--accent-soft)}
-.work-step-head{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:12px 16px;border:0;background:none;color:var(--text-body);font:inherit;text-align:left;cursor:pointer;border-radius:inherit}
-.work-step-head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.work-step-icon{width:16px;height:16px;flex:none;color:var(--text-2)}
-.work-step-icon.error{color:var(--err)}
-.work-step-icon.waiting{color:var(--warn)}
-.work-step-title{flex:1;min-width:0;font-size:var(--fs-xs);line-height:20px;overflow-wrap:anywhere}
-.work-step-toggle{flex:none;font-size:var(--fs-2xs);font-weight:500;line-height:18px;color:var(--text-2)}
-.work-step-toggle .when-open,.work-step-head[data-panel-open] .work-step-toggle .when-closed{display:none}
-.work-step-head[data-panel-open] .work-step-toggle .when-open{display:inline}
-.work-step-head[data-phase=working]{align-items:stretch;gap:16px;min-height:120px;max-height:160px;padding:0;overflow:hidden}
-.work-step-summary{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:6px;padding:20px 4px 20px 20px}
-.work-step-narration{font-size:var(--fs-sm);font-weight:600;line-height:20px;color:var(--text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.work-step-caption{font-size:var(--fs-3xs);line-height:16px;color:var(--accent-text)}
-/* The input under way, fading out at its foot. */
-.work-step-code{flex:1;min-width:0;padding:16px 16px 0 8px;font-family:var(--font-mono);font-size:var(--fs-2xs);line-height:20px;color:var(--text-3);white-space:pre;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 55%,transparent);mask-image:linear-gradient(to bottom,#000 55%,transparent)}
-@media (max-width:600px){.work-step-code{display:none}}
-.work-step-body{color:var(--text)}
-.work-step-part{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:0 16px 12px}
+/* The work behind a reply: one header ("Working…", then what was done) over its steps. Closed, it is one quiet line. */
+.work{margin-bottom:12px}
+.work-head{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:0;border:0;background:none;color:var(--text-2);font:inherit;font-size:var(--fs-xs);font-weight:500;line-height:20px;text-align:left;cursor:pointer;border-radius:var(--radius-sm)}
+.work-head:hover{color:var(--text)}
+.work-head:focus-visible,.work-step-head:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.work-mark{width:16px;height:16px;flex:none}
+.work-chevron,.work-step-chevron{width:14px;height:14px;flex:none;color:var(--text-3);transition:transform var(--duration-base) var(--ease-standard)}
+.work-head[data-panel-open] .work-chevron,.work-step-head[data-panel-open] .work-step-chevron{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){.work-chevron,.work-step-chevron{transition:none}}
+/* The steps hang off a rule under the mark. */
+.work-steps{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:8px 0 4px 7px;padding-left:16px;border-left:1px solid var(--border)}
+/* A step: one line that says what pi did; a click opens its detail. */
+.work-step{min-width:0}
+.work-step-head{display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:24px;padding:2px 0;border:0;background:none;color:var(--text-2);font:inherit;font-size:var(--fs-xs);line-height:20px;text-align:left;cursor:pointer;border-radius:var(--radius-sm)}
+.work-step-head:hover,.work-step-head[data-running]{color:var(--text)}
+.work-step-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.work-step-mode,.work-step-state{flex:none;font-size:var(--fs-2xs);line-height:18px;color:var(--text-3)}
+.work-step-state.error{color:var(--err)}
+.work-step-state.warn{color:var(--warn)}
+.work-step-body{color:var(--text);overflow-wrap:anywhere}
+.work-step-body pre,.work-step-body pre code{white-space:pre-wrap;overflow-wrap:anywhere}
+.work-step-part{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:6px 0}
 .work-step-label{margin:0;font-size:var(--fs-3xs);font-weight:500;line-height:16px;color:var(--text-2)}
 .work-step-error{color:var(--err)}
+.work-step-thought{padding:4px 0 6px;color:var(--text-2);font-size:var(--fs-xs);line-height:20px}
+/* The live box: the step running now, in place of its line. What pi is doing on the left, what it writes on the right as it comes in. It keeps its height; the writing follows its newest line and fades at the edge. */
+.work-live{height:120px;margin:2px 0;border-radius:var(--radius-xl);background:var(--accent-soft);overflow:hidden}
+/* The words of the step shown. The box stays while a new step's words fade in. */
+.work-live-in{display:flex;align-items:stretch;gap:16px;height:100%;animation:work-fade var(--duration-base) var(--ease-standard)}
+.work-live-summary{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between;gap:6px;padding:20px 4px 20px 20px}
+.work-live-title{font-size:var(--fs-sm);font-weight:600;line-height:20px;color:var(--text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.work-live-caption{font-size:var(--fs-3xs);line-height:16px;color:var(--accent-text)}
+.work-live-stream{flex:1.2;min-width:0;margin:16px 16px 0 8px;font-size:var(--fs-2xs);line-height:20px;color:var(--text-3);overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 55%,transparent);mask-image:linear-gradient(to bottom,#000 55%,transparent)}
+.work-live-stream{transition:opacity var(--duration-slow) var(--ease-standard)}
+/* The step shown is over and the next has not taken the box yet. */
+.work-live[data-idle] .work-live-stream{opacity:.45}
+.work-live-slot{overflow:hidden}
+/* A step's line arriving while pi works: it opens and fades in, so the box under it moves down instead of jumping. */
+.work-row{min-width:0}
+/* What pi said between steps, in the block where pi said it, as the reply's text reads. */
+.work-said{min-width:0;padding:6px 0}
+.work-said-in{animation:work-fade var(--duration-base) var(--ease-standard)}
+/* The answer of a reply just written: it was in the block while pi worked, and steps out as the block closes. */
+.work-answer{animation:work-answer var(--duration-base) var(--ease-standard)}
+@keyframes work-answer{from{transform:translateX(24px)}}
+.work-row-in{animation:work-row-in var(--duration-base) var(--ease-standard)}
+@keyframes work-fade{from{opacity:0}}
+@keyframes work-row-in{from{opacity:0;max-height:0;transform:translateY(4px);overflow:hidden}to{opacity:1;max-height:28px;transform:none;overflow:hidden}}
+@media (prefers-reduced-motion:reduce){.work-live-in,.work-row-in,.work-said-in,.work-answer{animation:none}.work-live-stream{transition:none}}
+.work-live-stream.code{font-family:var(--font-mono);white-space:pre}
+.work-live-stream.prose{white-space:pre-wrap;overflow-wrap:anywhere}
+/* Following the newest line: the older lines fade out at the top instead. */
+.work-live-stream[data-over=true]{margin:0 16px 12px 8px;-webkit-mask-image:linear-gradient(to top,#000 55%,transparent);mask-image:linear-gradient(to top,#000 55%,transparent)}
+@media (max-width:600px){.work-live{height:160px}.work-live-in{flex-direction:column;gap:0}.work-live-summary{flex:none;padding:14px 16px 6px;gap:2px}.work-live-stream,.work-live-stream[data-over=true]{flex:1;margin:0 16px 10px}}
+/* A file a step read or wrote, as a card: a header (icon, name, what it is, copy) over its contents at a set height; a longer file scrolls inside. Closed, it is the header alone. */
+.file-viewer{margin:0;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);overflow:hidden}
+.file-viewer-head{display:flex;align-items:center;gap:8px;padding:4px 8px 4px 0}
+.file-viewer-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 4px 4px 12px;border:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer;border-radius:var(--radius-sm)}
+.file-viewer-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.file-viewer-icon{width:16px;height:16px;flex:none;color:var(--text-3)}
+.file-viewer-name{font-size:var(--fs-xs);font-weight:500;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-viewer-meta{flex:none;font-size:var(--fs-2xs);line-height:18px;color:var(--text-3)}
+.file-viewer-copy{flex:none}
+.file-viewer-code{border:0;border-top:1px solid var(--border);border-radius:0}
+.work-step-body .file-viewer-code pre{max-height:400px;padding:12px;font-size:var(--fs-2xs);line-height:20px;white-space:pre;overflow-wrap:normal}
+.work-step-body .file-viewer-code pre code{white-space:pre;overflow-wrap:normal}
+/* Several steps of one kind in a row, opened: their cards or lines, hung off a rule of their own. */
+.work-group{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:6px 0 4px 3px;padding-left:16px;border-left:1px solid var(--border)}
+.work-group-file{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+.file-viewer-code pre:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 /* The user's message: its paragraph sits in the bubble's padding, with no margin of its own. */
 .chat-log .is-user p{margin:0}
 /* Under a finished reply: small text actions. */
@@ -777,7 +830,6 @@ p.sub.con-setup{margin:0 0 16px}
 .chat-start{padding:16px;display:grid;gap:12px}
 .chat-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 /* On phones the menu button sits in the corner: room for it above the chat. */
-@media (max-width:760px){.chat{padding-top:56px}}
 /* Past conversations: a sheet at the right edge, over a dimmed page. */
 .chat-history{top:0;bottom:0;left:auto;right:0;translate:none;width:min(380px,100vw);max-width:none;height:100dvh;border-radius:0;
   display:flex;flex-direction:column;gap:12px;align-content:start;padding:20px 16px;background:var(--surface);color:var(--text);
@@ -804,10 +856,7 @@ p.sub.con-setup{margin:0 0 16px}
 /* Home: the daily brief. The animated mark and the greeting with the date,
  * then the person's recent apps. Sizes follow the Intelligence Hub "Sidebar
  * expanded" Home frame. */
-/* Home fills the content area: no width cap, 100px either side on standard screens. */
 .home{padding-top:16px;display:flex;flex-direction:column;gap:32px}
-.main:has(>.home){max-width:none}
-@media (min-width:1101px){.main:has(>.home){padding-inline:100px}}
 .home-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px 24px;flex-wrap:wrap}
 .home-hello{display:flex;align-items:center;gap:27px;min-width:0}
 .home-mark{flex:none;display:flex}
@@ -866,6 +915,8 @@ p.sub.con-setup{margin:0 0 16px}
 .home-recent-grid[aria-busy="true"]{min-height:180px}
 .home-empty{margin:0;color:var(--text-2)}
 .home-tile{display:flex;flex-direction:column;height:100%;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius-2xl);background:var(--surface);box-shadow:var(--shadow-md);color:inherit;text-decoration:none;transition:box-shadow var(--duration-base) var(--ease-standard),border-color var(--duration-base) var(--ease-standard)}
+button.home-tile{width:100%;padding:0;font:inherit;text-align:left;cursor:pointer}
+button.home-tile:disabled{cursor:progress}
 .home-tile:hover{border-color:var(--border-strong);box-shadow:var(--shadow-lg)}
 .home-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* The picture: the app's screenshot framed like a screen, rising from the foot of a muted ground; or its kind's logo in the middle. */
@@ -876,11 +927,18 @@ p.sub.con-setup{margin:0 0 16px}
 .home-tile-meta{font-size:var(--fs-3xs);line-height:16px;text-transform:uppercase;color:var(--text-2)}
 @media (max-width:1100px){.home-recent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.today-body{grid-template-columns:minmax(0,1fr);gap:16px}.updates-list{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){
-  .home{gap:32px;padding-top:0}
-  .home-hello{gap:16px}
-  .home-mark .hub-mark{width:48px;height:48px}
-  .home-greet{font-size:var(--fs-display)}
+  .home{gap:32px;padding-top:16px}
+  .home-hello{gap:12px}
+  .home-mark .hub-mark{width:40px;height:40px}
+  .home-mark .brand-logo{height:36px}
+  .home-title{gap:0 10px}
+  .home-greet{font-size:var(--fs-2xl);white-space:nowrap}
   .home-name{font-size:var(--fs-lg)}
+  /* The top bar names the page; a new chat's mark steps back. */
+  .chat-empty{gap:24px}
+  .chat-mark{height:72px}
+  .chat-mark .hub-mark{width:64px;height:64px}
+  .chat-empty .chat-dock{gap:24px}
   .today{padding:20px 16px}
   .updates,.home-apps{padding-inline:0}
 }

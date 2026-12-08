@@ -23,6 +23,7 @@ import (
 	"github.com/nebari-dev/javo/internal/connectors/policy"
 	"github.com/nebari-dev/javo/internal/connectors/registry"
 	"github.com/nebari-dev/javo/internal/model"
+	"github.com/nebari-dev/javo/internal/plans"
 	"github.com/nebari-dev/javo/internal/reasons"
 	"github.com/nebari-dev/javo/internal/secrets"
 	"github.com/nebari-dev/javo/internal/store"
@@ -37,11 +38,12 @@ var (
 const bearer = "tok-1"
 
 type fixture struct {
-	db   *store.Store
-	reg  *registry.Registry
-	fake *connectorstest.Connector
-	b    *broker.Broker
-	conn connectors.Connector
+	db    *store.Store
+	plans *plans.Service
+	reg   *registry.Registry
+	fake  *connectorstest.Connector
+	b     *broker.Broker
+	conn  connectors.Connector
 }
 
 type options struct {
@@ -80,11 +82,13 @@ func newFixture(t *testing.T, o options) *fixture {
 	if o.policy == nil {
 		o.policy = allowAll{}
 	}
+	ps := &plans.Service{DB: db}
 	b := broker.New(broker.Config{
 		Connectors: reg, Forwarder: o.forwarder, Tokens: o.tokens, Policy: o.policy, Audit: o.audit,
 		PublicURL: "https://tapas.example.org", Now: o.now,
+		Plans: ps, HoldPoll: 5 * time.Millisecond, HoldPing: 20 * time.Millisecond,
 	})
-	return &fixture{db: db, reg: reg, fake: fake, b: b, conn: conn}
+	return &fixture{db: db, plans: ps, reg: reg, fake: fake, b: b, conn: conn}
 }
 
 func alice() connectors.Caller {

@@ -25,10 +25,10 @@ function show(props: { live: boolean; replied: boolean }) {
 }
 
 describe('rememberText', () => {
-  it('reads what follows "remember:" or "please remember that", as the gateway does', () => {
+  it('reads what follows "remember that" or "remember:", as the gateway does', () => {
     expect(rememberText('remember: I prefer Polars')).toBe('I prefer Polars')
-    expect(rememberText('  Please remember that\nI work in Go ')).toBe('I work in Go')
-    expect(rememberText('Remember that bug from yesterday? It is back')).toBeUndefined()
+    expect(rememberText('  Remember that\nI work in Go ')).toBe('I work in Go')
+    expect(rememberText('please remember that I work in Go')).toBeUndefined()
     expect(rememberText('remember:')).toBeUndefined()
     expect(rememberText('Chart sales by month')).toBeUndefined()
   })

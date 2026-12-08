@@ -26,7 +26,7 @@ describe('usedLabel', () => {
 describe('recentApps', () => {
   const app = (name: string, over: Partial<Workspace>) => ws(name, name, 'Running', allReady(), over)
 
-  it('puts the most recently used first, falls back to when an app was made, and leaves out previews', () => {
+  it('puts the most recently used first, falls back to when an app was made, and leaves out previews and the chat app', () => {
     const items = [
       app('old', { createdAt: at(2026, 0, 1), lastActiveAt: at(2026, 5, 1) }),
       app('fresh', { createdAt: at(2026, 11, 2) }),
@@ -34,6 +34,7 @@ describe('recentApps', () => {
       app('preview', { createdAt: at(2026, 11, 3), lastActiveAt: at(2026, 11, 3, 11), previewOf: { name: 'busy', pullNumber: 4 } }),
       app('mid', { createdAt: at(2026, 0, 1), lastActiveAt: at(2026, 10, 1) }),
       app('last', { createdAt: at(2024, 0, 1) }),
+      app('chat', { createdAt: at(2026, 11, 3), lastActiveAt: at(2026, 11, 3, 12), kind: 'chat' }),
     ]
     expect(recentApps(items).map((w) => w.name)).toEqual(['busy', 'fresh', 'mid', 'old'])
   })

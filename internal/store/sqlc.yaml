@@ -66,8 +66,6 @@ sql:
             go_type: {import: github.com/nebari-dev/javo/internal/store/dbtime, type: NullTime}
           - column: "usage_intervals.stopped_at"
             go_type: {import: github.com/nebari-dev/javo/internal/store/dbtime, type: NullTime}
-          - column: "plans.expires_at"
-            go_type: {import: github.com/nebari-dev/javo/internal/store/dbtime, type: Time}
           - column: "plans.decided_at"
             go_type: {import: github.com/nebari-dev/javo/internal/store/dbtime, type: NullTime}
           - column: "app_previews.poked_at"

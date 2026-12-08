@@ -64,6 +64,32 @@ func (cfg Config) proposer(req *sdk.CallToolRequest) func(context.Context, actio
 	}
 }
 
+// HoldHeader is the request header an MCP client sets, to HoldApproval, to
+// have a connector write that needs approval keep its call open until the
+// person decides, instead of answering with the plan. Only a client that
+// shows its person the plan from the call's progress notifications should
+// set it: the chat does (pod/files/agents/pi-setup.mjs).
+const (
+	HoldHeader   = "X-Javo-Hold"
+	HoldApproval = "approval"
+)
+
+// notifier is how the broker tells the caller of call about the call while
+// it is open: a progress notification, whose message is the text. nil when
+// the caller did not ask to wait (HoldHeader) or gave no progress token.
+func notifier(call *sdk.CallToolRequest) func(context.Context, string) error {
+	extra := call.GetExtra()
+	token := call.Params.GetProgressToken()
+	if extra == nil || extra.Header.Get(HoldHeader) != HoldApproval || token == nil || call.Session == nil {
+		return nil
+	}
+	n := 0.0
+	return func(ctx context.Context, message string) error {
+		n++
+		return call.Session.NotifyProgress(ctx, &sdk.ProgressNotificationParams{ProgressToken: token, Progress: n, Message: message})
+	}
+}
+
 // brokerMiddleware adds cfg.Broker's tools to the last page of tools/list, and
 // sends tools/call of a name holding connectors.ToolSeparator to b, never
 // to Tapas's own tools (whose names never hold it).
@@ -92,6 +118,7 @@ func brokerMiddleware(cfg Config) sdk.Middleware {
 					return errorResult(reasons.Msg(reasons.MsgConnectorToolNotFound)), nil
 				}
 				c.Propose = cfg.proposer(call)
+				c.Notify = notifier(call)
 				if res, ok := b.Call(ctx, c, call.Params.Name, call.Params.Arguments); ok {
 					return res, nil
 				}

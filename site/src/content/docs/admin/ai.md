@@ -122,8 +122,6 @@ config:
   mcp:
     enabled: true      # the default
     publicURL: https://javo.example.com   # for approve links; empty: https://<urls.uiHost>
-  plans:
-    ttl: 10m           # how long a proposed change waits for approval
 ```
 
 Agents reach `/mcp` with a personal API token. They can read and propose changes; a person approves every change in the browser.

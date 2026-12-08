@@ -541,7 +541,6 @@ describe('The chat at /chat', () => {
             id: 'p4',
             source: 'mcp:pi',
             requestedBy: { app: 'pi-chat', appName: 'pi chat', appKind: 'chat' },
-            expiresAt: new Date(Date.now() + 9 * 60_000).toISOString(),
             planned: { action: 'connector-call', target: 'notion__notion-create-pages', targetName: 'Notion', params: { arguments: '{"title":"Notes"}' }, summary: 'Notion: notion-create-pages', destructive: false, changes: [{ field: 'title', from: '', to: '"Notes"' }] },
           }),
         },
@@ -636,7 +635,6 @@ describe('The chat at /chat', () => {
       id: 'p4',
       source: 'mcp:pi',
       requestedBy: { app: 'pi-chat', appName: 'pi chat', appKind: 'chat' },
-      expiresAt: new Date(Date.now() + 9 * 60_000).toISOString(),
       planned: { action: 'connector-call', target: 'notion__notion-create-pages', targetName: 'Notion', params: { arguments: '{"title":"Notes"}' }, summary: 'Notion: notion-create-pages', destructive: false, changes: [{ field: 'title', from: '', to: '"Notes"' }] },
     }
     const calls = api(

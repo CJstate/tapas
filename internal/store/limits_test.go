@@ -170,12 +170,12 @@ func TestPersonalTokensPastTheCapAreRefused(t *testing.T) {
 func TestPendingPlansPastTheCapAreRefused(t *testing.T) {
 	t.Parallel()
 	s := limited(t, store.Limits{PendingPlans: 1})
-	if err := s.Plans().Create(ctx, plan("p1", "alice", t0.Add(time.Hour))); err != nil {
+	if err := s.Plans().Create(ctx, plan("p1", "alice")); err != nil {
 		t.Fatal(err)
 	}
-	err := s.Plans().Create(ctx, plan("p2", "alice", t0.Add(time.Hour)))
+	err := s.Plans().Create(ctx, plan("p2", "alice"))
 	wantLimit(t, err, store.LimitPendingPlans, 1)
-	if err := s.Plans().Create(ctx, plan("p3", "bob", t0.Add(time.Hour))); err != nil {
+	if err := s.Plans().Create(ctx, plan("p3", "bob")); err != nil {
 		t.Fatalf("another person's plan: %v", err)
 	}
 }

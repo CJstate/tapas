@@ -20,7 +20,6 @@ function ToolCall({ part, onFollowUp }: { part: DynamicToolUIPart; onFollowUp?: 
 
 afterEach(() => vi.useRealTimers())
 
-const inMinutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString()
 
 const notion = {
   id: 'c1',
@@ -54,7 +53,6 @@ const held = (over: Record<string, unknown> = {}) =>
     id: 'p4',
     source: 'mcp:pi',
     requestedBy: { app: 'pi-chat', appName: 'pi chat', appKind: 'chat' },
-    expiresAt: inMinutes(9),
     planned: {
       action: 'connector-call',
       target: 'notion__notion-create-pages',
@@ -255,18 +253,6 @@ describe('ToolCall', () => {
     expect(calls.count('GET', '/api/plans/p4')).toBe(reads)
   })
 
-  it('shows an expired change as expired, with nothing to approve', async () => {
-    mockApi({
-      'GET /api/me': { body: me },
-      'GET /api/connectors': { body: { items: [notion] } },
-      'GET /api/plans/p4': { body: held({ state: 'expired' }) },
-    })
-    renderIn(<ToolCall part={part('mcp__tapas__notion__notion-create-pages', { toolMetadata: approval })} />)
-    const card = await screen.findByRole('article', { name: /run notion-create-pages in Notion/ })
-    expect(within(card).getByText(/^Expired\. Nothing changed\./)).toBeTruthy()
-    expect(within(card).queryByRole('button', { name: 'Run notion-create-pages' })).toBeNull()
-  })
-
   it("says why the policy blocked a call, apart from a failure, with the policy's words", async () => {
     mockApi({ 'GET /api/connectors': { body: { items: [notion] } } })
     renderIn(
@@ -302,6 +288,6 @@ describe('followUpOf', () => {
     expect(followUpOf(decided({ state: 'failed', error: 'Notes said no' }), 'notes-create-page', 'Notes')).toBe(
       'I approved notes-create-page in Notes, but it failed: Notes said no.',
     )
-    for (const state of ['pending', 'applying', 'expired'] as const) expect(followUpOf(decided({ state }), 't', 'S')).toBeUndefined()
+    for (const state of ['pending', 'applying'] as const) expect(followUpOf(decided({ state }), 't', 'S')).toBeUndefined()
   })
 })

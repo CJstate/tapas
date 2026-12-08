@@ -27,12 +27,13 @@ func (q *Queries) ChargeAIUsage(ctx context.Context, arg ChargeAIUsageParams) er
 	return err
 }
 
-const deleteExpiredPlans = `-- name: DeleteExpiredPlans :execrows
-DELETE FROM plans WHERE expires_at < $1
+const deleteDecidedPlans = `-- name: DeleteDecidedPlans :execrows
+DELETE FROM plans WHERE decided_at < $1
 `
 
-func (q *Queries) DeleteExpiredPlans(ctx context.Context, expiresAt dbtime.Time) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteExpiredPlans, expiresAt)
+// Deletes plans decided before $1. A pending plan is never deleted.
+func (q *Queries) DeleteDecidedPlans(ctx context.Context, decidedAt dbtime.NullTime) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteDecidedPlans, decidedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -56,7 +57,7 @@ func (q *Queries) GetAIUsage(ctx context.Context, arg GetAIUsageParams) (int64, 
 }
 
 const getPlan = `-- name: GetPlan :one
-SELECT id, owner, source, state, body, error, created_at, expires_at, decided_at FROM plans WHERE id = $1
+SELECT id, owner, source, state, body, error, created_at, decided_at FROM plans WHERE id = $1
 `
 
 func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
@@ -70,15 +71,14 @@ func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
 		&i.Body,
 		&i.Error,
 		&i.CreatedAt,
-		&i.ExpiresAt,
 		&i.DecidedAt,
 	)
 	return i, err
 }
 
 const insertPlan = `-- name: InsertPlan :exec
-INSERT INTO plans (id, owner, source, state, body, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO plans (id, owner, source, state, body, created_at)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertPlanParams struct {
@@ -88,7 +88,6 @@ type InsertPlanParams struct {
 	State     string
 	Body      string
 	CreatedAt dbtime.Time
-	ExpiresAt dbtime.Time
 }
 
 func (q *Queries) InsertPlan(ctx context.Context, arg InsertPlanParams) error {
@@ -99,25 +98,23 @@ func (q *Queries) InsertPlan(ctx context.Context, arg InsertPlanParams) error {
 		arg.State,
 		arg.Body,
 		arg.CreatedAt,
-		arg.ExpiresAt,
 	)
 	return err
 }
 
 const listPendingPlans = `-- name: ListPendingPlans :many
-SELECT id, owner, source, state, body, error, created_at, expires_at, decided_at FROM plans WHERE owner = $1 AND state = $2 AND expires_at > $3
+SELECT id, owner, source, state, body, error, created_at, decided_at FROM plans WHERE owner = $1 AND state = $2
 ORDER BY created_at, id
 `
 
 type ListPendingPlansParams struct {
-	Owner     string
-	State     string
-	ExpiresAt dbtime.Time
+	Owner string
+	State string
 }
 
 // A person's plans still waiting for a decision, oldest first.
 func (q *Queries) ListPendingPlans(ctx context.Context, arg ListPendingPlansParams) ([]Plan, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingPlans, arg.Owner, arg.State, arg.ExpiresAt)
+	rows, err := q.db.QueryContext(ctx, listPendingPlans, arg.Owner, arg.State)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +130,6 @@ func (q *Queries) ListPendingPlans(ctx context.Context, arg ListPendingPlansPara
 			&i.Body,
 			&i.Error,
 			&i.CreatedAt,
-			&i.ExpiresAt,
 			&i.DecidedAt,
 		); err != nil {
 			return nil, err

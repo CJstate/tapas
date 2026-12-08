@@ -58,17 +58,16 @@ func (q *Queries) CountJobsByOwner(ctx context.Context, owner string) (int64, er
 }
 
 const countPendingPlans = `-- name: CountPendingPlans :one
-SELECT COUNT(*) FROM plans WHERE owner = $1 AND state = $2 AND expires_at > $3
+SELECT COUNT(*) FROM plans WHERE owner = $1 AND state = $2
 `
 
 type CountPendingPlansParams struct {
-	Owner     string
-	State     string
-	ExpiresAt dbtime.Time
+	Owner string
+	State string
 }
 
 func (q *Queries) CountPendingPlans(ctx context.Context, arg CountPendingPlansParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countPendingPlans, arg.Owner, arg.State, arg.ExpiresAt)
+	row := q.db.QueryRowContext(ctx, countPendingPlans, arg.Owner, arg.State)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

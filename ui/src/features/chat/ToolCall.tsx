@@ -79,7 +79,7 @@ function reasonOf(message: string): string {
  * What the chat tells pi once the person decides a change in the chat
  * that the call was answered with (Tapas did not keep the call open), so pi
  * goes on: pi only learned the change waits. Undefined for a plan not
- * decided yet, still applying or expired. A call Tapas held open needs
+ * decided yet or still applying. A call Tapas held open needs
  * none: its result is the decision's.
  */
 export function followUpOf(p: Plan, tool: string, service: string): string | undefined {

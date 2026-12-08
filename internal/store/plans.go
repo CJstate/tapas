@@ -29,7 +29,7 @@ type Plan struct {
 	ID, Owner, Source, State string
 	Body                     json.RawMessage
 	Error                    string
-	CreatedAt, ExpiresAt     time.Time
+	CreatedAt                time.Time
 	// DecidedAt is when it left pending; zero before.
 	DecidedAt time.Time
 }
@@ -50,12 +50,12 @@ func (s *Store) Plans() *Plans { return &Plans{s} }
 // approves, and that decision is.
 func (p *Plans) Create(ctx context.Context, in Plan) error {
 	return p.s.inTx(ctx, func(q *sqlcgen.Queries) error {
-		if err := within(ctx, q, in.Owner, p.s.planCap(ctx, q, in.Owner, in.CreatedAt)); err != nil {
+		if err := within(ctx, q, in.Owner, p.s.planCap(ctx, q, in.Owner)); err != nil {
 			return err
 		}
 		return q.InsertPlan(ctx, sqlcgen.InsertPlanParams{
 			ID: in.ID, Owner: in.Owner, Source: in.Source, State: in.State, Body: string(in.Body),
-			CreatedAt: dbtime.From(in.CreatedAt), ExpiresAt: dbtime.From(in.ExpiresAt),
+			CreatedAt: dbtime.From(in.CreatedAt),
 		})
 	})
 }
@@ -75,14 +75,13 @@ func (p *Plans) Get(ctx context.Context, id string) (Plan, error) {
 func planOf(r sqlcgen.Plan) Plan {
 	return Plan{
 		ID: r.ID, Owner: r.Owner, Source: r.Source, State: r.State, Body: json.RawMessage(r.Body), Error: r.Error,
-		CreatedAt: r.CreatedAt.Time(), ExpiresAt: r.ExpiresAt.Time(), DecidedAt: timeOf(r.DecidedAt),
+		CreatedAt: r.CreatedAt.Time(), DecidedAt: timeOf(r.DecidedAt),
 	}
 }
 
-// Pending returns owner's plans still waiting for a decision and not
-// expired at now, oldest first.
-func (p *Plans) Pending(ctx context.Context, owner string, now time.Time) ([]Plan, error) {
-	rows, err := p.s.q.ListPendingPlans(ctx, sqlcgen.ListPendingPlansParams{Owner: owner, State: PlanPending, ExpiresAt: dbtime.From(now)})
+// Pending returns owner's plans still waiting for a decision, oldest first.
+func (p *Plans) Pending(ctx context.Context, owner string) ([]Plan, error) {
+	rows, err := p.s.q.ListPendingPlans(ctx, sqlcgen.ListPendingPlansParams{Owner: owner, State: PlanPending})
 	if err != nil {
 		return nil, err
 	}
@@ -145,13 +144,13 @@ func auditAction(state string) string {
 	return "ActionFailed"
 }
 
-// Sweep deletes plans that expired before now, decided or not, and returns
-// how many.
+// Sweep deletes plans decided before before and returns how many. A plan
+// still pending is never deleted: it waits for its owner.
 func (p *Plans) Sweep(ctx context.Context, before time.Time) (int64, error) {
 	var n int64
 	err := p.s.inTx(ctx, func(q *sqlcgen.Queries) error {
 		var err error
-		n, err = q.DeleteExpiredPlans(ctx, dbtime.From(before))
+		n, err = q.DeleteDecidedPlans(ctx, nullTime(before))
 		return err
 	})
 	return n, err

@@ -82,7 +82,7 @@ func (h *holds) deliver(row string, res *sdk.CallToolResult) {
 // answered; its text is what the caller is told first, so it can show the
 // plan to its person, and again every ping. The answer is then what the
 // approved call answered, as the connector gave it, or a tool error saying
-// the person declined, nobody decided in time, or the approved call failed.
+// the person declined, the plan is gone, or the approved call failed.
 // A caller that cannot be told gets held, as if it had not asked. When the
 // caller goes before the decision the plan is withdrawn, so nothing is left
 // for the person to approve that nobody waits for.
@@ -122,16 +122,14 @@ func (b *Broker) await(ctx context.Context, c *call, held *sdk.CallToolResult) *
 		p, err := b.c.Plans.Get(ctx, owner, c.hold.id)
 		switch {
 		case errors.Is(err, plans.ErrNotFound):
-			// Swept after it expired.
-			return toolError(reasons.Msg(reasons.MsgConnectorCallNotDecided))
+			// Only decided plans are swept, so this is rare: say it is gone.
+			return toolError(reasons.Msg(reasons.MsgPlanNotFound))
 		case err != nil:
 			continue
 		}
 		switch p.State {
 		case plans.Rejected:
 			return toolError(reasons.Msg(reasons.MsgConnectorCallDeclined))
-		case plans.Expired:
-			return toolError(reasons.Msg(reasons.MsgConnectorCallNotDecided))
 		case plans.Applied, plans.Failed:
 			// Apply delivers before the plan leaves Applying, so an answer
 			// made in this process is already here. One made elsewhere

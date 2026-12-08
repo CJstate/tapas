@@ -4,7 +4,7 @@ import type { Plan } from '../../api'
 import { Card } from '../../components/Card'
 import { Diff } from '../ai/Plan'
 import { agentOf, askedLine } from './copy'
-import { Actions, AgentMark, Chips, Result, Timer, useDecision } from './parts'
+import { Actions, AgentMark, Chips, Result, useDecision } from './parts'
 
 /**
  * One request in the inbox, as a question: who asked on the left; the
@@ -27,7 +27,6 @@ export function ApprovalCard({ plan, onDecided, toast }: { plan: Plan; onDecided
       <div className="what">
         <div className="what-top">
           <h2 id={titleId}>{d.r.question}</h2>
-          {!d.decided && <Timer plan={plan} />}
         </div>
         {d.decided ? (
           <Result d={d} />

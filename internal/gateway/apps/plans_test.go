@@ -85,21 +85,24 @@ func TestTwoApprovalsApplyOnce(t *testing.T) {
 	}
 }
 
-func TestExpiredPlanAppliesNothing(t *testing.T) {
+func TestAPendingPlanWaitsForItsOwnerWithoutExpiring(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	f := apitest.New(t, apitest.Options{Now: func() time.Time { return now }}, apitest.RunningSales(), gatewaytest.Template("streamlit", "streamlit"))
 	p := apitest.NewPlan(t, f, apitest.PlanOwner, "stop")
-	now = now.Add(11 * time.Minute)
-	if got := apitest.Decode[struct{ State, Message string }](t, f.Do("GET", "/api/plans/"+p.ID, "", f.Session(apitest.PlanOwner))); got.State != "expired" || got.Message != reasons.Msg(reasons.MsgPlanExpired) {
-		t.Fatalf("expired plan reads %+v", got)
+	now = now.Add(72 * time.Hour)
+	c := f.Session(apitest.PlanOwner)
+	if got := apitest.Decode[struct{ State string }](t, f.Do("GET", "/api/plans/"+p.ID, "", c)); got.State != "pending" {
+		t.Fatalf("a plan three days old reads %+v", got)
 	}
-	w := f.Do("POST", "/api/plans/"+p.ID+"/approve", "", f.Session(apitest.PlanOwner))
-	if w.Code != http.StatusGone || apitest.Decode[apitest.Problem](t, w).Title != reasons.Msg(reasons.MsgPlanExpired) {
-		t.Fatalf("approve after expiry: %d %s", w.Code, w.Body)
+	if list := apitest.Decode[[]apitest.PlanJSON](t, f.Do("GET", "/api/plans", "", c)); len(list) != 1 {
+		t.Fatalf("pending list %+v", list)
 	}
-	if f.GetWorkspace(apitest.PlanOwner, "sales").Paused {
-		t.Fatal("an expired plan stopped the app")
+	if w := f.Do("POST", "/api/plans/"+p.ID+"/approve", "", c); w.Code != http.StatusOK {
+		t.Fatalf("approve three days later: %d %s", w.Code, w.Body)
+	}
+	if !f.GetWorkspace(apitest.PlanOwner, "sales").Paused {
+		t.Fatal("the approved plan did not stop the app")
 	}
 }
 

@@ -32,7 +32,7 @@ function usePlanUpdates(): AttentionEntry[] {
 }
 
 export function Updates() {
-  // Approvals first: they wait on the person and expire.
+  // Approvals first: they wait on the person.
   const items = [...usePlanUpdates(), ...useAttention()].slice(0, SHOWN)
   if (items.length === 0) return null
   return (

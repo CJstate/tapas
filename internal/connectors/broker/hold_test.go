@@ -137,15 +137,6 @@ func TestAHeldWriteThePersonDeclinesIsAToolError(t *testing.T) {
 	}
 }
 
-func TestAHeldWriteNobodyDecidesIsAToolError(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, options{planTTL: 30 * time.Millisecond})
-	h := hold(t, f)
-	if res := h.result(t); !res.IsError || text(t, res) != reasons.Msg(reasons.MsgConnectorCallNotDecided) {
-		t.Fatalf("result %+v", res)
-	}
-}
-
 // A caller that goes before the decision leaves nothing to approve.
 func TestAHeldWriteWhoseCallerGoesIsWithdrawn(t *testing.T) {
 	t.Parallel()

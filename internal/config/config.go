@@ -64,8 +64,6 @@ type Platform struct {
 	Chat ChatCfg `json:"chat"`
 	// Agents configures what coding-agent apps may be allowed to do.
 	Agents AgentsCfg `json:"agents"`
-	// Plans configures proposed changes waiting for approval.
-	Plans PlansCfg `json:"plans"`
 	// Thumbnails lets owners give their apps' cards a picture; off by default.
 	Thumbnails ThumbnailsCfg `json:"thumbnails"`
 	// Nebi lets apps and jobs run in a person's Nebi environment; off by default.
@@ -545,12 +543,6 @@ type AgentsCfg struct {
 
 // TrustedAllowed is AllowTrusted with its default.
 func (c AgentsCfg) TrustedAllowed() bool { return c.AllowTrusted == nil || *c.AllowTrusted }
-
-// PlansCfg configures proposed changes.
-type PlansCfg struct {
-	// TTL is how long a proposed change waits for approval; default 10m.
-	TTL metav1.Duration `json:"ttl"`
-}
 
 // BackupCfg is the backup bucket.
 type BackupCfg struct {
@@ -1076,7 +1068,6 @@ func (p *Platform) applyDefaults() {
 	setStr(&p.Memory.APIKeySecret.Key, "api-key")
 	setDur(&p.Frames.Timeout, 10*time.Second)
 	setStr(&p.Frames.Service, "frames")
-	setDur(&p.Plans.TTL, 10*time.Minute)
 	if p.AI.DailyTokensPerUser == 0 {
 		p.AI.DailyTokensPerUser = 200000
 	}

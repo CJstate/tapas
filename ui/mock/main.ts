@@ -973,23 +973,22 @@ const importRows = [
   { name: 'forecast', displayName: 'Sales forecast', template: 'panel', outcome: 'Create', message: 'Will be added, stopped.', wasRunning: true },
 ]
 
-const inMinutes = (m: number) => new Date(Date.now() + m * 60_000).toISOString()
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
 // Pi, inside an app of its own, asks for a secret; Claude Code, with an API
 // token, asks to restart one app and delete another.
 const pendingPlans = [
   plan({
-    id: 'a1', source: 'mcp:pi', requestedBy: { app: 'pi-agent', appName: 'Sales agent', appKind: 'pi' }, createdAt: minutesAgo(2), expiresAt: inMinutes(8),
+    id: 'a1', source: 'mcp:pi', requestedBy: { app: 'pi-agent', appName: 'Sales agent', appKind: 'pi' }, createdAt: minutesAgo(2),
     planned: { action: 'attach-secret', target: 'plots', targetName: 'Plot explorer', params: { secret: 'STRIPE_KEY', env: 'STRIPE_API_KEY' }, destructive: false,
       summary: 'Give Plot explorer your secret STRIPE_KEY as STRIPE_API_KEY (it restarts)', changes: [{ field: 'STRIPE_API_KEY', from: '', to: 'secret STRIPE_KEY' }] },
   }),
   plan({
-    id: 'a3', source: 'mcp:claude-code', requestedBy: { token: 'laptop-cli' }, createdAt: minutesAgo(5), expiresAt: inMinutes(12),
+    id: 'a3', source: 'mcp:claude-code', requestedBy: { token: 'laptop-cli' }, createdAt: minutesAgo(5),
     planned: { action: 'restart', target: 'report', targetName: 'Weekly report', destructive: false,
       summary: 'Restart Weekly report', changes: [{ field: 'state', from: 'Running', to: 'Restarted' }] },
   }),
   plan({
-    id: 'a2', source: 'mcp:claude-code', requestedBy: { token: 'laptop-cli' }, createdAt: minutesAgo(9), expiresAt: inMinutes(3),
+    id: 'a2', source: 'mcp:claude-code', requestedBy: { token: 'laptop-cli' }, createdAt: minutesAgo(9),
     planned: { action: 'delete', target: 'research-lab', targetName: 'Research lab', destructive: true,
       summary: 'Delete Research lab. Its home folder is kept.', changes: [{ field: 'app', from: 'Research lab', to: 'deleted' }] },
   }),
@@ -999,7 +998,7 @@ const decidedPlans = new Set<string>()
 // The change pi asked for in the saved conversation: a Notion page, held for the person to approve in the chat.
 const chatPlan = () =>
   plan({
-    id: 'chat1', source: 'mcp:pi', requestedBy: { app: 'pi-chat', appName: 'pi chat', appKind: 'chat' }, createdAt: minutesAgo(1), expiresAt: inMinutes(9),
+    id: 'chat1', source: 'mcp:pi', requestedBy: { app: 'pi-chat', appName: 'pi chat', appKind: 'chat' }, createdAt: minutesAgo(1),
     state: decidedPlans.has('chat1') ? 'applied' : 'pending',
     planned: { action: 'connector-call', target: 'notion__notion-create-pages', targetName: 'Notion', params: { arguments: '{"title":"Sales by month"}' }, destructive: false,
       summary: 'Notion: notion-create-pages', changes: [{ field: 'title', from: '', to: '"Sales by month"' }] },

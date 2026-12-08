@@ -52,8 +52,6 @@ type options struct {
 	forwarder client.Forwarder
 	audit     broker.Auditor
 	now       func() time.Time
-	// planTTL is how long a plan waits for approval; zero is the default.
-	planTTL time.Duration
 }
 
 func newFixture(t *testing.T, o options) *fixture {
@@ -84,7 +82,7 @@ func newFixture(t *testing.T, o options) *fixture {
 	if o.policy == nil {
 		o.policy = allowAll{}
 	}
-	ps := &plans.Service{DB: db, TTL: o.planTTL}
+	ps := &plans.Service{DB: db}
 	b := broker.New(broker.Config{
 		Connectors: reg, Forwarder: o.forwarder, Tokens: o.tokens, Policy: o.policy, Audit: o.audit,
 		PublicURL: "https://tapas.example.org", Now: o.now,

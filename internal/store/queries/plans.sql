@@ -1,6 +1,6 @@
 -- name: InsertPlan :exec
-INSERT INTO plans (id, owner, source, state, body, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO plans (id, owner, source, state, body, created_at)
+VALUES ($1, $2, $3, $4, $5, $6);
 
 -- name: GetPlan :one
 SELECT * FROM plans WHERE id = $1;
@@ -11,8 +11,9 @@ SELECT * FROM plans WHERE id = $1;
 UPDATE plans SET state = $1, error = $2, decided_at = $3
 WHERE id = $4 AND state = $5;
 
--- name: DeleteExpiredPlans :execrows
-DELETE FROM plans WHERE expires_at < $1;
+-- Deletes plans decided before $1. A pending plan is never deleted.
+-- name: DeleteDecidedPlans :execrows
+DELETE FROM plans WHERE decided_at < $1;
 
 -- Adds tokens to the person's count for the day, only while the result stays
 -- within the limit; no row means the allowance is used up.
@@ -35,5 +36,5 @@ SELECT tokens FROM ai_usage WHERE person = $1 AND day = $2;
 
 -- A person's plans still waiting for a decision, oldest first.
 -- name: ListPendingPlans :many
-SELECT * FROM plans WHERE owner = $1 AND state = $2 AND expires_at > $3
+SELECT * FROM plans WHERE owner = $1 AND state = $2
 ORDER BY created_at, id;

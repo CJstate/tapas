@@ -1569,13 +1569,12 @@ export type Plan = {
     approveURL?: string;
     createdAt: string;
     error?: string;
-    expiresAt: string;
     id: string;
     message?: string;
     planned: Planned;
     requestedBy: Requester;
     source: string;
-    state: 'pending' | 'applying' | 'applied' | 'rejected' | 'failed' | 'expired';
+    state: 'pending' | 'applying' | 'applied' | 'rejected' | 'failed';
 };
 
 export type PlanCreateInputBody = {
@@ -6870,10 +6869,6 @@ export type ApprovePlanErrors = {
      * Conflict
      */
     409: ErrorModel;
-    /**
-     * Gone
-     */
-    410: ErrorModel;
     /**
      * Unprocessable Entity
      */

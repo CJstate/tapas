@@ -74,16 +74,13 @@ func (a *plansAPI) register(api huma.API) {
 		if err != nil {
 			return nil, planError(p, err)
 		}
-		if p.State == plans.Expired {
-			p.Message = reasons.Msg(reasons.MsgPlanExpired)
-		}
 		return &planOutput{Body: p}, nil
 	})
 
 	huma.Register(api, huma.Operation{
 		OperationID: "approvePlan", Method: http.MethodPost, Path: authn.PlansRoute + "/{id}/approve",
 		Summary: "Approve and make a proposed change (browser session only)", Tags: tag, Security: authn.SessionOnly,
-		Errors: []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusGone, http.StatusUnprocessableEntity},
+		Errors: []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *planIDInput) (*planOutput, error) {
 		if err := authn.NoTokens(ctx); err != nil {
 			return nil, err
@@ -206,8 +203,6 @@ func planError(p plans.Plan, err error) error {
 	switch {
 	case errors.Is(err, plans.ErrNotFound):
 		return problem.New(http.StatusNotFound, reasons.Msg(reasons.MsgPlanNotFound))
-	case errors.Is(err, plans.ErrExpired):
-		return problem.New(http.StatusGone, reasons.Msg(reasons.MsgPlanExpired))
 	case errors.Is(err, plans.ErrDone):
 		return problem.New(http.StatusConflict, reasons.Msg(reasons.MsgPlanDone, stateWords(p.State)))
 	}

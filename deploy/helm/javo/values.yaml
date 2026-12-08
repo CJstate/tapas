@@ -788,9 +788,6 @@ config:
     # It never creates one. Idle stop stops it again when unused. False
     # waits for the first message, for large or tight clusters.
     startOnHome: true
-  # Proposed changes wait this long for approval.
-  plans:
-    ttl: 10m
   # Nebi environments: New app and New job offer the person's Nebi
   # environments, and the app or job runs in the one picked (its pixi.lock
   # is copied in at that moment and installed in the pod at each start).

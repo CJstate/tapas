@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nebari-dev/javo/internal/gateway/gatewaytest"
 	"github.com/nebari-dev/javo/internal/model"
@@ -21,7 +20,6 @@ type PlanJSON struct {
 		Token, App, AppName, AppKind string
 		Job                          bool
 	}
-	ExpiresAt time.Time
 }
 
 // DoWith is do with extra request headers.

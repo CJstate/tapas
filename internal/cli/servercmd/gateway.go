@@ -251,7 +251,7 @@ func (o *gatewayOptions) run(ctx context.Context, common *commonFlags, platform 
 		go memory.WaitReady(ctx, svc, platform.Memory.URL)
 	}
 	probeFrames(ctx, platform)
-	proposals := &plans.Service{DB: db, TTL: platform.Plans.TTL.Duration}
+	proposals := &plans.Service{DB: db}
 	go proposals.RunJanitor(ctx, time.Minute)
 	go apps.TrustJanitor{DB: db, Policy: apps.TrustPolicy{Config: platform.Agents.TrustedAllowed(), DB: db}, Now: time.Now}.Run(ctx, time.Minute)
 	exp := wiring.Exposure(platform)

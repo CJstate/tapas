@@ -11,15 +11,15 @@ import (
 	"github.com/nebari-dev/javo/internal/store/storetest"
 )
 
-func plan(id, owner string, expires time.Time) store.Plan {
+func plan(id, owner string) store.Plan {
 	return store.Plan{ID: id, Owner: owner, Source: "rules", State: store.PlanPending,
-		Body: json.RawMessage(`{"action":"restart","target":"sales"}`), CreatedAt: t0, ExpiresAt: expires}
+		Body: json.RawMessage(`{"action":"restart","target":"sales"}`), CreatedAt: t0}
 }
 
 func TestPlanIsDecidedOnceUnderRace(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t)
-	if err := s.Plans().Create(ctx, plan("p1", "alice-a", t0.Add(time.Hour))); err != nil {
+	if err := s.Plans().Create(ctx, plan("p1", "alice-a")); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -53,7 +53,7 @@ func TestPlanIsDecidedOnceUnderRace(t *testing.T) {
 func TestPlanDecisionIsAuditedWithItsSource(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t)
-	p := plan("p1", "alice-a", t0.Add(time.Hour))
+	p := plan("p1", "alice-a")
 	p.Source = "mcp:claude-code"
 	if err := s.Plans().Create(ctx, p); err != nil {
 		t.Fatal(err)
@@ -78,23 +78,31 @@ func TestPlanDecisionIsAuditedWithItsSource(t *testing.T) {
 	}
 }
 
-func TestSweepDeletesOnlyExpiredPlans(t *testing.T) {
+func TestSweepDeletesOnlyPlansDecidedBeforeTheCutoff(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t)
-	for _, p := range []store.Plan{plan("old", "a", t0.Add(-time.Minute)), plan("new", "a", t0.Add(time.Minute))} {
+	for _, p := range []store.Plan{plan("decided", "a"), plan("pending", "a")} {
 		if err := s.Plans().Create(ctx, p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	n, err := s.Plans().Sweep(ctx, t0)
+	if _, err := s.Plans().Transition(ctx, alice, "decided", store.PlanPending, store.PlanRejected, "", store.PlanAudit{}); err != nil {
+		t.Fatal(err)
+	}
+	// Decided just now: kept by a cutoff in the past.
+	if n, err := s.Plans().Sweep(ctx, time.Now().Add(-time.Hour)); err != nil || n != 0 {
+		t.Fatalf("Sweep before the decision = %d, %v", n, err)
+	}
+	n, err := s.Plans().Sweep(ctx, time.Now().Add(time.Hour))
 	if err != nil || n != 1 {
 		t.Fatalf("Sweep = %d, %v", n, err)
 	}
-	if _, err := s.Plans().Get(ctx, "old"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("expired plan still there: %v", err)
+	if _, err := s.Plans().Get(ctx, "decided"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("decided plan still there: %v", err)
 	}
-	if _, err := s.Plans().Get(ctx, "new"); err != nil {
-		t.Errorf("live plan gone: %v", err)
+	// A pending plan waits for its owner however old it is.
+	if _, err := s.Plans().Get(ctx, "pending"); err != nil {
+		t.Errorf("pending plan gone: %v", err)
 	}
 }
 
@@ -138,14 +146,13 @@ func TestAIUsageHoldsTheLimitAcrossCallers(t *testing.T) {
 	}
 }
 
-func TestPendingListsOnlyTheOwnersUndecidedLivePlans(t *testing.T) {
+func TestPendingListsOnlyTheOwnersUndecidedPlans(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t)
 	for _, p := range []store.Plan{
-		plan("live", "alice-a", t0.Add(time.Hour)),
-		plan("decided", "alice-a", t0.Add(time.Hour)),
-		plan("expired", "alice-a", t0.Add(time.Minute)),
-		plan("bobs", "bob-b", t0.Add(time.Hour)),
+		plan("live", "alice-a"),
+		plan("decided", "alice-a"),
+		plan("bobs", "bob-b"),
 	} {
 		if err := s.Plans().Create(ctx, p); err != nil {
 			t.Fatal(err)
@@ -154,7 +161,7 @@ func TestPendingListsOnlyTheOwnersUndecidedLivePlans(t *testing.T) {
 	if _, err := s.Plans().Transition(ctx, alice, "decided", store.PlanPending, store.PlanRejected, "", store.PlanAudit{}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Plans().Pending(ctx, "alice-a", t0.Add(30*time.Minute))
+	got, err := s.Plans().Pending(ctx, "alice-a")
 	if err != nil {
 		t.Fatal(err)
 	}

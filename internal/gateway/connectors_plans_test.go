@@ -169,16 +169,15 @@ func TestAConnectorWriteIsAppliedOnceAfterApproval(t *testing.T) {
 	}
 }
 
-// A rejected or expired plan never reaches the connector.
-func TestRejectedAndExpiredWritesNeverReachTheConnector(t *testing.T) {
+// A rejected plan never reaches the connector.
+func TestRejectedWritesNeverReachTheConnector(t *testing.T) {
 	t.Parallel()
 	f := newWritesFixture(t)
-	if p := f.decide(t, f.propose(t, "propose", map[string]any{"text": "no"}), "reject", http.StatusOK); p.State != plans.Rejected {
+	id := f.propose(t, "propose", map[string]any{"text": "no"})
+	if p := f.decide(t, id, "reject", http.StatusOK); p.State != plans.Rejected {
 		t.Fatalf("rejected: %+v", p)
 	}
-	id := f.propose(t, "propose", map[string]any{"text": "late"})
-	f.clock.Add(plans.DefaultTTL + time.Minute)
-	f.decide(t, id, "approve", http.StatusGone)
+	f.decide(t, id, "approve", http.StatusConflict)
 	if n := len(f.fake.Calls()); n != 0 {
 		t.Fatalf("the connector got %d calls", n)
 	}

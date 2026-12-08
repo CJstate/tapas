@@ -600,8 +600,6 @@ button.tree-twist:hover{background:var(--hover);color:var(--text)}
 .what-top{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}
 .rq h2,.bnr h2{text-wrap:balance;overflow-wrap:anywhere}
 .rq h2 code,.bnr h2 code{font-size:.8em;padding:0 5px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);vertical-align:.08em}
-.timer{flex:none;display:inline-flex;gap:6px;align-items:center;font-size:var(--fs-xs);color:var(--text-2);padding:4px 10px;border-radius:var(--radius-full);border:1px solid var(--border);white-space:nowrap;font-variant-numeric:tabular-nums}
-.timer.soon{color:var(--warn);border-color:currentColor}
 .say{margin:0;max-width:62ch}
 .devcheck{margin:0;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:var(--fs-sm);font-weight:600}
 .devcode{flex:none;font-family:var(--font-mono);font-size:var(--fs-xl);font-weight:600;letter-spacing:.12em;padding:6px 14px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface-2);white-space:nowrap}

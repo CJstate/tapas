@@ -28,23 +28,23 @@ const (
 	SourceMCPPrefix   = "mcp:"
 )
 
-// States. Applying is held while the change is made, so two approvals of one
-// plan cannot both make it.
+// States. A plan stays Pending until it is approved, rejected or withdrawn:
+// it does not expire. Applying is held while the change is made, so two
+// approvals of one plan cannot both make it.
 const (
 	Pending  = store.PlanPending
 	Applying = "applying"
 	Applied  = store.PlanApplied
 	Rejected = store.PlanRejected
 	Failed   = store.PlanFailed
-	Expired  = "expired"
 )
 
-// DefaultTTL is how long a plan waits for approval.
-const DefaultTTL = 10 * time.Minute
+// KeepDecided is how long a decided plan is kept, so its approve page can
+// still say what became of it. A pending plan is never deleted.
+const KeepDecided = 24 * time.Hour
 
 var (
 	ErrNotFound = errors.New("plans: not found")
-	ErrExpired  = errors.New("plans: expired")
 	// ErrDone is a plan no longer pending; Plan.State says what became of it.
 	ErrDone = errors.New("plans: already decided")
 )
@@ -59,13 +59,12 @@ type Plan struct {
 	// knows it. Source is what the caller says about itself (an MCP client
 	// names itself), so the approval page shows both.
 	RequestedBy Requester       `json:"requestedBy"`
-	State       string          `json:"state" enum:"pending,applying,applied,rejected,failed,expired"`
+	State       string          `json:"state" enum:"pending,applying,applied,rejected,failed"`
 	Planned     actions.Planned `json:"planned"`
 	Error       string          `json:"error,omitempty"`
 	// Message is the catalog text for a plan that can no longer be decided.
 	Message   string    `json:"message,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
-	ExpiresAt time.Time `json:"expiresAt"`
 	// ApproveURL is the page the owner approves the plan at, given when it
 	// is proposed so an agent can print it.
 	ApproveURL string `json:"approveURL,omitempty" doc:"The page where the owner approves or turns down this change"`
@@ -95,7 +94,6 @@ type body struct {
 // Service stores plans in the database.
 type Service struct {
 	DB  *store.Store
-	TTL time.Duration
 	Now func() time.Time
 }
 
@@ -158,19 +156,14 @@ func (s *Service) Create(ctx context.Context, owner, source string, by Requester
 	if _, err := rand.Read(raw); err != nil {
 		return Plan{}, err
 	}
-	ttl := s.TTL
-	if ttl == 0 {
-		ttl = DefaultTTL
-	}
-	now := s.now()
 	out := Plan{ID: base64.RawURLEncoding.EncodeToString(raw), Owner: owner, Source: source, RequestedBy: by, State: Pending,
-		Planned: p, CreatedAt: now, ExpiresAt: now.Add(ttl)}
+		Planned: p, CreatedAt: s.now()}
 	data, err := json.Marshal(body{Planned: p, RequestedBy: by})
 	if err != nil {
 		return Plan{}, err
 	}
 	err = s.DB.Plans().Create(ctx, store.Plan{ID: key(out.ID), Owner: owner, Source: source, State: Pending,
-		Body: data, CreatedAt: out.CreatedAt, ExpiresAt: out.ExpiresAt})
+		Body: data, CreatedAt: out.CreatedAt})
 	if w, ok := ctx.Value(storedKey{}).(*whenStored); ok && w.fn != nil {
 		if ferr := w.fn(key(out.ID), err); ferr != nil && err == nil {
 			// Stored, but what was asked on storing failed: never approvable.
@@ -184,9 +177,8 @@ func (s *Service) Create(ctx context.Context, owner, source string, by Requester
 }
 
 // Get returns owner's plan id. Another person's plan is ErrNotFound, the
-// same as a missing one. A pending plan past its expiry reads as Expired.
-// id is the handle given at Create or the one Pending lists (the stored
-// hash); either works only for the plan's owner.
+// same as a missing one. id is the handle given at Create or the one
+// Pending lists (the stored hash); either works only for the plan's owner.
 func (s *Service) Get(ctx context.Context, owner, id string) (Plan, error) {
 	r, err := s.row(ctx, id)
 	switch {
@@ -197,14 +189,7 @@ func (s *Service) Get(ctx context.Context, owner, id string) (Plan, error) {
 	case r.Owner != owner:
 		return Plan{}, ErrNotFound
 	}
-	out, err := planOf(id, r)
-	if err != nil {
-		return Plan{}, err
-	}
-	if out.State == Pending && !s.now().Before(out.ExpiresAt) {
-		out.State = Expired
-	}
-	return out, nil
+	return planOf(id, r)
 }
 
 // row is the stored plan that id names: by the hash of the handle given at
@@ -225,7 +210,7 @@ func isKey(id string) bool {
 // Pending lists owner's plans waiting for a decision, oldest first. Each
 // one's ID is its stored id, a handle that works for its owner only.
 func (s *Service) Pending(ctx context.Context, owner string) ([]Plan, error) {
-	rows, err := s.DB.Plans().Pending(ctx, owner, s.now())
+	rows, err := s.DB.Plans().Pending(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +226,7 @@ func (s *Service) Pending(ctx context.Context, owner string) ([]Plan, error) {
 }
 
 func planOf(id string, r store.Plan) (Plan, error) {
-	out := Plan{ID: id, Owner: r.Owner, Source: r.Source, State: r.State, Error: r.Error, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, row: r.ID}
+	out := Plan{ID: id, Owner: r.Owner, Source: r.Source, State: r.State, Error: r.Error, CreatedAt: r.CreatedAt, row: r.ID}
 	var b body
 	if err := json.Unmarshal(r.Body, &b); err != nil {
 		return Plan{}, err
@@ -255,18 +240,14 @@ type Audit = store.PlanAudit
 
 // Approve runs apply once for owner's pending plan id: it claims the plan
 // (a second approval gets ErrDone), calls apply, and records the outcome,
-// audited with the plan's source. An expired plan is ErrExpired and nothing
-// runs. When apply fails, the plan is Failed and apply's error is returned.
+// audited with the plan's source. When apply fails, the plan is Failed and
+// apply's error is returned.
 func (s *Service) Approve(ctx context.Context, actor model.Actor, owner, id string, a Audit, apply func(context.Context, actions.Proposal) error) (Plan, error) {
 	p, err := s.Get(ctx, owner, id)
 	if err != nil {
 		return Plan{}, err
 	}
-	switch p.State {
-	case Pending:
-	case Expired:
-		return p, ErrExpired
-	default:
+	if p.State != Pending {
 		return p, ErrDone
 	}
 	if _, err := s.DB.Plans().Transition(ctx, actor, p.row, Pending, Applying, "", Audit{}); errors.Is(err, store.ErrConflict) {
@@ -308,8 +289,8 @@ func (s *Service) Reject(ctx context.Context, actor model.Actor, owner, id strin
 }
 
 // Withdraw ends owner's pending plan id as Failed with reason, when whoever
-// asked for it no longer waits for the decision. A plan already decided,
-// expired or gone is left as it is. It is not audited: nothing was decided.
+// asked for it no longer waits for the decision. A plan already decided or
+// gone is left as it is. It is not audited: nothing was decided.
 func (s *Service) Withdraw(ctx context.Context, owner, id, reason string) error {
 	p, err := s.Get(ctx, owner, id)
 	if errors.Is(err, ErrNotFound) || err == nil && p.State != Pending {
@@ -340,7 +321,8 @@ func withSummary(d map[string]string, summary string) map[string]string {
 	return out
 }
 
-// RunJanitor deletes expired plans every interval until ctx ends.
+// RunJanitor deletes plans decided more than KeepDecided ago every interval
+// until ctx ends. Pending plans are left alone.
 func (s *Service) RunJanitor(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -349,7 +331,7 @@ func (s *Service) RunJanitor(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := s.DB.Plans().Sweep(ctx, s.now()); err != nil {
+			if _, err := s.DB.Plans().Sweep(ctx, s.now().Add(-KeepDecided)); err != nil {
 				slog.Error("sweep plans", "err", err)
 			}
 		}

@@ -369,7 +369,6 @@ type Plan struct {
 	Body      string
 	Error     string
 	CreatedAt dbtime.Time
-	ExpiresAt dbtime.Time
 	DecidedAt dbtime.NullTime
 }
 

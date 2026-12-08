@@ -1,4 +1,4 @@
-import { Bot, Check, CircleAlert, CircleCheck, Hourglass, X } from 'lucide-react'
+import { Bot, Check, CircleAlert, CircleCheck, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Plan } from '../../api'
 import { Button } from '../../components/Button'
@@ -6,7 +6,7 @@ import { Confirm } from '../../components/Confirm'
 import { KindLogo } from '../../components/KindLogo'
 import { problemText } from '../../lib/http'
 import { useDecidePlan } from '../ai/ai'
-import { agentOf, describe, failed, minutesLeft, outcome, outcomeText, type Consequence } from './copy'
+import { agentOf, describe, failed, outcome, outcomeText, type Consequence } from './copy'
 
 /** The asking agent's own logo, or a plain agent icon when Tapas does not know it. */
 export function AgentMark({ plan }: { plan: Plan }) {
@@ -26,17 +26,6 @@ export function Chips({ items, label = 'What happens' }: { items: Consequence[];
         </li>
       ))}
     </ul>
-  )
-}
-
-/** Minutes left to decide; amber under five. */
-export function Timer({ plan }: { plan: Plan }) {
-  const n = minutesLeft(plan)
-  return (
-    <span className={n < 5 ? 'timer soon' : 'timer'}>
-      <Hourglass size={13} aria-hidden="true" />
-      {n > 0 ? `${n} min left` : 'Expired'}
-    </span>
   )
 }
 

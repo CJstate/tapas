@@ -35,7 +35,7 @@ WHERE p.name = $1 AND t.app_id IS NULL AND t.job_id IS NULL
   AND (t.expires_at IS NULL OR t.expires_at > $2);
 
 -- name: CountPendingPlans :one
-SELECT COUNT(*) FROM plans WHERE owner = $1 AND state = $2 AND expires_at > $3;
+SELECT COUNT(*) FROM plans WHERE owner = $1 AND state = $2;
 
 -- Runs whose Job exists and has not finished, of every job of the person.
 -- name: CountRunningRunsByOwner :one

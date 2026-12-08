@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/nebari-dev/javo/internal/model"
-	"github.com/nebari-dev/javo/internal/store/dbtime"
 	"github.com/nebari-dev/javo/internal/store/sqlcgen"
 )
 
@@ -131,10 +130,10 @@ func (s *Store) tokenCap(ctx context.Context, q *sqlcgen.Queries, owner string, 
 	}}
 }
 
-// planCap counts owner's plans still pending at at.
-func (s *Store) planCap(ctx context.Context, q *sqlcgen.Queries, owner string, at time.Time) capCheck {
+// planCap counts owner's plans still pending.
+func (s *Store) planCap(ctx context.Context, q *sqlcgen.Queries, owner string) capCheck {
 	return capCheck{LimitPendingPlans, s.Limits().PendingPlans, func() (int64, error) {
-		return q.CountPendingPlans(ctx, sqlcgen.CountPendingPlansParams{Owner: owner, State: PlanPending, ExpiresAt: dbtime.From(at)})
+		return q.CountPendingPlans(ctx, sqlcgen.CountPendingPlansParams{Owner: owner, State: PlanPending})
 	}}
 }
 

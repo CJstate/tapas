@@ -48,13 +48,6 @@ describe('Plan page', () => {
     expect(calls.count('POST', '/api/plans/p1/reject')).toBe(1)
   })
 
-  it('shows an expired plan with no buttons', async () => {
-    mockApi({ 'GET /api/me': { body: me }, 'GET /api/plans/p1': { body: { ...fromAgent, state: 'expired', message: AI_TEXT.planExpired } } })
-    renderApp('/plans/p1')
-    expect(await screen.findByText(AI_TEXT.planExpired)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
-  })
-
   it("shows the server's words for someone else's plan", async () => {
     mockApi({ 'GET /api/me': { body: me }, 'GET /api/plans/p1': { status: 404, body: { title: AI_TEXT.planNotFound } } })
     renderApp('/plans/p1')

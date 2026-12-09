@@ -1341,10 +1341,15 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (key === 'GET /api/workspaces') {
     // Created a day apart, newest first, as the API orders them. Some were
     // used since, at spread-out times, so Home's recent apps say today,
-    // yesterday and earlier.
+    // yesterday and earlier. The idle notebook was used two hours ago, so
+    // Home shows an app the platform stopped for being idle.
     const used = [-1800, -86400 * 1.2, undefined, -86400 * 4, -86400 * 9]
+    const usedAt = (w: (typeof listed)[number], i: number) => (w.name === 'notebook' ? -7200 : used[i])
     const dated = (items: typeof listed) =>
-      items.map((w, i) => ({ ...w, createdAt: at(-86400 * (i + 1)), ...(used[i] !== undefined ? { lastActiveAt: at(used[i]) } : {}) }))
+      items.map((w, i) => {
+        const u = usedAt(w, i)
+        return { ...w, createdAt: at(-86400 * (i + 1)), ...(u !== undefined ? { lastActiveAt: at(u) } : {}) }
+      })
     return reply(200, { items: dated(url.searchParams.get('previews') === 'true' ? [...listed, ...previewApps] : listed) })
   }
   const previews = url.pathname.match(/^\/api\/workspaces\/([^/]+)\/previews$/)

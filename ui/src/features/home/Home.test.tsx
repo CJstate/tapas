@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { Workspace } from '../../api'
 import { location, mockApi, renderApp } from '../../test/api'
-import { allReady, me, plan, stepsAt, ws } from '../../test/fixtures'
+import { allReady, me, plan, stepsAt, stoppedIdle, ws } from '../../test/fixtures'
 import { greeting } from '../chat/shell'
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
@@ -224,16 +224,34 @@ describe('Home', () => {
     expect(tile.getAttribute('target')).toBe('_blank')
   })
 
-  it('starts a stopped app and goes to its page to watch it come up', async () => {
+  it('takes a stopped app to its page without starting it', async () => {
     const calls = api([ws('lab', 'Lab', 'Stopped', allReady(), { lastActiveAt: hoursAgo(2) })], true, {
-      'POST /api/workspaces/lab/start': { body: ws('lab', 'Lab', 'Starting', allReady()) },
-      'GET /api/workspaces/lab': { body: ws('lab', 'Lab', 'Starting', allReady()) },
+      'GET /api/workspaces/lab': { body: ws('lab', 'Lab', 'Stopped', allReady()) },
     })
     renderApp('/')
     const recent = await screen.findByRole('region', { name: 'Recent apps' })
-    await userEvent.click(await within(recent).findByRole('button', { name: 'Start Lab' }))
-    expect(calls.count('POST', '/api/workspaces/lab/start')).toBe(1)
+    await userEvent.click(await within(recent).findByRole('link', { name: 'Lab, stopped' }))
     await waitFor(() => expect(location()).toBe('/apps/lab'))
+    expect(calls.count('POST', '/api/workspaces/lab/start')).toBe(0)
+  })
+
+  it("shows each app's state, and why the platform stopped one", async () => {
+    api([
+      app('sales', 'Sales dashboard', { lastActiveAt: hoursAgo(0.5) }),
+      ws('lab', 'Lab', 'Stopped', stoppedIdle('60 minutes'), { lastActiveAt: hoursAgo(2) }),
+      ws('notes', 'Notes', 'Stopped', allReady(), { lastActiveAt: hoursAgo(3) }),
+    ])
+    renderApp('/')
+    const recent = await screen.findByRole('region', { name: 'Recent apps' })
+    const sales = await within(recent).findByRole('link', { name: 'Open Sales dashboard in a new tab' })
+    expect(within(sales).getByRole('img', { name: 'Running' })).toBeTruthy()
+    const lab = within(recent).getByRole('link', { name: 'Lab, stopped' })
+    expect(within(lab).getByRole('img', { name: 'Stopped' })).toBeTruthy()
+    expect(within(lab).getByText('Stopped after 60 minutes without use')).toBeTruthy()
+    // A person stopped this one: the icon says so, with no reason line.
+    const notes = within(recent).getByRole('link', { name: 'Notes, stopped' })
+    expect(within(notes).getByRole('img', { name: 'Stopped' })).toBeTruthy()
+    expect(notes.querySelector('.home-tile-note')).toBeNull()
   })
 
   it('takes an app that is neither running nor stopped to its page', async () => {

@@ -856,95 +856,112 @@ p.sub.con-setup{margin:0 0 16px}
 /* Home: the daily brief. The animated mark and the greeting with the date,
  * then the person's recent apps. Sizes follow the Intelligence Hub "Sidebar
  * expanded" Home frame. */
-.home{padding-top:16px;display:flex;flex-direction:column;gap:32px}
-.home-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px 24px;flex-wrap:wrap}
-.home-hello{display:flex;align-items:center;gap:27px;min-width:0}
-.home-mark{flex:none;display:flex}
-.home-mark .hub-mark{width:77px;height:77px}
-.home-mark .brand-logo{height:61px}
-/* "Good morning" in the display serif's 72pt Italic, then the first name upright in the brand's text color. */
-.home-title{margin:0;display:flex;align-items:center;flex-wrap:wrap;gap:0 24px;font-family:var(--font-display);font-weight:400;line-height:normal}
-.home-greet{font-style:italic;font-size:var(--fs-hero);letter-spacing:-.02em;color:var(--text-2)}
-.home-name{font-style:normal;font-size:var(--fs-display);letter-spacing:-.015em;color:var(--accent-text)}
-.home-apps{display:flex;flex-direction:column;gap:20px;padding-inline:32px}
-/* "Today": the week strip over the day's workflow runs, with the chosen run's detail beside them. */
-.today{display:flex;flex-direction:column;gap:16px;padding:32px;border-radius:var(--radius-xl);background:var(--surface-glass)}
-.today-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-bottom:16px;border-bottom:1px solid var(--border-subtle)}
+.home{padding-top:16px;display:flex;flex-direction:column;gap:88px}
+/* Home's header: a card in the ground of its part of the day, the words on the left and the day's brushed illustration bleeding off the right.
+   The evening's ground is navy in both themes, so its words take the light colours there. */
+.hero{--hero-bg:var(--hero-morning);position:relative;display:flex;align-items:center;min-height:312px;overflow:hidden;border:1px solid var(--border-subtle);border-radius:var(--radius-xl);background:var(--hero-bg)}
+.hero[data-time="afternoon"]{--hero-bg:var(--hero-afternoon)}
+.hero[data-time="evening"]{--hero-bg:var(--hero-evening);--display-text:var(--hero-night-text);--text-body:var(--hero-night-body);--accent-text:var(--hero-night-accent);border-color:transparent}
+.hero-text{position:relative;z-index:1;display:flex;flex-direction:column;gap:14px;width:min(672px,100% - 300px);min-width:0;padding:32px 0 32px 40px}
+.hero-date{font-size:var(--fs-3xs);line-height:16px;font-weight:600;letter-spacing:.22px;text-transform:uppercase;color:var(--accent-text)}
+.hero-title{margin:0;display:flex;align-items:baseline;flex-wrap:wrap;gap:0 14px;font-family:var(--font-display);font-style:normal;font-weight:400;font-size:var(--fs-greeting);line-height:74px;letter-spacing:-2.4px;color:var(--display-text)}
+.hero-name{font-style:italic;color:var(--accent-text)}
+.hero-summary{margin:0;min-height:22px;font-size:var(--fs-sm);line-height:22px;color:var(--text-body)}
+/* The drawing is 588 by 312; its right 423 show, and its left edge fades into the card. */
+.hero-art{position:absolute;inset:0 0 0 auto;width:423px;overflow:hidden;pointer-events:none}
+.hero-art .brushed{position:absolute;top:0;right:0;display:block;width:588px;height:312px}
+.hero-art svg,.today-week-ring svg{display:block}
+.hero-art::after{content:"";position:absolute;inset:0 auto 0 0;width:140px;background:linear-gradient(90deg,var(--hero-bg),color-mix(in srgb,var(--hero-bg) 92%,transparent) 14%,color-mix(in srgb,var(--hero-bg) 29%,transparent) 64%,transparent)}
+/* Home's sections ("Today", "New updates", "Recent apps") each start under a fine rule. */
+.home-sec{display:flex;flex-direction:column;gap:14px;padding-top:14px;border-top:1px solid var(--border-subtle)}
+.today-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .today-title{display:flex;align-items:center;gap:16px}
 .today-h{margin:0;font-family:var(--font-display);font-style:normal;font-weight:500;font-size:var(--fs-2xl);line-height:36px;color:var(--text)}
-.today-date{font-family:var(--font-meta);font-size:var(--fs-3xs);line-height:15px;color:var(--text-2)}
-.today-week{list-style:none;margin:0;padding:0;display:flex;gap:4px}
-.today-week li{width:44px;padding:6px 0;display:flex;flex-direction:column;align-items:center;gap:2px;border-radius:var(--radius-lg)}
+.today-date{font-family:var(--font-meta);font-size:var(--fs-3xs);line-height:15px;text-transform:uppercase;color:var(--text-2)}
+.today-week{list-style:none;margin:0;padding:8px;display:flex;gap:4px}
+.today-week li{position:relative;width:44px;height:50px;padding:6px 0;display:flex;flex-direction:column;align-items:center;gap:2px;border-radius:var(--radius-lg)}
 .today-week-day{font-size:var(--fs-3xs);line-height:16px;color:var(--text-2)}
 .today-week-num{font-size:var(--fs-sm);line-height:20px;font-weight:500;color:var(--text)}
-.today-week li.on{background:var(--ink)}
-.today-week li.on span{color:var(--on-ink)}
-.today-body{display:grid;grid-template-columns:minmax(0,456px) minmax(0,1fr);gap:48px;min-height:74px}
+/* Today wears the brushed ring, which is drawn larger than the day it circles. */
+.today-week li.on .today-week-day,.today-week li.on .today-week-num{color:var(--accent-text)}
+.today-week-ring{position:absolute;left:-8px;top:-8px;width:60px;height:66px;pointer-events:none}
+.today-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;min-height:74px;padding-top:2px}
 .today-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}
-.today-row{width:100%;display:flex;align-items:flex-start;gap:12px;padding:16px;border:0;border-radius:var(--radius-md);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background var(--duration-fast) var(--ease-standard)}
+.today-row{width:100%;min-height:74px;display:flex;align-items:flex-start;gap:12px;padding:16px;border:0;border-radius:var(--radius-md);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background var(--duration-fast) var(--ease-standard)}
 .today-row:hover{background:var(--hover)}
 .today-row.on{background:var(--surface-2)}
 .today-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.today-row-time{min-width:36px;flex:none;white-space:nowrap;padding-top:2px;font-size:var(--fs-2xs);line-height:18px;color:var(--text-2)}
+.today-row-time{min-width:62px;flex:none;white-space:nowrap;padding-top:2px;font-size:var(--fs-2xs);line-height:18px;color:var(--text-2)}
 .today-row-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
 .today-row-title{font-size:var(--fs-heading);line-height:22px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
-.today-row-meta{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-3xs);line-height:16px;text-transform:uppercase;color:var(--accent-text)}
+.today-row-meta{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-3xs);line-height:16px;text-transform:uppercase;color:var(--text-2)}
 .today-row-status{flex:none;font-size:var(--fs-3xs);line-height:16px;color:var(--text-2)}
 .today-row.on .today-row-status,.today-row-status.s-next{color:var(--accent-text)}
 .today-row-status.s-failed{color:var(--err)}
-.today-detail{display:flex;flex-direction:column;gap:8px;padding-top:16px;min-width:0}
+/* The reading pane stays level with the first row; only its words change. */
+.today-detail{align-self:start;min-width:0;padding-left:28px;border-left:2px solid var(--border-brand)}
+.today-detail-in{display:flex;flex-direction:column;gap:10px}
+.today-detail-eyebrow{margin:0;font-size:var(--fs-3xs);line-height:16px;font-weight:500;letter-spacing:.66px;text-transform:uppercase;color:var(--accent-text)}
 .today-detail-h{margin:0;font-size:var(--fs-md);line-height:22px;font-weight:600;color:var(--text)}
-.today-detail-body{margin:0;font-size:var(--fs-sm);line-height:24px;color:var(--text-3)}
-.today-detail-actions{display:flex;justify-content:flex-end;gap:8px;padding-top:8px}
+.today-detail-body{margin:-2px 0 0;font-size:var(--fs-sm);line-height:24px;color:var(--text-3)}
+.today-detail-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:8px}
 .today-empty{margin:0;color:var(--text-2)}
-/* "New updates": what waits on the person, numbered, three across. */
-.updates{display:flex;flex-direction:column;gap:20px;padding:0 32px 24px}
-.updates-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 40px}
+.updates-list{list-style:none;margin:0;padding:12px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 40px}
 .update{display:flex;gap:16px;min-width:0}
 .update-num{flex:none;font-size:var(--fs-3xs);line-height:16px;color:var(--text-3)}
-.update-main{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px}
+.update-main{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .update-title{font-size:var(--fs-md);line-height:24px;font-weight:600;color:var(--text);text-decoration:none;overflow-wrap:anywhere}
 .update-title:hover{text-decoration:underline}
-.update-kind{font-size:var(--fs-3xs);line-height:16px;color:var(--text-3)}
-.update-note{flex-basis:100%;margin-top:4px;font-size:var(--fs-heading);line-height:24px;color:var(--text-3)}
+.update-note{font-size:var(--fs-heading);line-height:24px;color:var(--text-3)}
+.update-kind{padding-top:4px;font-size:var(--fs-3xs);line-height:16px;text-transform:uppercase;color:var(--text-2)}
 .home-sec-head{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .home-sec-h{margin:0;font-family:var(--font-display);font-style:normal;font-weight:500;font-size:var(--fs-section);line-height:36px;color:var(--text)}
 .home-all{font-family:var(--font-meta);font-size:var(--fs-3xs);line-height:15px;color:var(--accent-text);text-decoration:none}
 .home-all:hover{text-decoration:underline}
-.home-recent-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.home-recent-grid{list-style:none;margin:0;padding:12px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 40px}
 .home-recent-grid[aria-busy="true"]{min-height:180px}
 .home-empty{margin:0;color:var(--text-2)}
-.home-tile{display:flex;flex-direction:column;height:100%;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius-2xl);background:var(--surface);box-shadow:var(--shadow-md);color:inherit;text-decoration:none;transition:box-shadow var(--duration-base) var(--ease-standard),border-color var(--duration-base) var(--ease-standard)}
-.home-tile:hover{border-color:var(--border-strong);box-shadow:var(--shadow-lg)}
-.home-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-/* The picture: the app's screenshot framed like a screen, rising from the foot of a muted ground; or its kind's logo in the middle. */
-.home-tile-pic{position:relative;height:112px;flex:none;display:grid;place-items:center;overflow:hidden;background:var(--tile-pic);border-bottom:1px solid var(--border)}
-.home-tile-shot{position:absolute;left:42px;right:42px;top:23px;width:calc(100% - 84px);height:112px;object-fit:cover;object-position:left top;border:1px solid var(--tile-frame);border-radius:var(--radius-md);display:block}
-.home-tile-body{display:flex;flex-direction:column;gap:2px;padding:14px 16px 16px}
+/* An app tile has no card of its own: a soft panel holds the app's picture, and its name and when it was used sit under it. */
+.home-tile{display:flex;flex-direction:column;height:100%;border:0;border-radius:var(--radius-xl);background:none;color:inherit;text-decoration:none}
+.home-tile:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.home-tile-pic{--pic-bg:var(--tile-pic);position:relative;height:112px;flex:none;display:grid;place-items:center;overflow:hidden;border:1px solid transparent;border-radius:var(--radius-xl);background:var(--pic-bg);box-shadow:var(--shadow-md);transition:box-shadow var(--duration-base) var(--ease-standard),border-color var(--duration-base) var(--ease-standard),background var(--duration-base) var(--ease-standard)}
+.home-tile:hover .home-tile-pic{--pic-bg:var(--surface-2);border-color:var(--border-strong);box-shadow:var(--shadow-lg)}
+.home-tile-shot{position:absolute;left:36px;right:36px;top:23px;width:calc(100% - 72px);height:112px;object-fit:cover;object-position:left top;border:1px solid var(--tile-frame);border-radius:var(--radius-md);display:block}
+/* The picture fades into the panel toward its lower edge. */
+.home-tile-pic.shot::after{content:"";position:absolute;inset:23px 0 0;background:linear-gradient(to bottom,transparent 45%,var(--pic-bg))}
+.home-tile-body{display:flex;flex-direction:column;gap:2px;padding:14px 0 16px}
 .home-tile-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
 .home-tile-head .status-icon{flex:none;margin-top:2px}
 .home-tile-name{font-size:var(--fs-heading);line-height:22px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
 .home-tile-meta{font-size:var(--fs-3xs);line-height:16px;text-transform:uppercase;color:var(--text-2)}
 .home-tile-note{font-size:var(--fs-xs);line-height:18px;color:var(--text-2);overflow-wrap:anywhere}
-@media (max-width:1100px){.home-recent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.today-body{grid-template-columns:minmax(0,1fr);gap:16px}.updates-list{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:1100px){
+  .home{gap:56px}
+  .home-recent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .today-body{grid-template-columns:minmax(0,1fr);gap:24px}
+  .updates-list{grid-template-columns:minmax(0,1fr)}
+  /* Too narrow for the words beside the drawing: the header stacks, the words over a strip of the drawing. */
+  .hero{flex-direction:column;align-items:stretch;min-height:0}
+  .hero-text{width:100%;padding:32px 32px 8px}
+  /* The drawing keeps its shape and shrinks with the header, so none of it is cut off. */
+  .hero-art{position:relative;inset:auto;align-self:flex-end;width:min(100%,423px);height:auto;aspect-ratio:423/312}
+  .hero-art .brushed{width:calc(100% * 588 / 423);height:100%}
+  .hero-art svg{width:100%;height:100%}
+  .hero-art::after{width:33%}
+}
 @media (max-width:760px){
-  .home{gap:32px;padding-top:16px}
-  .home-hello{gap:12px}
-  .home-mark .hub-mark{width:40px;height:40px}
-  .home-mark .brand-logo{height:36px}
-  .home-title{gap:0 10px}
-  .home-greet{font-size:var(--fs-2xl);white-space:nowrap}
-  .home-name{font-size:var(--fs-lg)}
+  .home{gap:40px;padding-top:16px}
+  .hero-text{padding:24px 20px 8px}
+  .hero-title{gap:0 10px;font-size:var(--fs-display);line-height:44px;letter-spacing:-.02em}
+  .today-detail{padding-left:16px}
   /* The top bar names the page; a new chat's mark steps back. */
   .chat-empty{gap:24px}
   .chat-mark{height:72px}
   .chat-mark .hub-mark{width:64px;height:64px}
   .chat-empty .chat-dock{gap:24px}
-  .today{padding:20px 16px}
-  .updates,.home-apps{padding-inline:0}
 }
 @media (max-width:480px){.home-recent-grid{grid-template-columns:minmax(0,1fr)}}
-@media (prefers-reduced-motion:reduce){.home-tile,.today-row{transition:none}}
+@media (prefers-reduced-motion:reduce){.home-tile-pic,.today-row{transition:none}}
 
 /* Settings > Policies: the connector policy rules, one rule's flow, and trying a call. */
 .policy-effect{display:inline-block;font-size:var(--fs-2xs);font-weight:600;line-height:1;padding:5px 9px;border-radius:var(--radius-full);white-space:nowrap;color:var(--text)}

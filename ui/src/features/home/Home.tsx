@@ -6,13 +6,14 @@
 // summary and the weather come later: they need data the gateway does not
 // serve yet.
 import type { ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link } from 'react-router'
 import type { Workspace } from '../../api'
 import { BrandLogo } from '../../components/BrandLogo'
 import { KindLogo } from '../../components/KindLogo'
-import { useMe, useStartStop, useWorkspaces } from '../../lib/queries'
+import { StatusIcon } from '../../components/Pill'
+import { useMe, useWorkspaces } from '../../lib/queries'
 import { usePicture } from '../apps/CardThumb'
-import { heldStep, openLink } from '../apps/status'
+import { heldStep, openLink, pillStatus, stopNote } from '../apps/status'
 import { useStartChatInBackground } from '../chat/queries'
 import { greeting } from '../chat/shell'
 import { ChatSetup } from './ChatSetup'
@@ -35,22 +36,26 @@ function AppPicture({ app }: { app: Workspace }) {
 }
 
 /**
- * One recent app, launched on a click. A running app opens in a new tab. A
- * stopped app starts, and its page shows it coming up: a tab opened once it
- * runs would be blocked as a popup. Any other app goes to its page, where its
- * state is explained.
+ * One recent app. A running app opens in a new tab. Any other app goes to its
+ * page, where its state is explained and a stopped app can be started: a
+ * click never starts one, since that takes a machine, and a refused start
+ * shows its reason there. The tile shows the app's state, as its card on
+ * Apps does, and why the platform stopped it.
  */
 function RecentApp({ app }: { app: Workspace }) {
-  const navigate = useNavigate()
-  const act = useStartStop(app.name)
   const page = `/apps/${encodeURIComponent(app.name)}`
   const name = app.displayName || app.name
+  const stopped = stopNote(app) ?? heldStep(app)?.title
   const body: ReactNode = (
     <>
       <AppPicture app={app} />
       <span className="home-tile-body">
-        <span className="home-tile-name">{name}</span>
+        <span className="home-tile-head">
+          <span className="home-tile-name">{name}</span>
+          <StatusIcon status={pillStatus(app.phase)} />
+        </span>
         <span className="home-tile-meta">{usedLabel(app.lastActiveAt)}</span>
+        {stopped && <span className="home-tile-note">{stopped}</span>}
       </span>
     </>
   )
@@ -62,21 +67,8 @@ function RecentApp({ app }: { app: Workspace }) {
       </a>
     )
   }
-  if (app.phase === 'Stopped' && !heldStep(app)) {
-    return (
-      <button
-        type="button"
-        className="home-tile"
-        aria-label={`Start ${name}`}
-        disabled={act.isPending}
-        onClick={() => act.mutate('start', { onSettled: () => navigate(page) })}
-      >
-        {body}
-      </button>
-    )
-  }
   return (
-    <Link className="home-tile" to={page}>
+    <Link className="home-tile" to={page} aria-label={app.phase === 'Stopped' ? `${name}, stopped` : undefined}>
       {body}
     </Link>
   )

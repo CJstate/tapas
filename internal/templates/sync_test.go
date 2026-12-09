@@ -201,6 +201,22 @@ func TestTheChartsTemplatesLoad(t *testing.T) {
 	}
 }
 
+// The shipped chat app outlasts the chart's hour of idle stop: people come
+// back to chat on and off, and a stopped chat app starts cold.
+func TestTheChartsChatStopsAfterFourHoursIdle(t *testing.T) {
+	s := storetest.New(t)
+	if err := templates.Sync(ctx, s, os.DirFS("../../deploy/helm/javo/files/templates")); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.Templates().Get(ctx, "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := chat.Spec.DefaultIdleStopMinutes; m == nil || *m != 240 {
+		t.Fatalf("chat defaultIdleStopMinutes = %v, want 240", m)
+	}
+}
+
 // Gateways that start together (a rollout) all run Sync against one database.
 // Every one of them must succeed, and the table must end up as the files say.
 func TestSyncRunsSafelyInParallel(t *testing.T) {

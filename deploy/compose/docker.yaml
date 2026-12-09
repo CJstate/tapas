@@ -110,6 +110,9 @@ configs:
         scheme: http
       sharing:
         allowOneHost: true
+      # As the chart: new apps stop after an hour unused.
+      idleStop:
+        defaultMinutes: 60
       environments:
         # pixi 0.83.0, as the chart pins it (deploy/helm/javo/values.yaml).
         pixiImage: ghcr.io/prefix-dev/pixi:0.83.0-trixie-slim@sha256:e68dfe75f1cc276c65163a4bea38d964b5bf59fd7966bf9a433ee0498b095a95

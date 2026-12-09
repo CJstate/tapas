@@ -12,12 +12,12 @@ JupyterLab is the exception: its tab holds websockets open whether anyone uses i
 ```yaml
 config:
   idleStop:
-    defaultMinutes: 0     # what a new app gets when its creator picks nothing; 0 is Off
+    defaultMinutes: 60    # what a new app gets when its creator picks nothing; 0 is Off
     minMinutes: 10        # the shortest timeout people may pick
     maxMinutes: 10080     # the longest (7 days)
     allowOff: true        # whether people may pick Off; platform admins always may
 ```
 
-It is off by default, so an upgrade never stops a shared dashboard or a long computation that nobody watches. Set `defaultMinutes: 60` to free unused apps' CPU and memory after an hour. With `allowOff: false`, `defaultMinutes` must be between `minMinutes` and `maxMinutes`.
+The Helm chart and the Docker Compose install give new apps an hour, which frees unused apps' CPU and memory. The default applies when an app is created: an app keeps the timeout it was created with, so an upgrade never changes a running dashboard's timeout. Set `defaultMinutes: 0` so new apps never stop on their own. With `allowOff: false`, `defaultMinutes` must be between `minMinutes` and `maxMinutes`.
 
-A template can set its own default with `defaultIdleStopMinutes` (0 is Off), which replaces `defaultMinutes` for apps made from it. The built-in Terminal template sets 10 minutes, so a terminal nobody has open stops soon after its tab closes. A built-in template's default outside `minMinutes` and `maxMinutes` is moved to the nearest bound, and Off with `allowOff: false` gives `defaultMinutes`; a template saved through the API is refused instead. People still pick another time or Off when they create the app, or later on its page.
+A template can set its own default with `defaultIdleStopMinutes` (0 is Off), which replaces `defaultMinutes` for apps made from it. The built-in Terminal template sets 10 minutes, so a terminal nobody has open stops soon after its tab closes. The built-in chat template sets 4 hours, since people come back to chat on and off and a stopped chat app starts cold. A built-in template's default outside `minMinutes` and `maxMinutes` is moved to the nearest bound, and Off with `allowOff: false` gives `defaultMinutes`; a template saved through the API is refused instead. People still pick another time or Off when they create the app, or later on its page.

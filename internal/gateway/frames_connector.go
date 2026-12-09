@@ -179,6 +179,12 @@ func (f framesForwarder) CallTool(ctx context.Context, t client.Target, bearer, 
 	return res, f.refused(t, err)
 }
 
+// CallTools is client.SessionForwarder's, so a connector's many calls of
+// one tool still share a session behind this forwarder.
+func (f framesForwarder) CallTools(ctx context.Context, t client.Target, bearer, name string, do func(client.CallFunc) error) error {
+	return f.refused(t, client.Calls(ctx, f.pick(t), t, bearer, name, do))
+}
+
 // refused turns Frames refusing the token Tapas minted into a failure of
 // the connector, and logs it. The person connects nothing for Frames, so
 // signing in again would not help: the usual cause is the audience or scope

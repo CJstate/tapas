@@ -1,7 +1,8 @@
 // Package client speaks MCP (Streamable HTTP) to a connector's server: it
 // lists its tools and calls one. Each call opens its own session
 // (initialize, the request, close) and carries the bearer it is given, so
-// nothing is shared between people, calls or gateway replicas.
+// nothing is shared between people, calls or gateway replicas. Calls
+// asks one tool many times on one session, for one person's one call.
 package client
 
 import (
@@ -13,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -36,6 +38,33 @@ type Target struct {
 type Forwarder interface {
 	ListTools(ctx context.Context, t Target, bearer string) ([]*sdk.Tool, error)
 	CallTool(ctx context.Context, t Target, bearer, name string, args json.RawMessage) (*sdk.CallToolResult, error)
+}
+
+// CallFunc calls the tool of an open session (Calls) with args.
+type CallFunc func(ctx context.Context, args json.RawMessage) (*sdk.CallToolResult, error)
+
+// SessionForwarder is a Forwarder that can ask one tool many times on one
+// session, which costs the connector one request per call instead of a
+// session's worth.
+type SessionForwarder interface {
+	Forwarder
+	// CallTools opens a session, runs do with a function that calls the
+	// tool name on it, and closes it. The function may be called from
+	// several goroutines; each call has the timeout and the error classes
+	// of CallTool. CallTools answers do's error, or its own when the
+	// session could not be opened.
+	CallTools(ctx context.Context, t Target, bearer, name string, do func(CallFunc) error) error
+}
+
+// Calls runs do with a function that calls the tool name of t: on one
+// session when f can hold one, else with a session per call.
+func Calls(ctx context.Context, f Forwarder, t Target, bearer, name string, do func(CallFunc) error) error {
+	if sf, ok := f.(SessionForwarder); ok {
+		return sf.CallTools(ctx, t, bearer, name, do)
+	}
+	return do(func(ctx context.Context, args json.RawMessage) (*sdk.CallToolResult, error) {
+		return f.CallTool(ctx, t, bearer, name, args)
+	})
 }
 
 // Limits of what a connector is waited for and given.
@@ -68,6 +97,20 @@ var (
 	ErrUpstream     = errors.New("the connector could not be reached or failed")
 )
 
+// RateLimitedError is the connector answering HTTP 429: it is an
+// ErrUpstream that may be asked again after RetryAfter (zero when the
+// connector did not say).
+type RateLimitedError struct{ RetryAfter time.Duration }
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("%v: HTTP %d", ErrUpstream, http.StatusTooManyRequests)
+}
+
+func (e *RateLimitedError) Unwrap() error { return ErrUpstream }
+
+// maxRetryAfter is the longest wait read from a Retry-After header.
+const maxRetryAfter = time.Minute
+
 // Client is the Forwarder over HTTP.
 type Client struct {
 	// HTTP sends the requests: the guarded client (httpx.Guard) in
@@ -77,7 +120,7 @@ type Client struct {
 	ConnectTimeout, ListTimeout, CallTimeout time.Duration
 }
 
-var _ Forwarder = (*Client)(nil)
+var _ SessionForwarder = (*Client)(nil)
 
 // ListTools lists every tool of the connector, leaving out the ones past
 // their size caps. More than MaxTools tools, or MaxToolList bytes of them
@@ -120,28 +163,61 @@ func (c *Client) CallTool(ctx context.Context, t Target, bearer, name string, ar
 		if err := seeTool(ctx, cs, name); err != nil {
 			return err
 		}
-		p := &sdk.CallToolParams{Name: name}
-		if len(args) > 0 {
-			p.Arguments = args
-		}
-		r, err := cs.CallTool(ctx, p)
-		if err != nil {
-			return err
-		}
-		b, err := json.Marshal(r)
-		if err != nil {
-			return err
-		}
-		if len(b) > MaxResult {
-			return ErrTooLarge
-		}
-		res = r
-		return nil
+		var err error
+		res, err = callTool(ctx, cs, name, args)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return res, nil
+}
+
+// callTool is one call of name on cs.
+func callTool(ctx context.Context, cs *sdk.ClientSession, name string, args json.RawMessage) (*sdk.CallToolResult, error) {
+	p := &sdk.CallToolParams{Name: name}
+	if len(args) > 0 {
+		p.Arguments = args
+	}
+	r, err := cs.CallTool(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > MaxResult {
+		return nil, ErrTooLarge
+	}
+	return r, nil
+}
+
+// CallTools is SessionForwarder's: the tool is listed once (seeTool), then
+// each call is one request. What goes wrong at the HTTP layer is kept per
+// call, so one call's failure is not another's.
+func (c *Client) CallTools(ctx context.Context, t Target, bearer, name string, do func(CallFunc) error) error {
+	cs, tr, err := c.open(ctx, t, bearer)
+	if err != nil {
+		return err
+	}
+	defer func() { go cs.Close() }()
+	lctx, cancel := context.WithTimeout(ctx, or(c.ListTimeout, ListTimeout))
+	err = seeTool(lctx, cs, name)
+	cancel()
+	if err != nil {
+		return tr.class(lctx, &tr.httpState, err)
+	}
+	return do(func(ctx context.Context, args json.RawMessage) (*sdk.CallToolResult, error) {
+		st := &httpState{}
+		cctx, cancel := context.WithTimeout(context.WithValue(ctx, stateKey{}, st), or(c.CallTimeout, CallTimeout))
+		defer cancel()
+		res, err := callTool(cctx, cs, name, args)
+		if err != nil {
+			return nil, tr.class(cctx, st, err)
+		}
+		return res, nil
+	})
 }
 
 // seeTool lists cs's tools until it has seen name, at most MaxTools. On MCP
@@ -177,6 +253,24 @@ func or(d, def time.Duration) time.Duration {
 // session opens a session with bearer, runs do within timeout, and closes
 // it. An error is reduced to its class.
 func (c *Client) session(ctx context.Context, t Target, bearer string, timeout time.Duration, do func(context.Context, *sdk.ClientSession) error) error {
+	cs, tr, err := c.open(ctx, t, bearer)
+	if err != nil {
+		return err
+	}
+	// Closing ends the session at the server (a DELETE, which the SDK
+	// bounds at 5 s); the answer does not wait for it.
+	defer func() { go cs.Close() }()
+	octx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := do(octx, cs); err != nil {
+		return tr.class(octx, &tr.httpState, err)
+	}
+	return nil
+}
+
+// open connects a session that carries bearer. An error is reduced to its
+// class.
+func (c *Client) open(ctx context.Context, t Target, bearer string) (*sdk.ClientSession, *callTransport, error) {
 	tr := &callTransport{bearer: connectors.Secret(bearer), next: http.DefaultTransport}
 	if c.HTTP != nil && c.HTTP.Transport != nil {
 		tr.next = c.HTTP.Transport
@@ -188,37 +282,45 @@ func (c *Client) session(ctx context.Context, t Target, bearer string, timeout t
 		},
 	})
 	cctx, cancel := context.WithTimeout(ctx, or(c.ConnectTimeout, ConnectTimeout))
+	defer cancel()
 	cs, err := cl.Connect(cctx, &sdk.StreamableClientTransport{
 		Endpoint: t.URL, HTTPClient: hc, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: MaxBody,
 	}, nil)
-	cancel()
 	if err != nil {
-		return tr.class(cctx, err)
+		return nil, nil, tr.class(cctx, &tr.httpState, err)
 	}
-	// Closing ends the session at the server (a DELETE, which the SDK
-	// bounds at 5 s); the answer does not wait for it.
-	defer func() { go cs.Close() }()
-	octx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	if err := do(octx, cs); err != nil {
-		return tr.class(octx, err)
-	}
-	return nil
+	return cs, tr, nil
 }
 
-// callTransport adds the bearer to every request, caps every answer's body
-// and remembers what went wrong at the HTTP layer.
-type callTransport struct {
-	bearer       connectors.Secret
-	next         http.RoundTripper
+// httpState is what went wrong at the HTTP layer: of a whole session, or
+// of one call of a session that makes many (stateKey).
+type httpState struct {
 	unauthorized atomic.Bool
 	tooLarge     atomic.Bool
 	// failed is the status of the last answer that was not a success, for
 	// the log: the status says why, and holds nothing the connector wrote.
 	failed atomic.Int32
+	// retryAfter is the wait a 429 answer asked for, in nanoseconds.
+	retryAfter atomic.Int64
+}
+
+// stateKey is the context key of a call's own *httpState.
+type stateKey struct{}
+
+// callTransport adds the bearer to every request, caps every answer's body
+// and remembers what went wrong at the HTTP layer: in the state of the
+// request's context when it has one, else in its own.
+type callTransport struct {
+	bearer connectors.Secret
+	next   http.RoundTripper
+	httpState
 }
 
 func (t *callTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	st := &t.httpState
+	if own, ok := r.Context().Value(stateKey{}).(*httpState); ok {
+		st = own
+	}
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+t.bearer.Reveal())
 	resp, err := t.next.RoundTrip(r)
@@ -226,13 +328,28 @@ func (t *callTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		t.unauthorized.Store(true)
+		st.unauthorized.Store(true)
 	}
 	if resp.StatusCode >= 400 {
-		t.failed.Store(int32(resp.StatusCode))
+		st.failed.Store(int32(resp.StatusCode))
 	}
-	resp.Body = &watchedBody{ReadCloser: httpx.LimitBody(resp.Body, MaxBody), over: &t.tooLarge}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		st.retryAfter.Store(int64(retryAfter(resp.Header.Get("Retry-After"))))
+	}
+	resp.Body = &watchedBody{ReadCloser: httpx.LimitBody(resp.Body, MaxBody), over: &st.tooLarge}
 	return resp, nil
+}
+
+// retryAfter reads a Retry-After header, seconds or a date, as a wait of
+// at most maxRetryAfter; zero when it says neither.
+func retryAfter(h string) time.Duration {
+	var d time.Duration
+	if secs, err := strconv.Atoi(h); err == nil {
+		d = time.Duration(secs) * time.Second
+	} else if at, err := http.ParseTime(h); err == nil {
+		d = time.Until(at)
+	}
+	return max(0, min(d, maxRetryAfter))
 }
 
 type watchedBody struct {
@@ -250,19 +367,22 @@ func (w *watchedBody) Read(p []byte) (int, error) {
 
 // class is err reduced to one of the errors above. The original is not
 // kept: it may quote what the connector sent.
-func (t *callTransport) class(ctx context.Context, err error) error {
+func (t *callTransport) class(ctx context.Context, st *httpState, err error) error {
 	switch {
-	case errors.Is(err, ErrTooLarge), t.tooLarge.Load(), errors.Is(err, httpx.ErrBodyTooLarge):
+	case errors.Is(err, ErrTooLarge), st.tooLarge.Load(), errors.Is(err, httpx.ErrBodyTooLarge):
 		return ErrTooLarge
-	case t.unauthorized.Load():
+	case st.unauthorized.Load():
 		return ErrUnauthorized
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return ErrTimeout
 	case errors.Is(err, httpx.ErrBlockedAddress), errors.Is(err, httpx.ErrNotHTTPS), errors.Is(err, httpx.ErrRedirect):
 		return fmt.Errorf("%w: %w", ErrUpstream, unwrapGuard(err))
 	}
-	if st := t.failed.Load(); st != 0 {
-		return fmt.Errorf("%w: HTTP %d", ErrUpstream, st)
+	switch code := st.failed.Load(); {
+	case code == http.StatusTooManyRequests:
+		return &RateLimitedError{RetryAfter: time.Duration(st.retryAfter.Load())}
+	case code != 0:
+		return fmt.Errorf("%w: HTTP %d", ErrUpstream, code)
 	}
 	return ErrUpstream
 }

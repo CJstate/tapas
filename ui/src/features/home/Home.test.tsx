@@ -5,6 +5,7 @@ import type { Workspace } from '../../api'
 import { location, mockApi, renderApp } from '../../test/api'
 import { allReady, me, plan, stepsAt, stoppedIdle, ws } from '../../test/fixtures'
 import { greeting } from '../chat/shell'
+import { heroDate, heroScene } from './scene'
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
 
@@ -122,15 +123,22 @@ describe('Home', () => {
     expect(calls.count('POST', '/api/workspaces/pi-chat/start')).toBe(0)
   })
 
-  it('greets the person by first name under the animated mark', async () => {
+  it('greets the person by first name under the date, with the illustration for the weekday and the time of day', async () => {
     api([])
     renderApp('/')
     expect(await screen.findByRole('heading', { level: 1, name: `${greeting()} Alice` })).toBeTruthy()
-    expect(document.querySelector('.home-head .hub-mark')?.getAttribute('data-state')).toBe('done')
-    expect(screen.queryByRole('figure')).toBeNull()
+    const hero = document.querySelector('.hero') as HTMLElement
+    expect(within(hero).getByText(heroDate())).toBeTruthy()
+    const { time, scene } = heroScene()
+    expect(hero.dataset.time).toBe(time)
+    expect(hero.dataset.scene).toBe(scene)
+    // The drawing is the scene's own file, in the page as SVG so its strokes can paint in.
+    await waitFor(() => expect(hero.querySelector('.hero-art svg path[stroke-linecap]')).toBeTruthy())
+    expect(hero.querySelector('.hero-art .brushed')?.getAttribute('aria-hidden')).toBe('true')
+    expect(await within(hero).findByText('Nothing is waiting on you.')).toBeTruthy()
   })
 
-  it('lists today’s workflow runs with the date and this week, and opens the next one', async () => {
+  it('lists today’s workflow runs with the weekday and this week, and opens the next one', async () => {
     const hour = (h: number) => {
       const d = new Date()
       d.setHours(h, 0, 0, 0)
@@ -151,8 +159,9 @@ describe('Home', () => {
     })
     renderApp('/')
     const today = await screen.findByRole('region', { name: 'Today' })
-    expect(within(today).getByText(String(new Date().getFullYear()), { exact: false })).toBeTruthy()
-    expect(within(today).getByRole('list', { name: 'This week' }).querySelector('[aria-current=date]')).toBeTruthy()
+    expect(today.querySelector('.today-date')?.textContent).toBe(`${new Date().toLocaleDateString(undefined, { weekday: 'long' })} ${new Date().getDate()}`)
+    // Today wears the brushed ring.
+    expect(within(today).getByRole('list', { name: 'This week' }).querySelector('[aria-current=date] .today-week-ring svg')).toBeTruthy()
     const runs = await within(today).findByRole('list', { name: "Today's runs" })
     const rows = within(runs).getAllByRole('button')
     expect(rows.map((r) => r.textContent)).toEqual([expect.stringMatching(/Daily brief.*Done/), expect.stringMatching(/Pipeline sync.*Next/)])
@@ -165,6 +174,55 @@ describe('Home', () => {
     expect(within(today).getByRole('heading', { level: 3 }).textContent).toContain('Daily brief')
     expect(within(today).getByText(/1m 35s|Finished/)).toBeTruthy()
     expect(within(today).getByRole('link', { name: 'Summarize' }).getAttribute('href')).toMatch(/^\/chat\?prompt=/)
+    expect(within(today).getByText('Earlier today')).toBeTruthy()
+    // The header's line names what runs next.
+    expect(document.querySelector('.hero-summary')?.textContent).toMatch(/^Next up: Pipeline sync at /)
+  })
+
+  it('previews a hovered run in the pane, keeps a clicked one, and moves with the keyboard', async () => {
+    const hour = (h: number, m = 0) => {
+      const d = new Date()
+      d.setHours(h, m, 0, 0)
+      return d.toISOString()
+    }
+    const job = (name: string, displayName: string, over: object) => ({ name, displayName, engine: 'papermill', source: '', template: 't', phase: 'Ready', recent: [], nextRuns: [], ...over })
+    api([], true, {
+      'GET /api/jobs': {
+        body: {
+          items: [
+            job('brief', 'Daily brief', { lastRun: { id: 'r1', trigger: 'schedule', outcome: 'Succeeded', scheduledTime: hour(0), outputs: [] } }),
+            job('digest', 'Inbox digest', { lastRun: { id: 'r2', trigger: 'schedule', outcome: 'Succeeded', scheduledTime: hour(0, 1), outputs: [] } }),
+            job('sync', 'Pipeline sync', { nextRuns: [hour(23, 59)], schedule: { cron: '59 23 * * *', timeZone: 'UTC', concurrency: 'Forbid', paused: false } }),
+          ],
+        },
+      },
+    })
+    renderApp('/')
+    const today = await screen.findByRole('region', { name: 'Today' })
+    const rows = within(await within(today).findByRole('list', { name: "Today's runs" })).getAllByRole('button')
+    const title = () => within(today).getByRole('heading', { level: 3 }).textContent
+    expect(title()).toContain('Pipeline sync')
+    expect(within(today).getByText('Next up')).toBeTruthy()
+    // A hovered row shows in the pane and leaves the selection where it was.
+    await userEvent.hover(rows[0])
+    expect(title()).toContain('Daily brief')
+    expect(rows[2].getAttribute('aria-pressed')).toBe('true')
+    await userEvent.unhover(rows[0])
+    expect(title()).toContain('Pipeline sync')
+    // A clicked row stays once the pointer has left.
+    await userEvent.click(rows[0])
+    await userEvent.unhover(rows[0])
+    expect(title()).toContain('Daily brief')
+    expect(rows[0].getAttribute('aria-pressed')).toBe('true')
+    // Down moves the selection and the focus with it; Escape goes back to the next run.
+    await userEvent.keyboard('{ArrowDown}')
+    expect(title()).toContain('Inbox digest')
+    expect(document.activeElement).toBe(rows[1])
+    await userEvent.keyboard('{Escape}')
+    expect(title()).toContain('Pipeline sync')
+    // Enter follows the pane's button: a chat about the run the focus is on.
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(location()).toMatch(/^\/chat/))
   })
 
   it('says when no workflow runs today', async () => {
@@ -191,7 +249,7 @@ describe('Home', () => {
     expect(screen.queryByRole('region', { name: 'New updates' })).toBeNull()
   })
 
-  it('shows the four most recently used apps, each with when it was used, and leaves out the chat app', async () => {
+  it('shows the three most recently used apps, each with when it was used, and leaves out the chat app', async () => {
     api([
       app('sales', 'Sales dashboard', { lastActiveAt: hoursAgo(0.5) }),
       app('pi-chat', 'pi chat', { lastActiveAt: hoursAgo(0.1), template: 'chat', kind: 'chat' }),
@@ -209,7 +267,6 @@ describe('Home', () => {
       expect.stringMatching(/Sales dashboard(Today|Yesterday)/),
       expect.stringMatching(/Fresh appNot opened yet/),
       expect.stringContaining('Lab'),
-      expect.stringContaining('Weekly report'),
     ])
     await userEvent.click(within(recent).getByRole('link', { name: 'View all' }))
     expect(location()).toBe('/apps')

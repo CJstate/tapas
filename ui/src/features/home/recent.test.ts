@@ -36,6 +36,6 @@ describe('recentApps', () => {
       app('last', { createdAt: at(2024, 0, 1) }),
       app('chat', { createdAt: at(2026, 11, 3), lastActiveAt: at(2026, 11, 3, 12), kind: 'chat' }),
     ]
-    expect(recentApps(items).map((w) => w.name)).toEqual(['busy', 'fresh', 'mid', 'old'])
+    expect(recentApps(items).map((w) => w.name)).toEqual(['busy', 'fresh', 'mid'])
   })
 })

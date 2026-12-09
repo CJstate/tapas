@@ -18,6 +18,12 @@ describe('sign-in service outage banner', () => {
       'GET /api/shared': { body: { items: [] }, headers },
       'GET /api/info': { body: { apiDocs: false, version: 'dev' }, headers },
       'GET /api/chat/status': { body: { enabled: false }, headers },
+      // Everything else Home asks for: an unmocked answer carries no header, which reads as the outage being over.
+      'GET /api/jobs': { body: { items: [] }, headers },
+      'GET /api/plans': { body: [], headers },
+      'GET /api/storage': { body: { notices: [] }, headers },
+      'GET /api/auth/agent-access': { body: { enabled: false, active: false, blocked: false }, headers },
+      'GET /api/ai/agent': { body: { mode: 'platform', template: 'pi', templateName: 'pi', available: true }, headers },
     })
     renderApp('/')
     expect(await screen.findByText('Sign-in service unreachable. You stay signed in until 14:05 UTC.')).toBeTruthy()

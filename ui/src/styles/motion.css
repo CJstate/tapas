@@ -1,7 +1,8 @@
 /*
  * Motion: how things enter, leave and change in Tapas. Every timing comes
  * from the Nebari tokens in theme.css (--duration-*, --ease-*), and only
- * opacity and transforms move. All of it sits behind
+ * opacity and transforms move, but for Home's brushed drawings, whose strokes
+ * paint in along their length. All of it sits behind
  * prefers-reduced-motion: no-preference, and the guard at the end makes any
  * other motion instant for a person who asks for less.
  *
@@ -23,6 +24,16 @@
 }
 @keyframes motion-pop {
   from { opacity: 0; scale: 0.97; }
+}
+@keyframes hero-rise {
+  from { opacity: 0; translate: 0 16px; }
+}
+/* One brush stroke: nothing, then the stroke drawn from its start to its end.
+ * Brushed.tsx makes every stroke one unit long and sets when each begins. */
+@keyframes brush-draw {
+  from { opacity: 0; stroke-dasharray: 0 1; }
+  10% { opacity: 1; }
+  to { opacity: 1; stroke-dasharray: 1 1; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -46,6 +57,19 @@
   .acard,
   .home-tile {
     animation: motion-rise var(--duration-slow) var(--ease-emphasized) backwards;
+  }
+
+  /* Home: the greeting rises in, the illustration and the ring round today
+   * paint in stroke by stroke, and the reading pane's words fade as the run
+   * they are about changes. */
+  .hero-text {
+    animation: hero-rise var(--duration-slow) var(--ease-emphasized) var(--duration-fast) backwards;
+  }
+  .brushed path[stroke-linecap] {
+    animation: brush-draw var(--duration-slow) ease-out backwards;
+  }
+  .today-detail-in {
+    animation: motion-fade var(--duration-fast) var(--ease-standard);
   }
 
   /* Overlays the app draws itself. They unmount at once, so only the

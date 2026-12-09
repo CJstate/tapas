@@ -1,7 +1,7 @@
 import type { Workspace } from '../../api'
 
 /** How many apps Home shows under "Your recent apps". */
-export const RECENT_COUNT = 4
+export const RECENT_COUNT = 3
 
 /** When the app was last used, or else made: what "recent" sorts by. */
 function usedAt(w: Workspace): number {

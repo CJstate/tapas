@@ -7,8 +7,8 @@
   /* Type scale: the only place font sizes are set. The kit's text styles: Caption/S and Overline 11, Caption/M and Label/S 12,
      Body/M and Label/M 13, Body/L, Label/L and Heading/S 14, Heading/M 15 (--fs-heading), Heading/L 22, Display 26.
      The Hub screens add 16 for row and card titles, 24 for Home's serif section headings, 32 for large titles, 36 for the serif headings
-     and 64 for the serif greetings (Home's "Good morning", the chat's "How can I help?"). */
-  --fs-3xs:11px; --fs-2xs:12px; --fs-xs:13px; --fs-sm:14px; --fs-heading:15px; --fs-md:16px; --fs-lg:22px; --fs-section:24px; --fs-xl:26px; --fs-2xl:32px; --fs-display:36px; --fs-hero:64px;
+     64 for the chat's serif greeting ("How can I help?") and 70 for Home's ("Good morning"). */
+  --fs-3xs:11px; --fs-2xs:12px; --fs-xs:13px; --fs-sm:14px; --fs-heading:15px; --fs-md:16px; --fs-lg:22px; --fs-section:24px; --fs-xl:26px; --fs-2xl:32px; --fs-display:36px; --fs-hero:64px; --fs-greeting:70px;
   /* Button sizes: the only place they are set. The kit's Button M is 36px tall with 12px sides, S is 28px with 8px sides. */
   --btn-h:36px; --btn-px:12px; --btn-min-w:64px; --btn-h-sm:28px; --btn-px-sm:8px; --btn-min-w-sm:48px;
   --font-mono:'Fira Code',ui-monospace,Menlo,monospace;
@@ -23,8 +23,12 @@
   --bg-wash:radial-gradient(ellipse 70% 55% at 50% 30%,#eef2fd,transparent 70%);
   /* Home's app tiles: the ground behind an app's picture (bg/muted) and the thin frame round the picture (border/neutral). */
   --tile-pic:#f4f4f6; --tile-frame:#3f3f46;
-  /* Home's "Today" card: a frosted white over the page's glow (color/bg/surface-glass). */
-  --surface-glass:rgba(255,255,255,.8);
+  /* Home's header: the card's ground for each part of the day (color/bg/hero-*), the same colour its illustration is drawn on.
+     The evening's is navy in the light theme too, so its words take the --hero-night-* colours in both themes. */
+  --hero-morning:#f3f5fe; --hero-afternoon:#eef1ff; --hero-evening:#0e1e5c;
+  --hero-night-text:#edf1ff; --hero-night-body:#c5cce0; --hero-night-accent:#9db3ff;
+  /* The rule beside Home's reading pane (border/brand). */
+  --border-brand:#9faee6;
   /* The icons of the chat's prompt suggestions. */
   --tone-blue:#4d75fe; --tone-amber:#faa944; --tone-green:#34d399; --tone-navy:#022791;
   /* Ink fills primary controls (bg/brand). It follows the accent, so a runtime accent from /api/branding recolors them too. */
@@ -61,7 +65,8 @@
   --greet-from:#9db3ff; --greet-to:#edf1ff;
   --bg-wash:radial-gradient(ellipse 70% 55% at 50% 30%,#101a36,transparent 70%);
   --tile-pic:#0c1122; --tile-frame:#36425f;
-  --surface-glass:rgba(17,24,41,.8);
+  --hero-morning:#13151c; --hero-afternoon:#181c2a; --hero-evening:#1c2440;
+  --border-brand:#36489a;
   --tone-blue:#4d75fe; --tone-amber:#faa944; --tone-green:#34d399; --tone-navy:#9db3ff;
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#04060c; --key-hi:rgba(255,255,255,.05);
   --accent:#4569e5; --accent-soft:#1b2959; --accent-text:#9db3ff;
@@ -81,7 +86,8 @@
   --greet-from:#9db3ff; --greet-to:#edf1ff;
   --bg-wash:radial-gradient(ellipse 70% 55% at 50% 30%,#101a36,transparent 70%);
   --tile-pic:#0c1122; --tile-frame:#36425f;
-  --surface-glass:rgba(17,24,41,.8);
+  --hero-morning:#13151c; --hero-afternoon:#181c2a; --hero-evening:#1c2440;
+  --border-brand:#36489a;
   --tone-blue:#4d75fe; --tone-amber:#faa944; --tone-green:#34d399; --tone-navy:#9db3ff;
   --ink:var(--accent); --on-ink:#ffffff; --key-edge:#04060c; --key-hi:rgba(255,255,255,.05);
   --accent:#4569e5; --accent-soft:#1b2959; --accent-text:#9db3ff;

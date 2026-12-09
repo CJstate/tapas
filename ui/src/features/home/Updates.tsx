@@ -31,12 +31,16 @@ function usePlanUpdates(): AttentionEntry[] {
     }))
 }
 
+/** Everything that waits on the person. Approvals first: they wait on nobody else. */
+export function useUpdates(): AttentionEntry[] {
+  return [...usePlanUpdates(), ...useAttention()]
+}
+
 export function Updates() {
-  // Approvals first: they wait on the person.
-  const items = [...usePlanUpdates(), ...useAttention()].slice(0, SHOWN)
+  const items = useUpdates().slice(0, SHOWN)
   if (items.length === 0) return null
   return (
-    <section className="updates" aria-labelledby="updates-h">
+    <section className="updates home-sec" aria-labelledby="updates-h">
       <h2 id="updates-h" className="home-sec-h">
         New updates
       </h2>
@@ -50,8 +54,8 @@ export function Updates() {
               <Link className="update-title" to={item.to}>
                 {item.name}
               </Link>
-              {kindOf(item.key) && <span className="update-kind">{kindOf(item.key)}</span>}
               {item.note && <span className="update-note">{item.note}</span>}
+              {kindOf(item.key) && <span className="update-kind">{kindOf(item.key)}</span>}
             </span>
           </li>
         ))}

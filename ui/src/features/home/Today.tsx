@@ -1,24 +1,34 @@
 // Home's "Today": the week strip, the day's workflow runs and, beside them,
-// the chosen run's detail, with its workflow and a chat about it. Meetings join the list once
-// the gateway serves calendar events.
-import { ArrowRight, Zap } from 'lucide-react'
-import { useState } from 'react'
-import { Link } from 'react-router'
+// a reading pane with one run's detail, its workflow and a chat about it. The
+// pane shows the next run until a row is hovered (a preview) or clicked (it
+// stays). Meetings join the list once the gateway serves calendar events.
+import { Zap } from 'lucide-react'
+import { type KeyboardEvent, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import ringDark from '../../assets/home/ring-dark.svg?raw'
+import ringLight from '../../assets/home/ring-light.svg?raw'
+import { useDark } from '../../lib/useDark'
 import { useChatStatus } from '../chat/queries'
 import { chatWithPrompt } from '../chat/shell'
 import { cronText, duration, outcomeLabel } from '../jobs/format'
 import { useJobs } from '../jobs/queries'
+import { Brushed } from './Brushed'
 import { dayItems, firstSelected, STATUS_LABEL, weekDays, type DayItem } from './day'
 
 const clock = (d: Date) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
+/** How long the ring round today takes to paint in, as the design's Brush ring does. */
+const RING_SECONDS = 0.75
+
 function WeekStrip({ now }: { now: Date }) {
+  const ring = useDark() ? ringDark : ringLight
   return (
     <ol className="today-week" aria-label="This week">
       {weekDays(now).map((d) => {
         const today = d.toDateString() === now.toDateString()
         return (
           <li key={d.toISOString()} className={today ? 'on' : undefined} aria-current={today ? 'date' : undefined}>
+            {today && <Brushed className="today-week-ring" svg={ring} seconds={RING_SECONDS} />}
             <span className="today-week-day" aria-hidden="true">
               {d.toLocaleDateString(undefined, { weekday: 'narrow' })}
             </span>
@@ -33,10 +43,17 @@ function WeekStrip({ now }: { now: Date }) {
   )
 }
 
-function DayRow({ item, selected, onSelect }: { item: DayItem; selected: boolean; onSelect: () => void }) {
+function DayRow({ item, shown, selected, onSelect, onPreview }: { item: DayItem; shown: boolean; selected: boolean; onSelect: () => void; onPreview: () => void }) {
   return (
     <li>
-      <button type="button" className={`today-row${selected ? ' on' : ''}`} aria-pressed={selected} onClick={onSelect}>
+      <button
+        type="button"
+        className={`today-row${shown ? ' on' : ''}`}
+        aria-pressed={selected}
+        data-key={item.key}
+        onClick={onSelect}
+        onMouseEnter={onPreview}
+      >
         <span className="today-row-time">{clock(item.at)}</span>
         <span className="today-row-main">
           <span className="today-row-title">{item.job.displayName || item.job.name}</span>
@@ -49,6 +66,15 @@ function DayRow({ item, selected, onSelect }: { item: DayItem; selected: boolean
       </button>
     </li>
   )
+}
+
+/** The small line over the pane's title: where the run sits in the day. */
+const EYEBROW: Record<DayItem['status'], string> = {
+  next: 'Next up',
+  later: 'Later today',
+  running: 'Running now',
+  done: 'Earlier today',
+  failed: 'Earlier today',
 }
 
 /** What the run did, or when it will: in words, from what the job list carries. */
@@ -85,32 +111,33 @@ function prompt(item: DayItem): string {
   return `Summarize today's run of my "${name}" workflow: what it did and what it produced.`
 }
 
+/** Where the pane's main button leads: a chat about the run, or its workflow for a person who cannot chat. */
+function mainLink(item: DayItem, chat: boolean): string {
+  return chat ? chatWithPrompt(prompt(item)) : `/jobs/${encodeURIComponent(item.job.name)}`
+}
+
 function Detail({ item, chat }: { item: DayItem; chat: boolean }) {
   const name = item.job.displayName || item.job.name
   const to = `/jobs/${encodeURIComponent(item.job.name)}`
   return (
     <div className="today-detail" aria-live="polite">
-      <h3 className="today-detail-h">
-        {name} · {clock(item.at)}
-      </h3>
-      <p className="today-detail-body">{about(item)}</p>
-      <div className="today-detail-actions">
-        {chat ? (
-          <>
+      {/* Keyed by the run, so a change of run fades its words in; the pane itself stays put. */}
+      <div className="today-detail-in" key={item.key}>
+        <p className="today-detail-eyebrow">{EYEBROW[item.status]}</p>
+        <h3 className="today-detail-h">
+          {name} · {clock(item.at)}
+        </h3>
+        <p className="today-detail-body">{about(item)}</p>
+        <div className="today-detail-actions">
+          {chat && (
             <Link className="btn ghost" to={to}>
               Open workflow
             </Link>
-            <Link className="btn primary" to={chatWithPrompt(prompt(item))}>
-              {askLabel(item)}
-              <ArrowRight size={16} aria-hidden="true" />
-            </Link>
-          </>
-        ) : (
-          <Link className="btn primary" to={to}>
-            Open workflow
-            <ArrowRight size={16} aria-hidden="true" />
+          )}
+          <Link className="btn primary" to={mainLink(item, chat)}>
+            {chat ? askLabel(item) : 'Open workflow'}
           </Link>
-        )}
+        </div>
       </div>
     </div>
   )
@@ -120,19 +147,45 @@ export function Today({ now }: { now: Date }) {
   const jobs = useJobs()
   const chat = useChatStatus().data?.enabled === true
   const items = dayItems(jobs.data ?? [], now)
-  const [chosen, setChosen] = useState<string>()
-  const selected = items.find((i) => i.key === chosen) ?? firstSelected(items)
+  const navigate = useNavigate()
+  const list = useRef<HTMLUListElement>(null)
+  // A clicked row stays in the pane; a hovered one shows there until the pointer leaves the list.
+  const [pinned, setPinned] = useState<string>()
+  const [hovered, setHovered] = useState<string>()
+  const selected = items.find((i) => i.key === pinned) ?? firstSelected(items)
+  const shown = items.find((i) => i.key === hovered) ?? selected
+
+  /** Up and Down move the selection, Enter follows the pane's button, Escape goes back to the next run. */
+  const onKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
+    const key = (e.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key
+    const at = items.findIndex((i) => i.key === key)
+    if (at < 0) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const to = items[at + (e.key === 'ArrowDown' ? 1 : -1)]
+      if (!to) return
+      e.preventDefault()
+      setHovered(undefined)
+      setPinned(to.key)
+      list.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(to.key)}"]`)?.focus()
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      navigate(mainLink(items[at], chat))
+    } else if (e.key === 'Escape') {
+      setHovered(undefined)
+      setPinned(undefined)
+    }
+  }
   // A list that cannot load says nothing here: the Workflows page says why.
   if (jobs.isError && !jobs.data) return null
   return (
-    <section className="today" aria-labelledby="today-h">
+    <section className="today home-sec" aria-labelledby="today-h">
       <div className="today-head">
         <div className="today-title">
           <h2 id="today-h" className="today-h">
             Today
           </h2>
           <time className="today-date" dateTime={now.toISOString().slice(0, 10)}>
-            {now.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}
+            {now.toLocaleDateString(undefined, { weekday: 'long' })} {now.getDate()}
           </time>
         </div>
         <WeekStrip now={now} />
@@ -145,12 +198,19 @@ export function Today({ now }: { now: Date }) {
         </p>
       ) : (
         <div className="today-body">
-          <ul className="today-list" aria-label="Today's runs">
+          <ul className="today-list" aria-label="Today's runs" ref={list} onKeyDown={onKeyDown} onMouseLeave={() => setHovered(undefined)}>
             {items.map((i) => (
-              <DayRow key={i.key} item={i} selected={i.key === selected?.key} onSelect={() => setChosen(i.key)} />
+              <DayRow
+                key={i.key}
+                item={i}
+                shown={i.key === shown?.key}
+                selected={i.key === selected?.key}
+                onSelect={() => setPinned(i.key)}
+                onPreview={() => setHovered(i.key)}
+              />
             ))}
           </ul>
-          {selected && <Detail item={selected} chat={chat} />}
+          {shown && <Detail item={shown} chat={chat} />}
         </div>
       )}
     </section>

@@ -602,13 +602,13 @@ config:
   # tab holds one) through the gateway. Its files and settings are kept and
   # it starts again from its card. Job runs are not affected.
   idleStop:
-    # What a new app gets when its creator picks nothing; 0 is Off. Off by
-    # default so an upgrade never stops a shared dashboard or a long
-    # computation that nobody watches; set 60 to free unused apps' CPU and
-    # memory after an hour. A template's defaultIdleStopMinutes replaces it
-    # for apps made from that template (the Terminal template: 10), kept
+    # What a new app gets when its creator picks nothing; 0 is Off. An hour
+    # frees unused apps' CPU and memory. It applies to new apps only: an
+    # app keeps the timeout it was created with. Set 0 so new apps never
+    # stop on their own. A template's defaultIdleStopMinutes replaces it
+    # for apps made from that template (Terminal: 10, chat: 240), kept
     # inside minMinutes and maxMinutes.
-    defaultMinutes: 0
+    defaultMinutes: 60
     # The shortest and longest timeout people may pick.
     minMinutes: 10
     maxMinutes: 10080 # 7 days

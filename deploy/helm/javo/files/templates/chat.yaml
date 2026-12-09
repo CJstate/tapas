@@ -42,6 +42,12 @@ spec:
   readinessPath: "/healthz"
   # As the pi template: the agent installs packages and runs builds.
   defaultResources: {cpu: "1", memory: 3Gi}
+  # People come back to chat on and off through the day, and a stopped chat
+  # app means a cold start before pi answers. A streaming reply counts as
+  # use. Four hours unused, in place of config.idleStop.defaultMinutes; its
+  # owner can pick another time or Off. Kept inside idleStop.minMinutes and
+  # maxMinutes.
+  defaultIdleStopMinutes: 240
   resources:
     requests: {cpu: 250m, memory: 512Mi}
     limits: {memory: 2Gi}

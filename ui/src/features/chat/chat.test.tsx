@@ -1259,6 +1259,25 @@ describe('turning connectors off', () => {
     expect(sent).toEqual([{ text: 'One' }, { text: 'Two', connectorsOff: ['slack'] }, { text: 'Three' }])
   })
 
+  it('lists an account that needs connecting again as off, and does not let it be chosen', async () => {
+    api(running, {
+      'GET /api/connectors': {
+        body: {
+          items: [
+            { id: 'c1', slug: 'github', name: 'GitHub', catalogId: 'github', connectUrl: '', connected: true, status: 'needs_reauth' },
+            { id: 'c2', slug: 'slack', name: 'Slack', catalogId: 'slack', connectUrl: '', connected: true, status: 'active' },
+          ],
+        },
+      },
+    })
+    renderApp('/chat')
+    await userEvent.click(await screen.findByRole('button', { name: 'Connectors: 1 of 2 on' }))
+    const github = await screen.findByRole('menuitemcheckbox', { name: 'GitHub (connect again)' })
+    expect(github.getAttribute('aria-checked')).toBe('false')
+    expect(github.getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Slack' }).getAttribute('aria-checked')).toBe('true')
+  })
+
   it('keeps the choice across visits', async () => {
     setChatConnector('github', false)
     expect(JSON.parse(localStorage.getItem('tapas-chat-connectors-off') ?? '')).toEqual(['github'])

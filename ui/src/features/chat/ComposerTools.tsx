@@ -94,14 +94,17 @@ export function Attachments({ files, onRemove }: { files: string[]; onRemove: (p
 /**
  * Connectors · n: the connected accounts, each with a check while pi may use
  * it in the chat, and where to connect more. Choosing one turns it off or on
- * from the next message (connectors.ts); n counts the ones that are on.
+ * from the next message (connectors.ts); n counts the ones that are on. An
+ * account the vendor no longer accepts is listed off and cannot be chosen
+ * until it is connected again: pi has no tools from it.
  */
 export function ConnectorsChip() {
   const all = useMyConnectors().data
   const off = useConnectorsOff()
   if (!all || all.length === 0) return null
   const connected = all.filter((c) => c.connected)
-  const on = connected.filter((c) => !off.includes(c.slug)).length
+  const usable = (c: (typeof connected)[number]) => c.status !== 'needs_reauth'
+  const on = connected.filter((c) => usable(c) && !off.includes(c.slug)).length
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<button type="button" className="composer-chip" aria-label={`Connectors: ${on} of ${connected.length} on`} />}>
@@ -117,13 +120,14 @@ export function ConnectorsChip() {
             <DropdownMenuCheckboxItem
               key={c.id}
               className="composer-connector"
-              checked={!off.includes(c.slug)}
+              checked={usable(c) && !off.includes(c.slug)}
+              disabled={!usable(c)}
               onCheckedChange={(checked) => setChatConnector(c.slug, checked)}
             >
               <ConnectorLogo catalogId={c.catalogId} inline />
               <span className="composer-connector-name">
                 {c.name}
-                {c.status === 'needs_reauth' ? ' (connect again)' : ''}
+                {usable(c) ? '' : ' (connect again)'}
               </span>
             </DropdownMenuCheckboxItem>
           ))}

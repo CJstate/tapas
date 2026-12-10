@@ -744,6 +744,13 @@ p.sub.con-setup{margin:0 0 16px}
 .composer-file-remove{display:grid;place-items:center;width:20px;height:20px;flex:none;border:0;border-radius:var(--radius-xs);background:transparent;color:var(--text-2);cursor:pointer}
 .composer-file-remove:hover{color:var(--text)}
 .composer-menu{min-width:220px}
+/* Dark, the composer's menus take the design's menu colors (Figma "Menu · Dark"): a neutral surface a step above the navy page. */
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .composer-menu{background:#262931;color:#ebedf2;--text:#ebedf2;--tw-ring-color:#2d3038}
+  :root:not([data-theme="light"]) .composer-menu [data-slot=dropdown-menu-separator],:root:not([data-theme="light"]) .composer-menu [role^=menuitem]:focus{background:#2d3038}
+}
+:root[data-theme="dark"] .composer-menu{background:#262931;color:#ebedf2;--text:#ebedf2;--tw-ring-color:#2d3038}
+:root[data-theme="dark"] .composer-menu [data-slot=dropdown-menu-separator],:root[data-theme="dark"] .composer-menu [role^=menuitem]:focus{background:#2d3038}
 /* A connector in the Connectors menu: its logo, its name, and a check while pi may use it. */
 .composer-connectors{min-width:248px;padding:6px}
 .composer-connector,.composer-connectors a[role=menuitem]{gap:8px;padding:6px 32px 6px 8px;font-size:var(--fs-sm);line-height:22px;color:var(--text)}

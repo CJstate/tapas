@@ -207,6 +207,16 @@ export function useChatConversations(enabled: boolean) {
   })
 }
 
+/**
+ * A conversation's title as the sidebar lists it, or undefined while the
+ * list does not have it. It reads the list the sidebar keeps and asks for
+ * nothing itself.
+ */
+export function useListedTitle(id: string): string | undefined {
+  const list = useQuery<ChatConversation[]>({ queryKey: conversationsKey, enabled: false }).data
+  return list?.find((c) => c.id === id)?.title || undefined
+}
+
 /** Delete a conversation for good. It leaves the list at once; pi refuses while it is replying in it. */
 export function useDeleteConversation() {
   const qc = useQueryClient()

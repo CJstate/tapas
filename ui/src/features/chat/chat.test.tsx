@@ -1156,6 +1156,27 @@ describe('past conversations', () => {
     expect(calls.count('DELETE', `/api/chat/conversations/${CONV}`)).toBe(1)
   })
 
+  it("titles the header as the sidebar does, and by the first message until the list has the conversation", async () => {
+    const named = { id: CONV, title: 'Tapas night', createdAt: '2026-12-01T09:00:00Z', updatedAt: '2026-12-01T09:00:00Z' }
+    api(running, {
+      'GET /api/chat/conversations': { body: { items: [named] } },
+      [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tapas night' })).toBeTruthy()
+    await waitFor(() => expect(document.title.startsWith('Tapas night · ')).toBe(true))
+    cleanup()
+
+    api(running, {
+      'GET /api/chat/conversations': { body: { items: [] } },
+      [`GET /api/chat/conversations/${CONV}`]: conv([asked, answered]),
+    })
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tell me about tapas' })).toBeTruthy()
+  })
+
   it('lists them newest first and reopens one', async () => {
     api(running, {
       'GET /api/chat/conversations': { body: { items } },

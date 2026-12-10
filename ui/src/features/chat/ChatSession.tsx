@@ -26,7 +26,7 @@ import { tapasCode } from './highlight'
 import { MemoryNote, rememberText } from './MemoryNote'
 import { useConnectorsOff } from './connectors'
 import { modelChanges, useChatModel } from './model'
-import { Reason, reasonOf, useChatApp } from './queries'
+import { Reason, reasonOf, useChatApp, useListedTitle } from './queries'
 import { ChatHeader } from './ChatHeader'
 import { setChatTitle, titleOf } from './shell'
 import { ToolNotice, markOf } from './ToolCall'
@@ -457,11 +457,14 @@ export default function ChatSession({ id, first, onControls }: Props) {
     },
   }[failure.action]
 
-  // The header shows the conversation's title.
+  // The header and the browser tab show the conversation's title: the one
+  // the sidebar lists, so the two agree when pi names the session, and the
+  // first message's first line until the list has it.
   const firstText = first ?? textOf(messages.find((m) => m.role === 'user'))
+  const title = useListedTitle(id) ?? titleOf(firstText)
   useEffect(() => {
-    setChatTitle(titleOf(firstText))
-  }, [firstText])
+    setChatTitle(title)
+  }, [title])
   useEffect(() => () => setChatTitle(''), [])
 
   // Announce each finished reply to screen readers once, not every token.
@@ -484,7 +487,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
 
   return (
     <TooltipProvider>
-      <ChatHeader title={titleOf(firstText)} messages={messages} />
+      <ChatHeader title={title} messages={messages} />
       <Conversation className="chat-log" aria-label="Conversation" aria-live="off">
         <ConversationContent className="chat-column">
           {shown

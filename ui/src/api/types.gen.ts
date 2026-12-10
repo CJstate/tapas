@@ -2125,6 +2125,10 @@ export type SelfTestResult = {
 
 export type SendInputBody = {
     /**
+     * The connectors, by slug, pi does not use while it answers this message. Every message says its own: left out, pi may use every connector you connected.
+     */
+    connectorsOff?: Array<string> | null;
+    /**
      * The model that answers: one of models in GET /api/ai/agent. The conversation stays on it until a message names another. Left out, the conversation's model does not change.
      */
     model?: string;

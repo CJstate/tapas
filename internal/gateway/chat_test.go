@@ -196,6 +196,39 @@ func TestChatMessageNamesAnAllowedModel(t *testing.T) {
 	}
 }
 
+// A message's off connectors reach the chat app as sent; anything that is
+// not a slug is refused before it does.
+func TestChatMessageTurnsConnectorsOff(t *testing.T) {
+	f, bridges := chatFixture(t)
+	alice := bridges[apitest.LocalAlice()]
+	alice.stream = "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"finish\"}\n\ndata: [DONE]\n\n"
+	c := f.LoginAlice()
+	path := "/api/chat/conversations/" + chatConv + "/messages"
+	many := `"aa"` + strings.Repeat(`,"aa"`, 100)
+	for _, body := range []string{`{"text":"hi","connectorsOff":["Slack"]}`, `{"text":"hi","connectorsOff":["slack github"]}`, `{"text":"hi","connectorsOff":[` + many + `]}`} {
+		if w := f.Do("POST", path, body, c); w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%.50s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if got := alice.requests(); len(got) != 0 {
+		t.Fatalf("refused requests reached the pod: %v", got)
+	}
+	for body, want := range map[string]string{
+		`{"text":"hi","connectorsOff":["slack","github"]}`: `{"text":"hi","connectorsOff":["slack","github"]}`,
+		`{"text":"hi","connectorsOff":[]}`:                 `{"text":"hi"}`,
+	} {
+		if w := f.Do("POST", path, body, c); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+		alice.mu.Lock()
+		got := alice.body[len(alice.body)-1]
+		alice.mu.Unlock()
+		if got != want {
+			t.Errorf("%s reached the pod as %s", body, got)
+		}
+	}
+}
+
 func TestChatReachesOnlyTheCallersOwnPod(t *testing.T) {
 	f, bridges := chatFixture(t)
 	alice, bob := f.LoginAlice(), f.Session("bob-1")

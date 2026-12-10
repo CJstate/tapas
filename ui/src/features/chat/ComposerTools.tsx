@@ -125,10 +125,7 @@ export function ConnectorsChip() {
               onCheckedChange={(checked) => setChatConnector(c.slug, checked)}
             >
               <ConnectorLogo catalogId={c.catalogId} inline />
-              <span className="composer-connector-name">
-                {c.name}
-                {usable(c) ? '' : ' (connect again)'}
-              </span>
+              <span className="composer-connector-name">{c.name}</span>
             </DropdownMenuCheckboxItem>
           ))}
         </DropdownMenuGroup>

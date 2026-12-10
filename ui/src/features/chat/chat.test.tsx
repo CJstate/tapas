@@ -1272,7 +1272,7 @@ describe('turning connectors off', () => {
     })
     renderApp('/chat')
     await userEvent.click(await screen.findByRole('button', { name: 'Connectors: 1 of 2 on' }))
-    const github = await screen.findByRole('menuitemcheckbox', { name: 'GitHub (connect again)' })
+    const github = await screen.findByRole('menuitemcheckbox', { name: 'GitHub' })
     expect(github.getAttribute('aria-checked')).toBe('false')
     expect(github.getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByRole('menuitemcheckbox', { name: 'Slack' }).getAttribute('aria-checked')).toBe('true')

@@ -27,6 +27,7 @@ import { MemoryNote, rememberText } from './MemoryNote'
 import { useConnectorsOff } from './connectors'
 import { modelChanges, useChatModel } from './model'
 import { Reason, reasonOf, useChatApp } from './queries'
+import { ChatHeader } from './ChatHeader'
 import { setChatTitle, titleOf } from './shell'
 import { ToolNotice, markOf } from './ToolCall'
 import { type WorkPart, WorkSteps, isStep } from './WorkSteps'
@@ -483,6 +484,7 @@ export default function ChatSession({ id, first, onControls }: Props) {
 
   return (
     <TooltipProvider>
+      <ChatHeader title={titleOf(firstText)} messages={messages} />
       <Conversation className="chat-log" aria-label="Conversation" aria-live="off">
         <ConversationContent className="chat-column">
           {shown

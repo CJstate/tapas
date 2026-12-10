@@ -21,6 +21,7 @@ import {
 import { Banner } from '../../components/Banner'
 import { BrandLogo } from '../../components/BrandLogo'
 import { useAgentStatus } from '../ai/ai'
+import { ChatHeader } from './ChatHeader'
 import type { ChatControls } from './ChatSession'
 import { ChatSkeleton } from './ChatSkeleton'
 import { conversationsKey, newConversationId, noteStarted, useChatStatus, useWarmChatApp } from './queries'
@@ -192,7 +193,14 @@ export function ChatHome() {
   return (
     <div className={`chat ${id ? 'chat-open' : 'chat-empty'}`}>
       {id ? (
-        <Suspense fallback={<div className="chat-log">{first?.id !== id && <div className="chat-column"><ChatSkeleton /></div>}</div>}>
+        <Suspense
+          fallback={
+            <>
+              <ChatHeader title={first?.id === id ? titleOf(first.text) : ''} />
+              <div className="chat-log">{first?.id !== id && <div className="chat-column"><ChatSkeleton /></div>}</div>
+            </>
+          }
+        >
           <ChatSession key={id} id={id} first={first?.id === id ? first.text : undefined} onControls={onControls} />
         </Suspense>
       ) : (

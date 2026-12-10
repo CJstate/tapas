@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -63,7 +64,18 @@ const (
 	CodeRefused    = "refused"
 	// CodeNoModel: pi does not have the model a message asked for.
 	CodeNoModel = "no-model"
+	// CodeNoConnectors: pi cannot turn connectors off: it runs without the
+	// extension that does (ConnectorsCommand).
+	CodeNoConnectors = "no-connectors"
 )
+
+// ConnectorsCommand is the pi command that names the connectors turned off
+// for a conversation, by slug, separated by spaces; none turns every one on.
+// pod/files/agents/chat-connectors.mjs registers it.
+const ConnectorsCommand = "javo-connectors-off"
+
+// MaxConnectorsOff is the most connectors a message may turn off.
+const MaxConnectorsOff = 100
 
 // PiProvider is the provider, in pi's models.json, of the models the admin
 // allows (pod/files/agents/pi-setup.mjs writes it). A message's model is
@@ -79,9 +91,13 @@ type Error struct {
 // SendBody is the body of a message: its text, and the model that answers
 // it, one of PiProvider's by name. The conversation stays on that model
 // until a message names another. Empty leaves the model as it is.
+// ConnectorsOff are the connectors, by slug, pi does not use while it
+// answers this message: every message says its own, and one with none has
+// them all on.
 type SendBody struct {
-	Text  string `json:"text"`
-	Model string `json:"model,omitempty"`
+	Text          string   `json:"text"`
+	Model         string   `json:"model,omitempty"`
+	ConnectorsOff []string `json:"connectorsOff,omitempty"`
 }
 
 // ConversationList is the answer of RouteList.
@@ -147,6 +163,10 @@ type conv struct {
 	// when it is on another provider's. Only the request that holds run
 	// reads and writes it.
 	model string
+	// off is the connectors turned off in pi now, as ConnectorsCommand was
+	// last given them; "" for none, as a pi just started has it. Only the
+	// request that holds run reads and writes it.
+	off string
 }
 
 // run is one reply: the stream's chunks, kept until it ends so that a
@@ -575,6 +595,68 @@ func (b *Bridge) useModel(ctx context.Context, c *conv, model string) error {
 	return nil
 }
 
+var errNoConnectors = errors.New("pi cannot turn connectors off")
+
+// slugPattern is a connector's slug (connectors.ValidSlug).
+var slugPattern = regexp.MustCompile(`^[a-z][a-z0-9]{1,30}$`)
+
+// offList is the slugs of off as ConnectorsCommand takes them: sorted, each
+// once. False when one is not a slug or there are too many.
+func offList(off []string) (string, bool) {
+	if len(off) > MaxConnectorsOff {
+		return "", false
+	}
+	for _, s := range off {
+		if !slugPattern.MatchString(s) {
+			return "", false
+		}
+	}
+	list := slices.Clone(off)
+	slices.Sort(list)
+	return strings.Join(slices.Compact(list), " "), true
+}
+
+// useConnectors turns off, in conversation c's pi, the connectors of list
+// (offList) and no other, when they are not already. The list is the pi
+// process's, not the session's: a pi started again has none off. The
+// command is an extension's, sent as a prompt (pi 1.4.0,
+// docs/rpc-commands.md, prompt), so it is sent only to a pi that lists it:
+// any other would take it as a message. errNoConnectors when pi does not.
+func (b *Bridge) useConnectors(ctx context.Context, c *conv, list string) error {
+	if c.off == list {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, b.cfg.Wait)
+	defer cancel()
+	resp, err := c.pi.request(ctx, map[string]any{"type": "get_commands"})
+	if err != nil {
+		return err
+	}
+	type command struct {
+		Name   string `json:"name"`
+		Source string `json:"source"`
+	}
+	var cmds struct {
+		Commands []command `json:"commands"`
+	}
+	has := func(c command) bool { return c.Name == ConnectorsCommand && c.Source == "extension" }
+	if !resp.Success || json.Unmarshal(resp.Data, &cmds) != nil || !slices.ContainsFunc(cmds.Commands, has) {
+		return errNoConnectors
+	}
+	resp, err = c.pi.request(ctx, map[string]any{"type": "prompt", "message": strings.TrimSpace("/" + ConnectorsCommand + " " + list)})
+	if err != nil {
+		return err
+	}
+	var data struct {
+		Disposition string `json:"disposition"`
+	}
+	if !resp.Success || json.Unmarshal(resp.Data, &data) != nil || data.Disposition != "handled" {
+		return errNoConnectors
+	}
+	c.off = list
+	return nil
+}
+
 // count is how many messages conversation c has now, as Messages reads
 // them; -1 when pi does not say.
 func (b *Bridge) count(ctx context.Context, c *conv) int {
@@ -741,6 +823,11 @@ func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeBadRequest, "The message must have text, and at most 100,000 characters.")
 		return
 	}
+	off, ok := offList(body.ConnectorsOff)
+	if !ok {
+		writeError(w, http.StatusBadRequest, CodeBadRequest, "connectorsOff must be connectors' slugs, at most 100.")
+		return
+	}
 	id, c, ok := b.acquireOrFail(w, r, true)
 	if !ok {
 		return
@@ -777,6 +864,15 @@ func (b *Bridge) send(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not switch models.")
 			return
 		}
+	}
+
+	switch err := b.useConnectors(r.Context(), c, off); {
+	case errors.Is(err, errNoConnectors):
+		writeError(w, http.StatusConflict, CodeNoConnectors, "Pi cannot turn connectors off. Restart the chat app, then try again.")
+		return
+	case err != nil:
+		writeError(w, http.StatusBadGateway, CodePiFailed, "Pi did not turn the connectors off.")
+		return
 	}
 
 	sub := c.pi.subscribe()

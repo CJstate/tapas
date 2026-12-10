@@ -34,6 +34,7 @@ import (
 	"github.com/nebari-dev/javo/internal/authz"
 	"github.com/nebari-dev/javo/internal/chatbridge"
 	"github.com/nebari-dev/javo/internal/config"
+	"github.com/nebari-dev/javo/internal/connectors"
 	"github.com/nebari-dev/javo/internal/controller/workspace"
 	"github.com/nebari-dev/javo/internal/gateway/authn"
 	"github.com/nebari-dev/javo/internal/gateway/problem"
@@ -171,8 +172,9 @@ type idInput struct {
 type sendInput struct {
 	ID   string `path:"id" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" doc:"The conversation's id: a UUID in lower case. A new id starts a new conversation."`
 	Body struct {
-		Text  string `json:"text" minLength:"1" maxLength:"100000" doc:"The message. Only the new message is sent: pi keeps the conversation."`
-		Model string `json:"model,omitempty" maxLength:"200" doc:"The model that answers: one of models in GET /api/ai/agent. The conversation stays on it until a message names another. Left out, the conversation's model does not change."`
+		Text          string   `json:"text" minLength:"1" maxLength:"100000" doc:"The message. Only the new message is sent: pi keeps the conversation."`
+		Model         string   `json:"model,omitempty" maxLength:"200" doc:"The model that answers: one of models in GET /api/ai/agent. The conversation stays on it until a message names another. Left out, the conversation's model does not change."`
+		ConnectorsOff []string `json:"connectorsOff,omitempty" maxItems:"100" doc:"The connectors, by slug, pi does not use while it answers this message. Every message says its own: left out, pi may use every connector you connected."`
 	}
 }
 
@@ -232,7 +234,9 @@ func (a *API) Register(api huma.API) {
 		Description: "The reply is the AI SDK's UI message stream (server-sent events, protocol v1), which useChat reads. " +
 			"A message to a new id starts a conversation. A message while a reply streams is refused (409). " +
 			"With model, that model answers, and the conversation's later messages too; a model the admin does not " +
-			"allow is refused (422), and one the chat app has not learned of yet is refused (409) until the app restarts.",
+			"allow is refused (422), and one the chat app has not learned of yet is refused (409) until the app restarts. " +
+			"With connectorsOff, pi is not told of those connectors' tools while it answers, and a call to one is blocked; " +
+			"a chat app that cannot do this yet refuses the message (409) until it restarts.",
 		MaxBodyBytes: 6*chatbridge.MaxMessage + 1024,
 		Errors:       []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusBadGateway},
 		Responses: map[string]*huma.Response{"200": {
@@ -448,6 +452,8 @@ func (a *API) call(ctx context.Context, t target, method, path string, body any)
 		return nil, chatProblem(http.StatusTooManyRequests, reasons.MsgChatTooMany)
 	case chatbridge.CodeNoModel:
 		return nil, chatProblem(http.StatusConflict, reasons.MsgChatModelUnavailable)
+	case chatbridge.CodeNoConnectors:
+		return nil, chatProblem(http.StatusConflict, reasons.MsgChatAppOutdated)
 	case chatbridge.CodeBadRequest:
 		return nil, problem.FieldError("body.text", reasons.MsgChatMessageInvalid, chatbridge.MaxMessage)
 	}
@@ -566,11 +572,17 @@ func (a *API) send(ctx context.Context, in *sendInput) (*huma.StreamResponse, er
 	if m := in.Body.Model; m != "" && (a.Models == nil || !slices.Contains(a.Models(ctx), m)) {
 		return nil, problem.FieldError("body.model", reasons.MsgChatModelNotAllowed)
 	}
+	for i, slug := range in.Body.ConnectorsOff {
+		if !connectors.ValidSlug(slug) {
+			return nil, problem.FieldError(fmt.Sprintf("body.connectorsOff[%d]", i), reasons.MsgConnectorSlugInvalid)
+		}
+	}
 	t, err := a.chatApp(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := a.call(ctx, t, http.MethodPost, "/v1/conversations/"+in.ID+"/messages", chatbridge.SendBody{Text: in.Body.Text, Model: in.Body.Model})
+	resp, err := a.call(ctx, t, http.MethodPost, "/v1/conversations/"+in.ID+"/messages",
+		chatbridge.SendBody{Text: in.Body.Text, Model: in.Body.Model, ConnectorsOff: in.Body.ConnectorsOff})
 	if err != nil {
 		return nil, err
 	}

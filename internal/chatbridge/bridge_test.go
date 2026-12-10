@@ -48,8 +48,11 @@ type fakePi struct {
 	// models are the javo provider's models, the first the one pi starts
 	// on; with none, get_state names no model and set_model finds none.
 	models []string
+	// connectors is whether pi has the extension's ConnectorsCommand.
+	connectors bool
 
 	mu      sync.Mutex
+	offs    []string // what ConnectorsCommand was given, in order
 	model   string   // the model in use, "" for models[0]
 	sets    []string // the models set_model was asked for
 	starts  []string
@@ -126,7 +129,20 @@ func (f *fakePi) serve(id string, in *io.PipeReader, out *io.PipeWriter, p *fake
 			continue
 		}
 		switch cmd.Type {
+		case "get_commands":
+			cmds := []map[string]string{{"name": "fix-tests", "source": "prompt"}}
+			if f.connectors {
+				cmds = append(cmds, map[string]string{"name": ConnectorsCommand, "source": "extension"})
+			}
+			respond(cmd.ID, "get_commands", true, map[string]any{"commands": cmds}, "")
 		case "prompt":
+			if args, ok := strings.CutPrefix(cmd.Message, "/"+ConnectorsCommand); ok && f.connectors {
+				f.mu.Lock()
+				f.offs = append(f.offs, strings.TrimSpace(args))
+				f.mu.Unlock()
+				respond(cmd.ID, "prompt", true, map[string]string{"disposition": "handled"}, "")
+				continue
+			}
 			smu.Lock()
 			busy := streaming
 			streaming = !busy
@@ -1071,5 +1087,74 @@ func TestAModelPiDoesNotHaveIsRefused(t *testing.T) {
 	}
 	if got := send(t, srv.URL, `{"text":"hi"}`); got != http.StatusOK {
 		t.Errorf("the next message: status %d", got)
+	}
+}
+
+// A message's off connectors are given to pi before the prompt, sorted, and
+// only when they changed. A message with none turns them back on.
+func TestAMessagesConnectorsAreTurnedOffBeforeThePrompt(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir(), reply: recordedReply(t, "stopped-reply.jsonl"), messages: getMessages(t, "reopen.jsonl"), connectors: true}
+	_, srv := newBridge(t, f, nil)
+	offs := func() []string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return slices.Clone(f.offs)
+	}
+	for _, step := range []struct {
+		body string
+		want []string
+	}{
+		// A pi just started has none off: nothing to say.
+		{`{"text":"one"}`, nil},
+		{`{"text":"two","connectorsOff":[]}`, nil},
+		{`{"text":"three","connectorsOff":["slack","github","slack"]}`, []string{"github slack"}},
+		{`{"text":"four","connectorsOff":["github","slack"]}`, []string{"github slack"}},
+		{`{"text":"five","connectorsOff":["slack"]}`, []string{"github slack", "slack"}},
+		{`{"text":"six"}`, []string{"github slack", "slack", ""}},
+	} {
+		if got := send(t, srv.URL, step.body); got != http.StatusOK {
+			t.Fatalf("%s: status %d", step.body, got)
+		}
+		if got := offs(); !slices.Equal(got, step.want) {
+			t.Fatalf("after %s pi was given %q, want %q", step.body, got, step.want)
+		}
+	}
+}
+
+// A pi without the extension is never sent the command, which it would
+// take as a message: the message is refused, and one that turns nothing off
+// still goes.
+func TestConnectorsOffNeedsTheExtension(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir(), reply: recordedReply(t, "stopped-reply.jsonl"), messages: getMessages(t, "reopen.jsonl")}
+	_, srv := newBridge(t, f, nil)
+	resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", `{"text":"hi","connectorsOff":["slack"]}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || errorCode(t, resp) != CodeNoConnectors {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if _, saved := sessionFile(f.sessions, convID); saved {
+		t.Error("the command reached pi as a message")
+	}
+	if n := replyingNow(t, srv.URL); n != 0 {
+		t.Errorf("%d replies running after a refusal", n)
+	}
+	if got := send(t, srv.URL, `{"text":"hi"}`); got != http.StatusOK {
+		t.Errorf("the next message: status %d", got)
+	}
+}
+
+func TestBadConnectorsOffIsRefused(t *testing.T) {
+	f := &fakePi{t: t, sessions: t.TempDir(), connectors: true}
+	_, srv := newBridge(t, f, nil)
+	many := `"aa"` + strings.Repeat(`,"aa"`, MaxConnectorsOff)
+	for _, body := range []string{`{"text":"hi","connectorsOff":["Slack"]}`, `{"text":"hi","connectorsOff":["a b"]}`, `{"text":"hi","connectorsOff":[""]}`, `{"text":"hi","connectorsOff":[` + many + `]}`} {
+		resp := post(t, srv.URL+"/v1/conversations/"+convID+"/messages", body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%.60s: status %d", body, resp.StatusCode)
+		}
+	}
+	if f.startCount() != 0 {
+		t.Error("pi was started for a refused message")
 	}
 }

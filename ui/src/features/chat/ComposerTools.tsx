@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -19,7 +20,9 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { usePromptInputController } from '@/components/ai-elements/prompt-input'
 import { useMemories, useMyConnectors } from '../../lib/queries'
+import { ConnectorLogo } from '../../components/KindLogo'
 import { useAgentStatus } from '../ai/ai'
+import { setChatConnector, useConnectorsOff } from './connectors'
 import { pickChatModel, useChatModel } from './model'
 
 // The file picker and its tree load the first time + is used.
@@ -88,31 +91,45 @@ export function Attachments({ files, onRemove }: { files: string[]; onRemove: (p
   )
 }
 
-/** Connectors · n: the accounts pi can use for the person, and where to connect more. */
+/**
+ * Connectors · n: the connected accounts, each with a check while pi may use
+ * it in the chat, and where to connect more. Choosing one turns it off or on
+ * from the next message (connectors.ts); n counts the ones that are on.
+ */
 export function ConnectorsChip() {
   const all = useMyConnectors().data
+  const off = useConnectorsOff()
   if (!all || all.length === 0) return null
   const connected = all.filter((c) => c.connected)
+  const on = connected.filter((c) => !off.includes(c.slug)).length
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<button type="button" className="composer-chip" aria-label={`Connectors: ${connected.length} connected`} />}>
+      <DropdownMenuTrigger render={<button type="button" className="composer-chip" aria-label={`Connectors: ${on} of ${connected.length} on`} />}>
         <Plug size={12} aria-hidden="true" />
         <span className="composer-chip-label">Connectors · </span>
-        {connected.length}
+        {on}
         <ChevronDown size={12} aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="composer-menu">
+      <DropdownMenuContent align="start" className="composer-menu composer-connectors">
         <DropdownMenuGroup>
-          <DropdownMenuLabel>{connected.length ? 'Connected' : 'Nothing connected yet'}</DropdownMenuLabel>
+          {connected.length === 0 && <DropdownMenuLabel>Nothing connected yet</DropdownMenuLabel>}
           {connected.map((c) => (
-            <DropdownMenuItem key={c.id} disabled>
-              {c.name}
-              {c.status === 'needs_reauth' ? ' (connect again)' : ''}
-            </DropdownMenuItem>
+            <DropdownMenuCheckboxItem
+              key={c.id}
+              className="composer-connector"
+              checked={!off.includes(c.slug)}
+              onCheckedChange={(checked) => setChatConnector(c.slug, checked)}
+            >
+              <ConnectorLogo catalogId={c.catalogId} inline />
+              <span className="composer-connector-name">
+                {c.name}
+                {c.status === 'needs_reauth' ? ' (connect again)' : ''}
+              </span>
+            </DropdownMenuCheckboxItem>
           ))}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem render={<Link to="/settings/connections" />}>Manage connected accounts</DropdownMenuItem>
+        <DropdownMenuItem render={<Link to="/settings/connections" />}>Manage connectors</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

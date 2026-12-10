@@ -739,6 +739,12 @@ p.sub.con-setup{margin:0 0 16px}
 .composer-file-remove{display:grid;place-items:center;width:20px;height:20px;flex:none;border:0;border-radius:var(--radius-xs);background:transparent;color:var(--text-2);cursor:pointer}
 .composer-file-remove:hover{color:var(--text)}
 .composer-menu{min-width:220px}
+/* A connector in the Connectors menu: its logo, its name, and a check while pi may use it. */
+.composer-connectors{min-width:248px;padding:6px}
+.composer-connector,.composer-connectors a[role=menuitem]{gap:8px;padding:6px 32px 6px 8px;font-size:var(--fs-sm);line-height:22px;color:var(--text)}
+.composer-connector [data-slot=dropdown-menu-checkbox-item-indicator]{top:0;bottom:0;right:8px}
+.composer-connector [data-slot=dropdown-menu-checkbox-item-indicator]>span{display:flex}
+.composer-connector-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .composer-voice-problem{font-size:var(--fs-3xs);line-height:16px;color:var(--err);max-width:220px;text-align:right}
 /* Prompt suggestions under a new chat's composer: pills with a colored icon each. */
 .chat-suggestions{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}

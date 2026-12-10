@@ -5,6 +5,7 @@ import type { AgentStatus, ChatStatus } from '../../api'
 import { go, location, mockApi, renderApp, type Reply } from '../../test/api'
 import { allReady, me, plan, stepsAt, templates, ws } from '../../test/fixtures'
 import { failureOf, ownAddress } from './ChatSession'
+import { setChatConnector } from './connectors'
 import { pickChatModel } from './model'
 import { titleOf } from './shell'
 import { SUGGESTIONS } from './suggestions'
@@ -162,10 +163,10 @@ describe('The chat at /chat', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Model: claude-sonnet-5' }))
     expect((await screen.findByRole('menuitem', { name: 'Change the model in Settings' })).getAttribute('href')).toBe('/settings/secrets')
     await userEvent.keyboard('{Escape}')
-    await userEvent.click(await screen.findByRole('button', { name: 'Connectors: 1 connected' }))
-    expect(await screen.findByRole('menuitem', { name: 'GitHub' })).toBeTruthy()
-    expect(screen.queryByRole('menuitem', { name: 'Slack' })).toBeNull()
-    expect(screen.getByRole('menuitem', { name: 'Manage connected accounts' }).getAttribute('href')).toBe('/settings/connections')
+    await userEvent.click(await screen.findByRole('button', { name: 'Connectors: 1 of 1 on' }))
+    expect((await screen.findByRole('menuitemcheckbox', { name: 'GitHub' })).getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Slack' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Manage connectors' }).getAttribute('href')).toBe('/settings/connections')
   })
 
   it('shows how much pi remembers, starts a "remember:" message and links to the memories', async () => {
@@ -1212,6 +1213,58 @@ describe('titleOf', () => {
   it('is the first line, cut to 80 characters', () => {
     expect(titleOf('  Chart sales\nby month')).toBe('Chart sales')
     expect(titleOf('x'.repeat(100))).toHaveLength(80)
+  })
+})
+
+describe('turning connectors off', () => {
+  const connectors = {
+    'GET /api/connectors': {
+      body: {
+        items: [
+          { id: 'c1', slug: 'github', name: 'GitHub', catalogId: 'github', connectUrl: '', connected: true },
+          { id: 'c2', slug: 'slack', name: 'Slack', catalogId: 'slack', connectUrl: '', connected: true },
+        ],
+      },
+    },
+  }
+  afterEach(() => {
+    setChatConnector('github', true)
+    setChatConnector('slack', true)
+  })
+
+  it('sends the connectors turned off in the composer with each message, until they are on again', async () => {
+    api(running, connectors)
+    const sent = answerMessages(
+      (n) => `Reply ${n}.`,
+      (id) => ({ id, messages: [asked, answered] }),
+    )
+    renderApp(`/chat/${CONV}`)
+    await (await log()).findByText('Small plates.')
+    await userEvent.type(await composer(), 'One{Enter}')
+    expect(await (await log()).findByText('Reply 1.')).toBeTruthy()
+    await userEvent.click(await screen.findByRole('button', { name: 'Connectors: 2 of 2 on' }))
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Slack' }))
+    // The menu stays open, to turn off more than one.
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Slack' }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('menuitemcheckbox', { name: 'GitHub' }).getAttribute('aria-checked')).toBe('true')
+    await userEvent.keyboard('{Escape}')
+    expect(await screen.findByRole('button', { name: 'Connectors: 1 of 2 on' })).toBeTruthy()
+    await userEvent.type(await composer(), 'Two{Enter}')
+    expect(await (await log()).findByText('Reply 2.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Connectors: 1 of 2 on' }))
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Slack' }))
+    await userEvent.keyboard('{Escape}')
+    await userEvent.type(await composer(), 'Three{Enter}')
+    expect(await (await log()).findByText('Reply 3.')).toBeTruthy()
+    expect(sent).toEqual([{ text: 'One' }, { text: 'Two', connectorsOff: ['slack'] }, { text: 'Three' }])
+  })
+
+  it('keeps the choice across visits', async () => {
+    setChatConnector('github', false)
+    expect(JSON.parse(localStorage.getItem('tapas-chat-connectors-off') ?? '')).toEqual(['github'])
+    api(running, connectors)
+    renderApp('/chat')
+    expect(await screen.findByRole('button', { name: 'Connectors: 1 of 2 on' })).toBeTruthy()
   })
 })
 

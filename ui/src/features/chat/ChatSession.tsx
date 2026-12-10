@@ -24,6 +24,7 @@ import { StartSteps } from '../apps/AppDetail'
 import { ChatSkeleton } from './ChatSkeleton'
 import { tapasCode } from './highlight'
 import { MemoryNote, rememberText } from './MemoryNote'
+import { useConnectorsOff } from './connectors'
 import { modelChanges, useChatModel } from './model'
 import { Reason, reasonOf, useChatApp } from './queries'
 import { setChatTitle, titleOf } from './shell'
@@ -257,6 +258,9 @@ export default function ChatSession({ id, first, onControls }: Props) {
   // The model picked in the composer, read when a message goes.
   const picked = useRef<string | undefined>(undefined)
   picked.current = useChatModel().model
+  // The connectors turned off in the composer, read when a message goes.
+  const off = useRef<string[]>([])
+  off.current = useConnectorsOff()
   const transport = useMemo(
     () =>
       new DefaultChatTransport<UIMessage>({
@@ -269,7 +273,11 @@ export default function ChatSession({ id, first, onControls }: Props) {
         headers: HEADERS,
         // Pi keeps the conversation: only the new message is sent.
         prepareSendMessagesRequest: ({ messages }) => ({
-          body: { text: textOf(messages.at(-1)), ...(picked.current ? { model: picked.current } : {}) },
+          body: {
+            text: textOf(messages.at(-1)),
+            ...(picked.current ? { model: picked.current } : {}),
+            ...(off.current.length > 0 ? { connectorsOff: off.current } : {}),
+          },
         }),
         // A reply streaming now is followed from its start.
         prepareReconnectToStreamRequest: () => ({ api: `/api/chat/conversations/${id}/stream` }),
